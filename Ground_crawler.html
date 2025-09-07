@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dungeon Crawler</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Courier New', monospace;
+            background: linear-gradient(135deg, #1a1a2e, #16213e);
+            color: #fff;
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .game-container {
+            background: rgba(0, 0, 0, 0.8);
+            border: 2px solid #444;
+            border-radius: 10px;
+            padding: 20px;
+            max-width: 800px;
+            width: 100%;
+        }
+
+        .game-header {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+
+        .game-header h1 {
+            color: #ff6b6b;
+            font-size: 2em;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+            margin-bottom: 10px;
+        }
+
+        .stats {
+            display: flex;
+            justify-content: space-around;
+            margin-bottom: 20px;
+            padding: 10px;
+            background: rgba(255, 107, 107, 0.1);
+            border-radius: 5px;
+        }
+
+        .stat {
+            text-align: center;
+        }
+
+        .stat-label {
+            font-size: 0.8em;
+            opacity: 0.8;
+        }
+
+        .stat-value {
+            font-size: 1.2em;
+            font-weight: bold;
+            color: #4ecdc4;
+        }
+
+        .dungeon-grid {
+            display: grid;
+            grid-template-columns: repeat(8, 40px);
+            grid-gap: 2px;
+            justify-content: center;
+            margin: 20px 0;
+            padding: 20px;
+            background: rgba(0, 0, 0, 0.5);
+            border-radius: 10px;
+        }
+
+        .cell {
+            width: 40px;
+            height: 40px;
+            border: 1px solid #333;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 18px;
+            transition: all 0.3s ease;
+        }
+
+        .wall { background: #2c2c2c; }
+        .floor { background: #444; }
+        .player { background: #4ecdc4; color: #000; }
+        .enemy { background: #ff6b6b; }
+        .treasure { background: #ffd93d; }
+        .exit { background: #6bcf7f; }
+
+        .controls {
+            text-align: center;
+            margin: 20px 0;
+        }
+
+        .controls button {
+            background: #4ecdc4;
+            color: #000;
+            border: none;
+            padding: 10px 15px;
+            margin: 5px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: all 0.2s ease;
+        }
+
+        .controls button:hover {
+            background: #45b7b8;
+            transform: translateY(-2px);
+        }
+
+        .message {
+            text-align: center;
+            min-height: 60px;
+            padding: 15px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 5px;
+            margin: 10px 0;
+            font-size: 1.1em;
+        }
+
+        .victory { color: #6bcf7f; }
+        .danger { color: #ff6b6b; }
+        .treasure-found { color: #ffd93d; }
+
+        .restart-btn {
+            background: #ff6b6b !important;
+            color: white !important;
+        }
+
+        .restart-btn:hover {
+            background: #ff5252 !important;
+        }
+    </style>
+</head>
+<body>
+    <div class="game-container">
+        <div class="game-header">
+            <h1>🗡️ DUNGEON CRAWLER 🗡️</h1>
+            <p>Navigate the dungeon, collect treasures, avoid enemies!</p>
+        </div>
+
+        <div class="stats">
+            <div class="stat">
+                <div class="stat-label">Health</div>
+                <div class="stat-value" id="health">100</div>
+            </div>
+            <div class="stat">
+                <div class="stat-label">Score</div>
+                <div class="stat-value" id="score">0</div>
+            </div>
+            <div class="stat">
+                <div class="stat-label">Level</div>
+                <div class="stat-value" id="level">1</div>
+            </div>
+        </div>
+
+        <div class="dungeon-grid" id="dungeon"></div>
+
+        <div class="controls">
+            <div>
+                <button onclick="movePlayer('up')">↑</button>
+            </div>
+            <div>
+                <button onclick="movePlayer('left')">←</button>
+                <button onclick="movePlayer('right')">→</button>
+            </div>
+            <div>
+                <button onclick="movePlayer('down')">↓</button>
+            </div>
+        </div>
+
+        <div class="message" id="message">
+            Welcome to the dungeon! Use arrow buttons or WASD keys to move.
+        </div>
+
+        <div style="text-align: center;">
+            <button class="restart-btn" onclick="initGame()">New Game</button>
+        </div>
+    </div>
+
+    <script>
+        let gameState = {
+            player: { x: 1, y: 1 },
+            enemies: [],
+            treasures: [],
+            health: 100,
+            score: 0,
+            level: 1,
+            gameOver: false
+        };
+
+        let dungeon = [];
+        const GRID_SIZE = 8;
+
+        // Dungeon templates for different levels
+        const dungeonTemplates = [
+            [
+                [1,1,1,1,1,1,1,1],
+                [1,0,0,1,0,0,0,1],
+                [1,0,1,1,1,0,1,1],
+                [1,0,0,0,0,0,0,1],
+                [1,1,1,0,1,1,0,1],
+                [1,0,0,0,1,0,0,1],
+                [1,0,1,0,0,0,1,1],
+                [1,1,1,1,1,1,1,1]
+            ],
+            [
+                [1,1,1,1,1,1,1,1],
+                [1,0,0,0,1,0,0,1],
+                [1,0,1,0,1,0,1,1],
+                [1,0,1,0,0,0,0,1],
+                [1,0,1,1,1,1,0,1],
+                [1,0,0,0,0,0,0,1],
+                [1,1,1,0,1,0,1,1],
+                [1,1,1,1,1,1,1,1]
+            ]
+        ];
+
+        function initGame() {
+            gameState = {
+                player: { x: 1, y: 1 },
+                enemies: [],
+                treasures: [],
+                health: 100,
+                score: 0,
+                level: 1,
+                gameOver: false
+            };
+            
+            generateDungeon();
+            updateDisplay();
+            updateMessage("Welcome to the dungeon! Collect treasures and reach the exit!");
+        }
+
+        function generateDungeon() {
+            // Use template or generate random
+            const template = dungeonTemplates[(gameState.level - 1) % dungeonTemplates.length];
+            dungeon = template.map(row => [...row]);
+
+            // Clear previous entities
+            gameState.enemies = [];
+            gameState.treasures = [];
+
+            // Place enemies randomly
+            for (let i = 0; i < gameState.level + 1; i++) {
+                let x, y;
+                do {
+                    x = Math.floor(Math.random() * (GRID_SIZE - 2)) + 1;
+                    y = Math.floor(Math.random() * (GRID_SIZE - 2)) + 1;
+                } while (dungeon[y][x] === 1 || (x === gameState.player.x && y === gameState.player.y));
+                
+                gameState.enemies.push({ x, y });
+            }
+
+            // Place treasures
+            for (let i = 0; i < 3; i++) {
+                let x, y;
+                do {
+                    x = Math.floor(Math.random() * (GRID_SIZE - 2)) + 1;
+                    y = Math.floor(Math.random() * (GRID_SIZE - 2)) + 1;
+                } while (
+                    dungeon[y][x] === 1 || 
+                    (x === gameState.player.x && y === gameState.player.y) ||
+                    gameState.enemies.some(e => e.x === x && e.y === y)
+                );
+                
+                gameState.treasures.push({ x, y });
+            }
+        }
+
+        function renderDungeon() {
+            const dungeonEl = document.getElementById('dungeon');
+            dungeonEl.innerHTML = '';
+
+            for (let y = 0; y < GRID_SIZE; y++) {
+                for (let x = 0; x < GRID_SIZE; x++) {
+                    const cell = document.createElement('div');
+                    cell.className = 'cell';
+
+                    if (dungeon[y][x] === 1) {
+                        cell.className += ' wall';
+                        cell.textContent = '█';
+                    } else {
+                        cell.className += ' floor';
+                        
+                        // Check what's in this cell
+                        if (x === gameState.player.x && y === gameState.player.y) {
+                            cell.className += ' player';
+                            cell.textContent = '😊';
+                        } else if (gameState.enemies.some(e => e.x === x && e.y === y)) {
+                            cell.className += ' enemy';
+                            cell.textContent = '👹';
+                        } else if (gameState.treasures.some(t => t.x === x && t.y === y)) {
+                            cell.className += ' treasure';
+                            cell.textContent = '💰';
+                        } else if (x === GRID_SIZE - 2 && y === GRID_SIZE - 2) {
+                            cell.className += ' exit';
+                            cell.textContent = '🚪';
+                        }
+                    }
+
+                    dungeonEl.appendChild(cell);
+                }
+            }
+        }
+
+        function movePlayer(direction) {
+            if (gameState.gameOver) return;
+
+            let newX = gameState.player.x;
+            let newY = gameState.player.y;
+
+            switch(direction) {
+                case 'up': newY--; break;
+                case 'down': newY++; break;
+                case 'left': newX--; break;
+                case 'right': newX++; break;
+            }
+
+            // Check bounds and walls
+            if (newX < 0 || newX >= GRID_SIZE || newY < 0 || newY >= GRID_SIZE || dungeon[newY][newX] === 1) {
+                updateMessage("Can't move there!");
+                return;
+            }
+
+            // Update player position
+            gameState.player.x = newX;
+            gameState.player.y = newY;
+
+            // Check for interactions
+            checkInteractions();
+            updateDisplay();
+        }
+
+        function checkInteractions() {
+            const { x, y } = gameState.player;
+
+            // Check for enemy collision
+            const enemyIndex = gameState.enemies.findIndex(e => e.x === x && e.y === y);
+            if (enemyIndex !== -1) {
+                gameState.enemies.splice(enemyIndex, 1);
+                gameState.health -= 20;
+                updateMessage("You fought an enemy! -20 health", "danger");
+                
+                if (gameState.health <= 0) {
+                    gameOver("Game Over! You were defeated!");
+                    return;
+                }
+            }
+
+            // Check for treasure
+            const treasureIndex = gameState.treasures.findIndex(t => t.x === x && t.y === y);
+            if (treasureIndex !== -1) {
+                gameState.treasures.splice(treasureIndex, 1);
+                gameState.score += 100;
+                updateMessage("You found treasure! +100 points", "treasure-found");
+            }
+
+            // Check for exit
+            if (x === GRID_SIZE - 2 && y === GRID_SIZE - 2) {
+                if (gameState.treasures.length === 0) {
+                    gameState.level++;
+                    gameState.score += 200;
+                    gameState.health = Math.min(100, gameState.health + 30);
+                    gameState.player = { x: 1, y: 1 };
+                    generateDungeon();
+                    updateMessage(`Level ${gameState.level}! All treasures collected! +200 bonus points`, "victory");
+                } else {
+                    updateMessage(`Collect all treasures first! ${gameState.treasures.length} remaining.`);
+                }
+            }
+        }
+
+        function gameOver(message) {
+            gameState.gameOver = true;
+            updateMessage(message, "danger");
+        }
+
+        function updateDisplay() {
+            document.getElementById('health').textContent = gameState.health;
+            document.getElementById('score').textContent = gameState.score;
+            document.getElementById('level').textContent = gameState.level;
+            renderDungeon();
+        }
+
+        function updateMessage(text, className = "") {
+            const messageEl = document.getElementById('message');
+            messageEl.textContent = text;
+            messageEl.className = 'message ' + className;
+        }
+
+        // Keyboard controls
+        document.addEventListener('keydown', (e) => {
+            switch(e.key.toLowerCase()) {
+                case 'w':
+                case 'arrowup':
+                    e.preventDefault();
+                    movePlayer('up');
+                    break;
+                case 's':
+                case 'arrowdown':
+                    e.preventDefault();
+                    movePlayer('down');
+                    break;
+                case 'a':
+                case 'arrowleft':
+                    e.preventDefault();
+                    movePlayer('left');
+                    break;
+                case 'd':
+                case 'arrowright':
+                    e.preventDefault();
+                    movePlayer('right');
+                    break;
+            }
+        });
+
+        // Initialize game
+        initGame();
+    </script>
+</body>
+</html>
