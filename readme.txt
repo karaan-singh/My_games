@@ -10,11 +10,18 @@
 OVERVIEW
 --------
 A complete collection of 21 playable games spanning five categories:
-  0. MR REALITY BREACH (Mixed Reality Camera Passthrough for Normal VR Headsets!)
+  0. MR REALITY BREACH & 3D AIR PEN (Mixed Reality Camera Passthrough!)
      - Location: mr-passthrough/  |  Live: https://karaan-singh.github.io/My_games/mr-passthrough/
-     - Streams your smartphone's outward rear camera into both VR headset lenses
-       while anchoring world-locked 3D portals, drones, auto-turrets, planets,
-       and companion bots directly inside your real room with contact shadows!
+     - Crystal-Clear 1080p Full-HD Camera Passthrough (continuous autofocus,
+       full-brightness unmasked reality feed, and 1-tap Clean HUD toggle).
+     - Mobile Portrait / Landscape Orientation Switcher (cycles Auto, Landscape ↻,
+       Landscape ↺, and Portrait — works even when OS auto-rotate is locked or on iOS!).
+     - MR 3D Air Pen: Pinch thumb + index finger in front of the camera (or drag
+       with your finger/mouse) to paint floating, world-locked 3D volumetric neon
+       sculptures in mid-air inside your real room (7 colors incl. Rainbow, 3 brush
+       sizes, touch depth slider, Undo & Clear).
+     - Also includes MR Portal Invasion (Open Palm blasts rifts & drones) and
+       MR Room Studio (grab & place 3D orreries, bots, tesseracts & hoverjets).
   1. VR ARCADE (12 Lightweight 3D WebGL Smartphone-VR + Hand-Tracking Worlds)
   2. IRON MAN: REPULSOR DEFENSE (Python + OpenCV + MediaPipe Desktop AR Game)
   3. WEBCAM AI MOTION ARCADE (5 Browser Camera Games: Hand, Face & Body Pose AI)
@@ -177,7 +184,9 @@ My_games/
 |-- README.md                   (GitHub Markdown documentation)
 |-- chess.html                  (Classic Chess browser game)
 |-- Ground_crawler.html         (8x8 Retro Dungeon Crawler browser game)
-|-- iron-man/                   (Python + OpenCV + MediaPipe Iron Man Repulsor game)
+|-- index.html                  (21-Game GitHub Pages Master Portal + Smartphone QR)
+|-- mr-passthrough/             (Mixed Reality 1080p Passthrough + MR 3D Air Pen + Mobile Orient)
+|-- iron-man/                   (Python + OpenCV + Web MediaPipe Iron Man Repulsor game)
 |-- vr-arcade/                  (12 Smartphone Stereo VR + 3D Hand-Tracking Worlds)
 |   |-- server.py               (Dual HTTP :8010 + Auto-SSL HTTPS :8443 + QR SVG)
 |   |-- index.html              (VR Arcade Launcher Hub with Wi-Fi QR pairing)

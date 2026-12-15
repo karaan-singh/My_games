@@ -9,12 +9,13 @@ A collection of **21 lightweight, offline-capable games** powered by **Mixed Rea
 
 ---
 
-## ✨ NEW: Mixed Reality (MR) Camera Passthrough (`mr-passthrough/`)
+## ✨ NEW: Mixed Reality (MR) Camera Passthrough & 3D Air Pen (`mr-passthrough/`)
 
-Turns a **normal smartphone VR headset** (with an open front or camera cutout) into a **Mixed Reality (MR) headset**:
-- **Dual-Eye Stereo Live Camera Passthrough:** Streams your phone's outward rear camera (`facingMode: "environment"`) into both Left and Right VR lenses with adjustable **Lens Zoom (`0.72×–1.40×`)** and reality filters (*Clear Reality*, *Spatial Grid*, *Cyber Night-Vision*).
-- **World-Locked 3D Holograms in Your Real Room:** Uses 360° smartphone gyroscope tracking + real-surface contact shadows so 3D portals, drones, auto-turrets, spinning solar systems, physics cubes, and waving companion bots stay anchored on your real floor and table as you look around!
-- **Pixel-Registered Real-Hand Interaction:** Aligns a 3D holographic exo-glove directly onto your physical hands seen through the camera — **Open Palm** blasts rifts & drones in **MR Portal Invasion**, and **Pinch** grabs, places, and throws 3D holograms across your room in **MR Room Studio**!
+Turns any **smartphone** or **normal smartphone VR headset** (with an open front or camera cutout) into a **Crystal-Clear Mixed Reality (MR) Studio & Game**:
+- **📷 Crystal-Clear 1080p Full-HD Camera Passthrough:** Requests 1920×1080 @ 60 FPS with continuous hardware autofocus/exposure, full-brightness unmasked reality view (no dark vignette dimming), adjustable **Lens Zoom (`0.72×–1.45×`)**, reality filters (*Crystal Clear HD*, *Spatial Grid*, *Cyber Night-Vision*), and a **1-tap Clean HUD (`👁️`)** toggle.
+- **✏️ MR 3D Air Pen (Draw in Real Space!):** Pinch your **Thumb + Index finger** together in front of the camera (or drag on your phone touchscreen / mouse) to sculpt **world-locked volumetric 3D neon tubes** floating in mid-air inside your real room! Walk or look around your 3D drawings from any angle — includes **7 neon colors** (plus *Prismatic Rainbow*), **3 brush sizes** (*Thin*, *Med*, *Bold*), a **Touch Depth slider**, **Undo**, and **Clear** (both on a mobile thumb palette and floating 3D VR buttons).
+- **🔄 Mobile Orientation Switcher:** Switch smoothly between **Auto**, **Landscape ↻**, **Landscape ↺**, and **Portrait** at any time — combines `screen.orientation.lock` with a full CSS + gyroscope + touch coordinate rotation engine so Landscape VR works even on Portrait-locked phones and iOS Safari!
+- **⚡ MR Portal Invasion & 🧊 MR Room Studio:** Blast dimensional rifts and alien drones with an **Open Palm** plasma beam, or pinch-grab and arrange PBR 3D Solar Orreries, Companion Bots, Tesseracts, and Hoverjets in your room with real-surface contact shadows.
 
 ---
 
@@ -22,6 +23,7 @@ Turns a **normal smartphone VR headset** (with an open front or camera cutout) i
 
 | Category | Games | Tech Stack | How to Launch |
 | :--- | :---: | :--- | :--- |
+| **✨ [MR Passthrough & 3D Air Pen](#-new-mixed-reality-mr-camera-passthrough--3d-air-pen-mr-passthrough)** | **1** | 1080p Stereo Camera Passthrough, Three.js PBR + 3D Air Pen, Mobile Orientation Switcher, MediaPipe Hands | [Play Live](https://karaan-singh.github.io/My_games/mr-passthrough/) or `mr-passthrough\start.bat` (`localhost:8015`) |
 | **🥽 [VR Arcade (12 Worlds)](#-1-vr-arcade--12-smartphone-vr--hand-tracking-worlds-vr-arcade)** | **12** | Three.js WebGL2, Stereo VR, Gyroscope, MediaPipe 3D Hands, HTTPS QR Server | `vr-arcade\start.bat` → `http://localhost:8010` or Smartphone Wi-Fi QR |
 | **🦾 [Iron Man: Repulsor Defense](#-2-iron-man-repulsor-defense-iron-man)** | **1** | Python, OpenCV (`cv2`), MediaPipe `HandLandmarker`, NumPy, `sounddevice` | `iron-man\start.bat` (`py -3.14 iron_man_game.py`) |
 | **📷 [Webcam AI Motion Arcade](#-3-webcam-ai-motion-arcade-5-camera-games)** | **5** | HTML5 Canvas, Web Workers, MediaPipe Hand / Face / Pose Landmarkers | `start.bat` inside each game folder (`localhost:8000`–`8004`) |
