@@ -2,13 +2,19 @@
   MY_GAMES - AI CAMERA MOTION, SMARTPHONE VR ARCADE & CLASSIC GAMES COLLECTION
   Repository: https://github.com/karaan-singh/My_games
   Live Play : https://karaan-singh.github.io/My_games/
+  MR Reality: https://karaan-singh.github.io/My_games/mr-passthrough/
   VR Arcade : https://karaan-singh.github.io/My_games/vr-arcade/
   Iron Man  : https://karaan-singh.github.io/My_games/iron-man/
 ================================================================================
 
 OVERVIEW
 --------
-A complete collection of 20 playable games spanning four categories:
+A complete collection of 21 playable games spanning five categories:
+  0. MR REALITY BREACH (Mixed Reality Camera Passthrough for Normal VR Headsets!)
+     - Location: mr-passthrough/  |  Live: https://karaan-singh.github.io/My_games/mr-passthrough/
+     - Streams your smartphone's outward rear camera into both VR headset lenses
+       while anchoring world-locked 3D portals, drones, auto-turrets, planets,
+       and companion bots directly inside your real room with contact shadows!
   1. VR ARCADE (12 Lightweight 3D WebGL Smartphone-VR + Hand-Tracking Worlds)
   2. IRON MAN: REPULSOR DEFENSE (Python + OpenCV + MediaPipe Desktop AR Game)
   3. WEBCAM AI MOTION ARCADE (5 Browser Camera Games: Hand, Face & Body Pose AI)

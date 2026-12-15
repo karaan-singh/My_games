@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-<title>My_games – 20 Live AI Camera, Smartphone VR & Browser Games</title>
+<title>My_games – 21 Live Mixed Reality, Smartphone VR, AI Camera & Browser Games</title>
 <style>
   :root {
     --bg: #050812;
@@ -131,17 +131,17 @@
 <div class="wrap">
   <section class="hero">
     <div>
-      <span class="pill-tag">🌐 Live on GitHub Pages • 20 Playable Games • Zero Install</span>
-      <h1>My_games: AI Camera &amp; Smartphone VR Arcade</h1>
+      <span class="pill-tag">🌐 Live on GitHub Pages • 21 Playable Games • VR + Mixed Reality</span>
+      <h1>My_games: Mixed Reality, Smartphone VR &amp; AI Camera Arcade</h1>
       <p>
-        Play all <b>20 games</b> directly in your browser on PC or Smartphone! Includes
-        <b>12 Stereoscopic 3D Smartphone-VR + Hand-Tracking Worlds</b>,
-        <b>Iron Man: Repulsor Defense</b> (open palm shoots, closed fist locks safe),
-        <b>5 Webcam AI Motion Games</b>, and <b>2 Classic Arcade Games</b>.
+        Play all <b>21 games</b> directly in your browser on PC or Smartphone! Turn any normal mobile VR box into a
+        <b>Mixed Reality (MR) Passthrough Headset</b> showing 3D holograms inside your real room, explore
+        <b>12 Stereoscopic 3D VR Worlds</b>, fire repulsors in <b>Iron Man</b>, and play <b>5 Webcam AI Motion Games</b>.
       </p>
       <div class="cta-row">
-        <a class="cta-primary" href="./vr-arcade/index.html">🥽 Open 12-World VR Arcade Hub →</a>
-        <a class="cta-secondary" href="./iron-man/index.html">🦾 Play Iron Man Repulsor Defense →</a>
+        <a class="cta-primary" href="./mr-passthrough/index.html">🥽✨ Launch Mixed Reality (MR) Passthrough →</a>
+        <a class="cta-secondary" href="./vr-arcade/index.html">🌍 12-World VR Arcade Hub →</a>
+        <a class="cta-secondary" href="./iron-man/index.html">🦾 Iron Man Repulsor →</a>
       </div>
     </div>
 
@@ -157,8 +157,8 @@
 
   <div class="toolbar">
     <div class="tabs" id="tabs">
-      <button class="tab active" data-cat="all">All 20 Games</button>
-      <button class="tab" data-cat="vr">🥽 Smartphone VR (12)</button>
+      <button class="tab active" data-cat="all">All 21 Games</button>
+      <button class="tab" data-cat="vr">🥽 MR &amp; Smartphone VR (13)</button>
       <button class="tab" data-cat="camera">📷 Camera &amp; Iron Man (6)</button>
       <button class="tab" data-cat="classic">🕹️ Classic Browser (2)</button>
     </div>
@@ -172,6 +172,13 @@
 import { makeQrDataUri } from "./vr-arcade/engine/qr.js";
 
 const GAMES = [
+  {
+    title: "MR Reality Breach (Camera Passthrough)", icon: "🥽", cat: "vr", badge: "✨ MIXED REALITY (MR)", featured: "🔥 MR PASSTHROUGH",
+    href: "./mr-passthrough/index.html", accent: "#00ffa3", tech: "Dual-Eye Live Camera + 3D WebGL MR",
+    grad: "linear-gradient(135deg, #042b29 0%, #00897b 52%, #00e5ff 130%)",
+    ctrl: "Outward Rear Camera Passthrough • Open Palm = Blast • Pinch = Place Holograms in Your Room!",
+    desc: "Turns any normal smartphone VR headset into Mixed Reality! See your real room live through both VR lenses while 3D portals, drones, auto-turrets, solar systems, and companion bots appear in real life."
+  },
   // Featured Iron Man + 5 Camera AI Motion Games
   {
     title: "Iron Man: Repulsor Defense", icon: "🦾", cat: "camera", badge: "🦾 IRON MAN AI", featured: "🔥 NEW",

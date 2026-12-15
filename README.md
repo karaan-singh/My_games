@@ -1,10 +1,20 @@
 # 🎮 My_games — AI Camera Motion, Smartphone VR Arcade & Classic Games
 
-🌐 **Play All 20 Games Live on GitHub Pages:** **[https://karaan-singh.github.io/My_games/](https://karaan-singh.github.io/My_games/)**  
+🌐 **Play All 21 Games Live on GitHub Pages:** **[https://karaan-singh.github.io/My_games/](https://karaan-singh.github.io/My_games/)**  
+✨ **Mixed Reality (MR) Camera Passthrough:** **[https://karaan-singh.github.io/My_games/mr-passthrough/](https://karaan-singh.github.io/My_games/mr-passthrough/)** *(Turns any normal mobile VR headset into Mixed Reality!)*  
 🥽 **Direct 12-World Smartphone VR Hub:** **[https://karaan-singh.github.io/My_games/vr-arcade/](https://karaan-singh.github.io/My_games/vr-arcade/)**  
 🦾 **Direct Iron Man: Repulsor Defense (Live Camera):** **[https://karaan-singh.github.io/My_games/iron-man/](https://karaan-singh.github.io/My_games/iron-man/)**
 
-A collection of **20 lightweight, offline-capable games** powered by **Computer Vision (MediaPipe + OpenCV)**, **WebGL / Three.js Stereoscopic Smartphone VR**, and **Vanilla HTML5 Canvas** — all playable live in the browser at **60 FPS** (with trusted GitHub Pages HTTPS unlocking smartphone **Rear/Front Camera + 360° Gyroscope VR** out of the box!).
+A collection of **21 lightweight, offline-capable games** powered by **Mixed Reality Stereo Camera Passthrough**, **Computer Vision (MediaPipe + OpenCV)**, **WebGL / Three.js Stereoscopic Smartphone VR**, and **Vanilla HTML5 Canvas** — all playable live in the browser at **60 FPS** (with trusted GitHub Pages HTTPS unlocking smartphone **Rear/Front Camera + 360° Gyroscope VR/MR** out of the box!).
+
+---
+
+## ✨ NEW: Mixed Reality (MR) Camera Passthrough (`mr-passthrough/`)
+
+Turns a **normal smartphone VR headset** (with an open front or camera cutout) into a **Mixed Reality (MR) headset**:
+- **Dual-Eye Stereo Live Camera Passthrough:** Streams your phone's outward rear camera (`facingMode: "environment"`) into both Left and Right VR lenses with adjustable **Lens Zoom (`0.72×–1.40×`)** and reality filters (*Clear Reality*, *Spatial Grid*, *Cyber Night-Vision*).
+- **World-Locked 3D Holograms in Your Real Room:** Uses 360° smartphone gyroscope tracking + real-surface contact shadows so 3D portals, drones, auto-turrets, spinning solar systems, physics cubes, and waving companion bots stay anchored on your real floor and table as you look around!
+- **Pixel-Registered Real-Hand Interaction:** Aligns a 3D holographic exo-glove directly onto your physical hands seen through the camera — **Open Palm** blasts rifts & drones in **MR Portal Invasion**, and **Pinch** grabs, places, and throws 3D holograms across your room in **MR Room Studio**!
 
 ---
 

@@ -1,0 +1,1554 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>MR Reality Breach – Smartphone VR Camera Passthrough Mixed Reality</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden; background: #040812;
+    font-family: "Segoe UI", system-ui, sans-serif; color: #eef7ff; user-select: none; touch-action: none;
+  }
+
+  /* Hardware-composited Real-World Passthrough Video Layer (Mono Fullscreen OR Stereo Left/Right Split!) */
+  #passthroughWrap {
+    position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 1; overflow: hidden;
+    background: radial-gradient(circle at 50% 45%, #10203a 0%, #050914 80%);
+  }
+  .pt-eye {
+    position: absolute; top: 0; height: 100%; overflow: hidden;
+  }
+  #eyeLeft { left: 0; width: 100%; }
+  #eyeRight { left: 50%; width: 50%; display: none; }
+  #passthroughWrap.stereo #eyeLeft { width: 50%; }
+  #passthroughWrap.stereo #eyeRight { display: block; }
+
+  .pt-video {
+    width: 100%; height: 100%; object-fit: cover; transform-origin: center center;
+    display: none;
+  }
+  /* Cyber AR Night-Vision passthrough filter option */
+  #passthroughWrap.filter-cyber .pt-video {
+    filter: contrast(1.22) saturate(0.55) hue-rotate(145deg) brightness(0.95);
+  }
+  #passthroughWrap.filter-vivid .pt-video {
+    filter: contrast(1.08) saturate(1.18);
+  }
+
+  /* Transparent Three.js WebGL Mixed Reality 3D Layer directly over the live camera feed */
+  #mrCanvas {
+    position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; z-index: 3;
+  }
+
+  /* Stereo VR Lens Vignette & Center Divider */
+  #mrDivider {
+    position: fixed; top: 0; bottom: 0; left: 50%; width: 2px; transform: translateX(-1px);
+    background: rgba(255, 255, 255, 0.3); z-index: 4; display: none; pointer-events: none;
+  }
+  #mrLensMask { position: fixed; inset: 0; z-index: 4; display: none; pointer-events: none; }
+  #mrLensMask::before, #mrLensMask::after {
+    content: ""; position: absolute; top: 0; bottom: 0; width: 50%;
+    background: radial-gradient(ellipse 70% 78% at 50% 50%, transparent 70%, rgba(0, 0, 0, 0.72) 100%);
+  }
+  #mrLensMask::before { left: 0; }
+  #mrLensMask::after { left: 50%; }
+
+  /* Floating Top Controls (auto-fades in MR headset mode so lenses stay unobstructed) */
+  #topBar {
+    position: fixed; top: 10px; left: 12px; right: 12px; z-index: 9;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    pointer-events: none; transition: opacity 0.25s;
+  }
+  #topBar.minimal { opacity: 0.24; }
+  #topBar.minimal:hover { opacity: 1; }
+  .pill-row { display: flex; flex-wrap: wrap; gap: 6px; pointer-events: auto; }
+  .pill {
+    background: rgba(6, 14, 28, 0.76); backdrop-filter: blur(8px);
+    color: #e8f6ff; border: 1px solid rgba(0, 229, 255, 0.28); border-radius: 999px;
+    padding: 6px 12px; font: 700 12px "Segoe UI", sans-serif; cursor: pointer;
+    text-decoration: none; display: inline-flex; align-items: center; gap: 5px;
+  }
+  .pill:hover { background: rgba(16, 36, 68, 0.9); border-color: #00e5ff; }
+  .pill.active { background: #00e5ff; color: #03121c; border-color: #00e5ff; font-weight: 800; }
+
+  #statBar {
+    position: fixed; left: 12px; bottom: 10px; z-index: 8; pointer-events: none;
+    font: 600 11px "Segoe UI", monospace; color: rgba(255, 255, 255, 0.65);
+    text-shadow: 0 1px 3px rgba(0,0,0,0.9);
+  }
+
+  /* Pre-launch Mixed Reality Setup Card */
+  #overlay {
+    position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
+    padding: 18px; overflow-y: auto;
+    background:
+      radial-gradient(circle at 50% 20%, rgba(0, 229, 255, 0.22), transparent 56%),
+      linear-gradient(160deg, #071022 0%, #03060d 100%);
+  }
+  .card {
+    max-width: 680px; width: 100%; background: rgba(11, 20, 40, 0.9);
+    border: 1px solid rgba(0, 229, 255, 0.32); border-radius: 26px; padding: 26px 24px;
+    text-align: center; box-shadow: 0 24px 75px rgba(0, 0, 0, 0.72);
+  }
+  .badge {
+    display: inline-block; padding: 5px 13px; border-radius: 999px;
+    background: rgba(0, 229, 255, 0.14); border: 1px solid rgba(0, 229, 255, 0.42);
+    color: #00e5ff; font: 800 11.5px "Segoe UI", sans-serif; letter-spacing: 0.7px; text-transform: uppercase;
+  }
+  .card h1 {
+    font-size: clamp(26px, 5vw, 44px); font-weight: 900; margin: 10px 0 6px;
+    background: linear-gradient(95deg, #ffffff, #7ef4ff 55%, #ffd15c);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .sub { color: #a3c6e8; font-size: 15px; line-height: 1.5; margin-bottom: 16px; }
+  .grid-tips {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+    gap: 9px; text-align: left; margin-bottom: 18px;
+  }
+  .tip {
+    background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 13px; padding: 10px 12px; font-size: 12.8px; line-height: 1.38;
+  }
+  .tip b { display: block; color: #00e5ff; margin-bottom: 2px; }
+  .btn-col { display: flex; flex-direction: column; gap: 10px; align-items: center; }
+  .btn-main {
+    width: 100%; max-width: 460px; padding: 15px 22px; border: none; border-radius: 999px; cursor: pointer;
+    font: 800 16px "Segoe UI", sans-serif; color: #03131e;
+    background: linear-gradient(135deg, #00e5ff, #00ffa3);
+    box-shadow: 0 8px 28px rgba(0, 229, 255, 0.42); transition: transform .12s;
+  }
+  .btn-main:hover { transform: scale(1.02); }
+  .btn-sec {
+    width: 100%; max-width: 460px; padding: 12px 20px; border-radius: 999px; cursor: pointer;
+    font: 700 14px "Segoe UI", sans-serif; color: #fff;
+    background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.22);
+  }
+  .btn-sec:hover { background: rgba(255, 255, 255, 0.15); }
+  .btn-txt { background: none; border: none; color: #9ec8ea; text-decoration: underline; cursor: pointer; font-size: 13px; margin-top: 2px; }
+  #status { margin-top: 12px; min-height: 20px; font-size: 13px; color: #ffd15c; }
+</style>
+</head>
+<body>
+
+<!-- Dual-Eye Live Mobile Camera Passthrough Layer -->
+<div id="passthroughWrap">
+  <div class="pt-eye" id="eyeLeft"><video class="pt-video" id="videoL" playsinline muted></video></div>
+  <div class="pt-eye" id="eyeRight"><video class="pt-video" id="videoR" playsinline muted></video></div>
+</div>
+
+<!-- Transparent 3D Mixed Reality Hologram Layer -->
+<canvas id="mrCanvas"></canvas>
+<div id="mrLensMask"></div>
+<div id="mrDivider"></div>
+
+<div id="topBar">
+  <div class="pill-row">
+    <a class="pill" href="../index.html">← All Games</a>
+    <button class="pill" id="btnStereo">🥽 MR Headset Split</button>
+    <button class="pill" id="btnMode">🧊 Mode: Invasion</button>
+    <button class="pill" id="btnCam">📷 Flip Cam</button>
+    <button class="pill" id="btnFilter">🌈 Filter: Clear</button>
+    <button class="pill" id="btnRecenter">🎯 Anchor Here</button>
+  </div>
+  <div class="pill-row">
+    <button class="pill" id="btnZoomOut">Lens −</button>
+    <span class="pill" id="zoomVal">1.00×</span>
+    <button class="pill" id="btnZoomIn">Lens +</button>
+  </div>
+</div>
+
+<div id="statBar"></div>
+
+<div id="overlay">
+  <div class="card">
+    <span class="badge">🥽 Mixed Reality Passthrough • Turn Any VR Headset Into MR</span>
+    <h1>MR Reality Breach</h1>
+    <p class="sub">
+      Streams your smartphone's <b>outward rear camera</b> into both VR headset lenses while anchoring
+      <b>3D holographic portals, drones, auto-turrets, planets &amp; companion bots</b> directly inside your real room!
+    </p>
+    <div class="grid-tips">
+      <div class="tip"><b>📱 Headset Passthrough</b><span>Open/remove the front cover of your mobile VR box so the phone's rear camera sees your room &amp; hands!</span></div>
+      <div class="tip"><b>🖐️ Open Palm = Blast</b><span>Hold your real palm open in view to fire 3D plasma beams at portals &amp; drones flying in your room.</span></div>
+      <div class="tip"><b>👌 Pinch = Grab &amp; Place</b><span>Pinch 3D Auto-Turrets, Planets, Companion Bots &amp; Holo-Cubes and place them on your real desk or floor!</span></div>
+      <div class="tip"><b>🧊 2 Modes Inside MR</b><span>Battle room rifts in <b>Portal Invasion</b> OR switch to <b>MR Room Studio</b> to place &amp; throw 3D holograms!</span></div>
+    </div>
+    <div class="btn-col">
+      <button class="btn-main" id="startMRHeadset">🥽 Launch MR Headset Mode (Stereo Passthrough + Rear Camera)</button>
+      <button class="btn-sec" id="startARMono">📱 Launch Handheld / Webcam AR Mode (Single-Screen Passthrough)</button>
+      <button class="btn-sec" id="startSim">🖥️ Try in Simulated Room (No Camera Required)</button>
+      <button class="btn-txt" id="preCamToggle">Camera: Rear Outward (VR Headset) — tap to switch to Front Webcam</button>
+    </div>
+    <div id="status"></div>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from "../vr-arcade/lib/three.module.min.js";
+
+const BUNDLE_URL = new URL("../vr-arcade/lib/vision_bundle.mjs", location.href).href;
+const WASM_URL = new URL("../vr-arcade/lib/wasm", location.href).href;
+const MODEL_URL = new URL("../vr-arcade/lib/hand_landmarker.task", location.href).href;
+const WORKER_URL = new URL("../vr-arcade/engine/hand-worker.js", location.href).href;
+
+const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+let facingMode = isMobile ? "environment" : "user";
+let stereo = false;
+let useCamera = false;
+let camZoom = parseFloat(localStorage.getItem("mrArcade_zoom") || "1.0");
+let ipd = parseFloat(localStorage.getItem("vrArcade_ipd") || "0.064");
+let filterIdx = 0; // 0: Clear Reality, 1: Spatial Grid + Vivid, 2: Cyber Night-Vision
+const FILTERS = ["Clear", "Spatial Grid", "Cyber Vision"];
+
+const ptWrap = document.getElementById("passthroughWrap");
+const videoL = document.getElementById("videoL");
+const videoR = document.getElementById("videoR");
+const canvas = document.getElementById("mrCanvas");
+const divider = document.getElementById("mrDivider");
+const lensMask = document.getElementById("mrLensMask");
+const topBar = document.getElementById("topBar");
+const statBar = document.getElementById("statBar");
+const overlay = document.getElementById("overlay");
+const statusEl = document.getElementById("status");
+const preCamToggle = document.getElementById("preCamToggle");
+
+function syncPreCamText() {
+  preCamToggle.textContent = `Camera: ${facingMode === "environment" ? "Rear Outward (VR Headset)" : "Front Webcam (Laptop/Selfie)"} — tap to switch`;
+}
+syncPreCamText();
+preCamToggle.addEventListener("click", () => {
+  facingMode = facingMode === "environment" ? "user" : "environment";
+  syncPreCamText();
+});
+
+// ============================================================================
+// WebAudio Spatial / Hologram Sound Synthesizer
+// ============================================================================
+let actx = null, noiseBuf = null;
+function initAudio() {
+  if (actx) { actx.resume?.().catch(() => {}); return; }
+  try {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    const len = actx.sampleRate;
+    noiseBuf = actx.createBuffer(1, len, len);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  } catch (_) {}
+}
+function tone(freq, dur = 0.14, type = "sine", vol = 0.12, slide = 1) {
+  if (!actx) return;
+  try {
+    const t = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
+    o.type = type; o.frequency.setValueAtTime(Math.max(25, freq), t);
+    if (slide !== 1) o.frequency.exponentialRampToValueAtTime(Math.max(25, freq * slide), t + dur);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(actx.destination); o.start(t); o.stop(t + dur + 0.01);
+  } catch (_) {}
+}
+function noise(dur = 0.18, freq = 1100, vol = 0.16) {
+  if (!actx || !noiseBuf) return;
+  try {
+    const t = actx.currentTime, s = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain();
+    s.buffer = noiseBuf; f.type = "bandpass"; f.frequency.value = freq; f.Q.value = 1.1;
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(f).connect(g).connect(actx.destination); s.start(t); s.stop(t + dur + 0.01);
+  } catch (_) {}
+}
+const sfx = {
+  click() { tone(760, 0.05, "triangle", 0.09, 1.3); },
+  grab() { tone(380, 0.08, "sine", 0.11, 1.55); },
+  place() { tone(520, 0.11, "triangle", 0.12, 1.4); tone(780, 0.14, "sine", 0.09, 1.2); },
+  blast() { tone(620, 0.15, "sawtooth", 0.09, 0.3); noise(0.1, 1900, 0.12); },
+  turret() { tone(1150, 0.09, "square", 0.06, 0.45); },
+  boom() { noise(0.42, 260, 0.28); tone(95, 0.35, "sine", 0.2, 0.35); },
+  portal() { tone(190, 0.45, "sine", 0.1, 1.85); },
+  hit() { tone(140, 0.22, "sawtooth", 0.14, 0.6); },
+  bounce() { tone(320 + Math.random() * 160, 0.07, "sine", 0.08, 1.3); },
+  chime() { [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => tone(f, 0.16, "triangle", 0.09), i * 65)); }
+};
+
+// ============================================================================
+// Transparent WebGL2 Renderer + Stereo MR Camera Setup
+// ============================================================================
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  alpha: true,
+  antialias: !isMobile,
+  powerPreference: "high-performance"
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 1.5));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setClearColor(0x000000, 0); // 100% transparent background so real camera world shines through!
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+
+const scene = new THREE.Scene();
+const rig = new THREE.Group();
+scene.add(rig);
+
+const EYE_H = 1.45; // Comfortable standing/seated eye height above virtual room floor (y = 0)
+const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.05, 120);
+camera.position.set(0, EYE_H, 0);
+rig.add(camera);
+
+const stereoCam = new THREE.StereoCamera();
+stereoCam.aspect = 0.5;
+stereoCam.eyeSep = ipd;
+
+// Procedural PBR Reflection Map so 3D holograms/metals look physically lit inside your real room!
+{
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envS = new THREE.Scene();
+  envS.background = new THREE.Color(0x223248);
+  const l1 = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
+  l1.position.set(0, 10, -4); l1.lookAt(0, 0, 0);
+  const l2 = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), new THREE.MeshBasicMaterial({ color: 0x00e5ff, side: THREE.DoubleSide }));
+  l2.position.set(8, 3, 6); l2.lookAt(0, 0, 0);
+  envS.add(l1, l2);
+  scene.environment = pmrem.fromScene(envS, 0.04).texture;
+  pmrem.dispose();
+}
+
+scene.add(new THREE.AmbientLight(0xdff4ff, 0.95));
+const roomSun = new THREE.DirectionalLight(0xffffff, 1.6);
+roomSun.position.set(3, 8, 4);
+scene.add(roomSun);
+
+// Reusable radial glow & contact-shadow textures (contact shadows anchor 3D objects onto real-world tables/floors!)
+function makeRadialTex(innerRGBA, midRGBA, outerRGBA) {
+  const c = document.createElement("canvas"); c.width = c.height = 64;
+  const g = c.getContext("2d");
+  const grd = g.createRadialGradient(32, 32, 1, 32, 32, 32);
+  grd.addColorStop(0, innerRGBA);
+  grd.addColorStop(0.42, midRGBA);
+  grd.addColorStop(1, outerRGBA);
+  g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
+const glowTex = makeRadialTex("rgba(255,255,255,1)", "rgba(0,229,255,0.55)", "rgba(0,0,0,0)");
+const shadowTex = makeRadialTex("rgba(0,0,0,0.62)", "rgba(0,0,0,0.28)", "rgba(0,0,0,0)");
+
+function makeContactShadow(radius = 0.4) {
+  const m = new THREE.Mesh(
+    new THREE.PlaneGeometry(radius * 2, radius * 2),
+    new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false })
+  );
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = 0.01;
+  return m;
+}
+
+// Spatial Room Floor Grid & Simulated Room Wireframe (shown in Sim Mode or Spatial Grid Filter)
+const spatialGridGroup = new THREE.Group();
+{
+  const grid = new THREE.GridHelper(10, 20, 0x00e5ff, 0x0088aa);
+  grid.material.transparent = true;
+  grid.material.opacity = 0.26;
+  spatialGridGroup.add(grid);
+
+  // Subtle holographic anchor ring on real-world floor directly ahead
+  const floorRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.45, 0.5, 36),
+    new THREE.MeshBasicMaterial({ color: 0x00ffa3, side: THREE.DoubleSide, transparent: true, opacity: 0.45 })
+  );
+  floorRing.rotation.x = -Math.PI / 2;
+  floorRing.position.set(0, 0.012, -2.2);
+  spatialGridGroup.add(floorRing);
+}
+spatialGridGroup.visible = false;
+scene.add(spatialGridGroup);
+
+// Simulated physical room furniture silhouettes ONLY when running without a camera
+const simRoomGroup = new THREE.Group();
+{
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0x132038, roughness: 0.85, metalness: 0.1, side: THREE.BackSide });
+  const roomBox = new THREE.Mesh(new THREE.BoxGeometry(8, 3.4, 8), wallMat);
+  roomBox.position.set(0, 1.7, -1.2);
+  simRoomGroup.add(roomBox);
+  // Virtual desk in front of player
+  const desk = new THREE.Mesh(
+    new THREE.BoxGeometry(1.8, 0.06, 0.85),
+    new THREE.MeshStandardMaterial({ color: 0x2b3e5e, roughness: 0.5, metalness: 0.3 })
+  );
+  desk.position.set(0, 0.74, -1.85);
+  simRoomGroup.add(desk);
+}
+simRoomGroup.visible = false;
+scene.add(simRoomGroup);
+
+// ============================================================================
+// Pooled 1-Draw-Call GPU 3D Sparks (bounces off your real room's floor y = 0!)
+// ============================================================================
+const MAX_PARTICLES = 360;
+const pPos = new Float32Array(MAX_PARTICLES * 3);
+const pCol = new Float32Array(MAX_PARTICLES * 3);
+const pVel = new Float32Array(MAX_PARTICLES * 3);
+const pLife = new Float32Array(MAX_PARTICLES);
+for (let i = 0; i < MAX_PARTICLES; i++) pPos[i * 3 + 1] = -999;
+const pGeo = new THREE.BufferGeometry();
+pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3));
+pGeo.setAttribute("color", new THREE.BufferAttribute(pCol, 3));
+const pPoints = new THREE.Points(
+  pGeo,
+  new THREE.PointsMaterial({ size: 0.11, map: glowTex, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })
+);
+pPoints.frustumCulled = false;
+scene.add(pPoints);
+let pCursor = 0;
+const _tmpCol = new THREE.Color();
+
+function emitSparks(pos, count = 16, hex = 0x00e5ff, speed = 2.8) {
+  _tmpCol.set(hex);
+  for (let k = 0; k < count; k++) {
+    const i = pCursor; pCursor = (pCursor + 1) % MAX_PARTICLES;
+    pPos[i * 3] = pos.x; pPos[i * 3 + 1] = pos.y; pPos[i * 3 + 2] = pos.z;
+    const a = Math.random() * Math.PI * 2, e = (Math.random() - 0.3) * Math.PI;
+    const s = speed * (0.4 + Math.random() * 0.8);
+    pVel[i * 3] = Math.cos(a) * Math.cos(e) * s;
+    pVel[i * 3 + 1] = Math.sin(e) * s + 0.8;
+    pVel[i * 3 + 2] = Math.sin(a) * Math.cos(e) * s;
+    pCol[i * 3] = _tmpCol.r; pCol[i * 3 + 1] = _tmpCol.g; pCol[i * 3 + 2] = _tmpCol.b;
+    pLife[i] = 0.55 + Math.random() * 0.45;
+  }
+}
+function updateSparks(dt) {
+  let dirty = false;
+  for (let i = 0; i < MAX_PARTICLES; i++) {
+    if (pLife[i] <= 0) continue;
+    dirty = true;
+    pLife[i] -= dt;
+    if (pLife[i] <= 0) { pPos[i * 3 + 1] = -999; continue; }
+    pVel[i * 3 + 1] -= 5.8 * dt;
+    pPos[i * 3] += pVel[i * 3] * dt;
+    pPos[i * 3 + 1] += pVel[i * 3 + 1] * dt;
+    pPos[i * 3 + 2] += pVel[i * 3 + 2] * dt;
+    // Bounce sparks right off the real-world room floor!
+    if (pPos[i * 3 + 1] < 0.02) {
+      pPos[i * 3 + 1] = 0.02;
+      pVel[i * 3 + 1] *= -0.55;
+    }
+  }
+  if (dirty) {
+    pGeo.attributes.position.needsUpdate = true;
+    pGeo.attributes.color.needsUpdate = true;
+  }
+}
+
+// ============================================================================
+// Stereo-Safe 3D Visor HUD & Mode Switcher Dock (renders cleanly in both eyes)
+// ============================================================================
+const hudCanvas = document.createElement("canvas");
+hudCanvas.width = 768; hudCanvas.height = 156;
+const hudCtx = hudCanvas.getContext("2d");
+const hudTex = new THREE.CanvasTexture(hudCanvas);
+hudTex.colorSpace = THREE.SRGBColorSpace;
+const hudMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.92, 0.185),
+  new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthTest: false, depthWrite: false, toneMapped: false })
+);
+hudMesh.position.set(0, 0.44, -1.28);
+hudMesh.renderOrder = 999;
+camera.add(hudMesh);
+let lastHudKey = "";
+
+function updateHUD(left, center, right, sub, barPct = 1, barCol = "#00ffa3") {
+  const key = `${left}|${center}|${right}|${sub}|${barPct.toFixed(2)}|${barCol}`;
+  if (key === lastHudKey) return;
+  lastHudKey = key;
+  const g = hudCtx;
+  g.clearRect(0, 0, 768, 156);
+  g.fillStyle = "rgba(4, 12, 26, 0.62)";
+  g.strokeStyle = "#00e5ff"; g.lineWidth = 3;
+  g.beginPath(); g.roundRect(12, 10, 744, 136, 22); g.fill(); g.stroke();
+  g.textBaseline = "middle";
+  g.font = "800 24px 'Segoe UI', sans-serif"; g.fillStyle = "#ffffff"; g.textAlign = "left";
+  g.fillText(left, 32, 48, 220);
+  g.font = "900 26px 'Segoe UI', sans-serif"; g.fillStyle = "#00ffa3"; g.textAlign = "center";
+  g.fillText(center, 384, 48, 250);
+  g.font = "800 24px 'Segoe UI', sans-serif"; g.fillStyle = "#ffd15c"; g.textAlign = "right";
+  g.fillText(right, 736, 48, 220);
+  g.font = "600 19px 'Segoe UI', sans-serif"; g.fillStyle = "#c2e4ff"; g.textAlign = "center";
+  g.fillText(sub, 384, 88, 690);
+  g.fillStyle = "rgba(255,255,255,0.16)"; g.beginPath(); g.roundRect(40, 114, 688, 16, 8); g.fill();
+  g.fillStyle = barCol; g.beginPath(); g.roundRect(40, 114, Math.max(8, 688 * THREE.MathUtils.clamp(barPct, 0, 1)), 16, 8); g.fill();
+  hudTex.needsUpdate = true;
+}
+
+// Center Gaze Reticle + Dwell Progress Ring
+const reticleGroup = new THREE.Group();
+reticleGroup.position.set(0, 0, -1.25);
+const retDot = new THREE.Mesh(
+  new THREE.RingGeometry(0.006, 0.012, 20),
+  new THREE.MeshBasicMaterial({ color: 0x00ffa3, transparent: true, opacity: 0.85, depthTest: false, toneMapped: false })
+);
+retDot.renderOrder = 998;
+const retDwell = new THREE.Mesh(
+  new THREE.RingGeometry(0.018, 0.026, 24),
+  new THREE.MeshBasicMaterial({ color: 0xffd15c, side: THREE.DoubleSide, transparent: true, depthTest: false, toneMapped: false })
+);
+retDwell.visible = false;
+retDwell.renderOrder = 998;
+reticleGroup.add(retDot, retDwell);
+camera.add(reticleGroup);
+
+// ============================================================================
+// Pixel-Accurate Real-Hand -> 3D Passthrough Registration + 3D Exo-Glove
+// ============================================================================
+const FINGER_CHAINS = [[0,1,2,3,4],[0,5,6,7,8],[0,9,10,11,12],[0,13,14,15,16],[0,17,18,19,20]];
+const hands = [0, 1].map((i) => {
+  const root = new THREE.Group();
+  root.visible = false;
+  const mat = new THREE.MeshStandardMaterial({ color: 0x00e5ff, emissive: 0x0088aa, emissiveIntensity: 0.8, roughness: 0.2, metalness: 0.8 });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.005, 10, 28), mat);
+  const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.018, 1), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  root.add(ring, core);
+
+  const joints = Array.from({ length: 21 }, () => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 6), mat);
+    m.visible = false;
+    root.add(m);
+    return m;
+  });
+  const bonePos = new Float32Array(FINGER_CHAINS.length * 4 * 2 * 3);
+  const boneGeo = new THREE.BufferGeometry();
+  boneGeo.setAttribute("position", new THREE.BufferAttribute(bonePos, 3));
+  const bones = new THREE.LineSegments(boneGeo, new THREE.LineBasicMaterial({ color: 0x84ffff, transparent: true, opacity: 0.9 }));
+  bones.visible = false;
+  root.add(bones);
+  camera.add(root);
+
+  return {
+    idx: i, root, mat, ring, core, joints, bones, bonePos,
+    active: false, tracked: false, lastSeen: -1e9,
+    localPos: new THREE.Vector3(i === 0 ? 0.16 : -0.16, -0.12, -0.58),
+    targetLocal: new THREE.Vector3(i === 0 ? 0.16 : -0.16, -0.12, -0.58),
+    worldPos: new THREE.Vector3(), prevWorld: new THREE.Vector3(), worldVel: new THREE.Vector3(),
+    forward: new THREE.Vector3(0, 0, -1),
+    pinch: false, justPinched: false, justReleased: false,
+    openPalm: false, fist: false, roll: 0,
+    fireCd: 0, rawLm: null, grabbed: null
+  };
+});
+
+// Maps normalized video coords (0..1) to exact Three.js camera-local meters matching object-fit:cover + camZoom!
+function videoNormToCameraLocal(nx, ny, depthM) {
+  const eyeW = stereo ? window.innerWidth * 0.5 : window.innerWidth;
+  const eyeH = Math.max(1, window.innerHeight);
+  const viewAspect = eyeW / eyeH;
+  const vw = videoL.videoWidth || 640;
+  const vh = videoL.videoHeight || 480;
+  const vidAspect = vw / vh;
+
+  let ndcX, ndcY;
+  if (vidAspect > viewAspect) {
+    const cropX = viewAspect / vidAspect;
+    ndcX = ((nx - 0.5) / cropX) * 2 * camZoom;
+    ndcY = (0.5 - ny) * 2 * camZoom;
+  } else {
+    const cropY = vidAspect / viewAspect;
+    ndcX = (nx - 0.5) * 2 * camZoom;
+    ndcY = ((0.5 - ny) / cropY) * 2 * camZoom;
+  }
+
+  const halfH = depthM * Math.tan(THREE.MathUtils.degToRad(camera.fov) * 0.5);
+  const halfW = halfH * (window.innerWidth / Math.max(1, window.innerHeight));
+  return new THREE.Vector3(
+    THREE.MathUtils.clamp(ndcX * halfW, -0.85, 0.85),
+    THREE.MathUtils.clamp(ndcY * halfH, -0.65, 0.65),
+    -depthM
+  );
+}
+
+// ============================================================================
+// Camera Passthrough Stream + Background MediaPipe Hand Worker
+// ============================================================================
+let stream = null, worker = null, workerBusy = false, workerSentAt = 0, lastVideoTime = -1, detectCounter = 0, detectHz = 0;
+
+function applyVideoTransform() {
+  const mirror = facingMode === "user" ? "scaleX(-1) " : "";
+  const tf = `${mirror}scale(${camZoom.toFixed(3)})`;
+  videoL.style.transform = tf;
+  videoR.style.transform = tf;
+  document.getElementById("zoomVal").textContent = `${camZoom.toFixed(2)}×`;
+}
+
+async function startPassthroughCamera() {
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  statusEl.textContent = `Starting ${facingMode === "environment" ? "rear outward" : "front"} camera passthrough…`;
+  stream = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: {
+      facingMode: { ideal: facingMode },
+      width: { ideal: 960 },
+      height: { ideal: 540 },
+      frameRate: { ideal: 60 }
+    }
+  });
+  videoL.srcObject = stream;
+  videoR.srcObject = stream;
+  videoL.style.display = "block";
+  videoR.style.display = "block";
+  applyVideoTransform();
+  await new Promise((r) => (videoL.onloadedmetadata = r));
+  await Promise.all([videoL.play(), videoR.play().catch(() => {})]);
+}
+
+async function startHandWorker() {
+  if (worker) return;
+  statusEl.textContent = "Loading Mixed Reality 3D Hand-Tracking AI…";
+  worker = await new Promise((resolve, reject) => {
+    const w = new Worker(WORKER_URL);
+    const timer = setTimeout(() => { w.terminate(); reject(new Error("Hand AI timeout")); }, 20000);
+    w.onmessage = (e) => {
+      if (e.data.type === "ready") {
+        clearTimeout(timer);
+        w.onmessage = (ev) => {
+          if (ev.data.type === "result") {
+            workerBusy = false;
+            onHandsDetected(ev.data.hands, performance.now());
+          }
+        };
+        resolve(w);
+      } else if (e.data.type === "error") {
+        clearTimeout(timer); w.terminate(); reject(new Error(e.data.message));
+      }
+    };
+    w.postMessage({ type: "init", bundleUrl: BUNDLE_URL, wasmUrl: WASM_URL, modelUrl: MODEL_URL, numHands: 2 });
+  });
+}
+
+function onHandsDetected(rawHands, now) {
+  detectCounter++;
+  const mirror = facingMode === "user";
+  for (let i = 0; i < rawHands.length && i < 2; i++) {
+    const slot = rawHands.length === 1 ? 0 : i;
+    const h = hands[slot];
+    const p = rawHands[i].pts;
+    const lx = (k) => (mirror ? 1 - p[k * 3] : p[k * 3]);
+    const ly = (k) => p[k * 3 + 1];
+    const lz = (k) => p[k * 3 + 2];
+
+    const cx = (lx(0) + lx(5) + lx(9) + lx(17)) * 0.25;
+    const cy = (ly(0) + ly(5) + ly(9) + ly(17)) * 0.25;
+    const palmLen = Math.max(0.05, Math.hypot(lx(9) - lx(0), ly(9) - ly(0)));
+    const depthM = THREE.MathUtils.clamp(0.88 - (palmLen - 0.14) * 1.7, 0.36, 0.95);
+
+    h.targetLocal.copy(videoNormToCameraLocal(cx, cy, depthM));
+    h.rawLm = p;
+    h.tracked = true;
+    h.lastSeen = now;
+    h.roll = Math.atan2(ly(17) - ly(5), lx(17) - lx(5));
+
+    const d = (a, b) => Math.hypot(lx(a) - lx(b), ly(a) - ly(b), (lz(a) - lz(b)) * 0.4);
+    const pinchRatio = d(4, 8) / palmLen;
+    let ext = 0;
+    for (const [tip, pip] of [[8,6],[12,10],[16,14],[20,18]]) {
+      if (d(tip, 0) > d(pip, 0) * 1.13 && d(tip, 0) / palmLen > 1.38) ext++;
+    }
+    h._rawPinch = pinchRatio < 0.46;
+    h._rawOpen = ext >= 3 && !h._rawPinch;
+    h._rawFist = ext <= 1 && !h._rawPinch;
+  }
+}
+
+// ============================================================================
+// 360° Head Orientation (Smartphone Gyroscope + Mouse/Touch Look)
+// ============================================================================
+let yaw = 0, pitch = 0, gyroEnabled = false, needGyroCalib = true, gyroYawOffset = 0;
+const gyroQuat = new THREE.Quaternion();
+const mouse = { nx: 0.14, ny: -0.1, downL: false, downR: false, looking: false, lx: 0, ly: 0 };
+const keys = {};
+
+{
+  const zee = new THREE.Vector3(0, 0, 1);
+  const eul = new THREE.Euler();
+  const q0 = new THREE.Quaternion();
+  const q1 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5));
+  window.addEventListener("deviceorientation", (e) => {
+    if (e.alpha === null || e.beta === null || e.gamma === null) return;
+    const orient = THREE.MathUtils.degToRad(screen.orientation?.angle || window.orientation || 0);
+    eul.set(THREE.MathUtils.degToRad(e.beta), THREE.MathUtils.degToRad(e.alpha), -THREE.MathUtils.degToRad(e.gamma), "YXZ");
+    gyroQuat.setFromEuler(eul).multiply(q1).multiply(q0.setFromAxisAngle(zee, -orient));
+    gyroEnabled = true;
+    if (needGyroCalib) { recenterRoom(); needGyroCalib = false; }
+  });
+}
+
+function recenterRoom() {
+  if (gyroEnabled) {
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(gyroQuat);
+    gyroYawOffset = Math.atan2(-fwd.x, -fwd.z);
+  }
+  yaw = 0; pitch = 0;
+  sfx.click();
+}
+
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+canvas.addEventListener("pointerdown", (e) => {
+  initAudio();
+  mouse.lx = e.clientX; mouse.ly = e.clientY;
+  if (e.button === 2) { mouse.downR = true; mouse.looking = true; }
+  else { mouse.downL = true; if (e.pointerType === "touch" && !gyroEnabled) mouse.looking = true; }
+  updateMousePos(e);
+});
+window.addEventListener("pointermove", (e) => {
+  const dx = e.clientX - mouse.lx, dy = e.clientY - mouse.ly;
+  mouse.lx = e.clientX; mouse.ly = e.clientY;
+  if (mouse.looking) {
+    yaw -= dx * 0.0032;
+    pitch = THREE.MathUtils.clamp(pitch - dy * 0.0032, -1.35, 1.35);
+  }
+  updateMousePos(e);
+});
+window.addEventListener("pointerup", (e) => {
+  if (e.button === 2) { mouse.downR = false; mouse.looking = false; }
+  else { mouse.downL = false; mouse.looking = false; }
+});
+window.addEventListener("keydown", (e) => {
+  keys[e.code] = true;
+  if (e.code === "KeyR") recenterRoom();
+  if (e.code === "KeyM") toggleGameMode();
+});
+window.addEventListener("keyup", (e) => { keys[e.code] = false; });
+
+function updateMousePos(e) {
+  const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
+  let nx = (e.clientX / w) * 2 - 1;
+  if (stereo) nx = e.clientX < w * 0.5 ? (e.clientX / (w * 0.5)) * 2 - 1 : ((e.clientX - w * 0.5) / (w * 0.5)) * 2 - 1;
+  const ny = -((e.clientY / h) * 2 - 1);
+  mouse.nx = THREE.MathUtils.clamp(nx, -1, 1) * 0.48;
+  mouse.ny = THREE.MathUtils.clamp(ny, -1, 1) * 0.36;
+}
+
+// ============================================================================
+// Mixed Reality World Content:
+//   Mode "invasion": Dimensional Rifts open in your real room, spawning 3D drones + grabbable Auto-Turrets!
+//   Mode "sandbox":  Place & play with 3D Solar Systems, Companion Bots, Turrets & Bouncing Physics Holo-Cubes!
+// ============================================================================
+let gameMode = "invasion"; // "invasion" | "sandbox"
+const worldRoot = new THREE.Group();
+scene.add(worldRoot);
+
+let score = 0, best = parseInt(localStorage.getItem("mrRealityBest") || "0", 10);
+let wave = 1, roomShield = 100, kills = 0;
+const rifts = [];
+const drones = [];
+const bolts = [];
+const turrets = [];
+const pickups = [];
+const sandboxProps = [];
+const laserLines = [];
+
+// Floating 3D Holographic Wrist/Side Palette (for spawning MR objects or switching mode inside headset!)
+const dockGroup = new THREE.Group();
+scene.add(dockGroup);
+const dockButtons = [];
+
+function makeHoloButton(label, hex, x, y, z, onTrigger) {
+  const grp = new THREE.Group();
+  grp.position.set(x, y, z);
+  const c = document.createElement("canvas"); c.width = 256; c.height = 96;
+  const g = c.getContext("2d");
+  g.fillStyle = "rgba(6, 18, 36, 0.82)";
+  g.strokeStyle = hex; g.lineWidth = 5;
+  g.beginPath(); g.roundRect(8, 8, 240, 80, 22); g.fill(); g.stroke();
+  g.font = "900 26px 'Segoe UI', sans-serif"; g.fillStyle = hex;
+  g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(label, 128, 49);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.42, 0.16),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, toneMapped: false })
+  );
+  grp.add(mesh);
+  dockGroup.add(grp);
+  const btn = { grp, mesh, onTrigger, cd: 0 };
+  dockButtons.push(btn);
+  return btn;
+}
+
+const modeHoloBtn = makeHoloButton("🧊 STUDIO", "#00ffa3", -0.62, 1.56, -1.85, () => toggleGameMode());
+const spawnSolarBtn = makeHoloButton("+ 🪐 SOLAR", "#ffd15c", -0.46, 1.82, -1.85, () => spawnSandboxProp("solar"));
+const spawnBotBtn = makeHoloButton("+ 🤖 DESK BOT", "#00e5ff", 0.0, 1.82, -1.85, () => spawnSandboxProp("bot"));
+const spawnCubeBtn = makeHoloButton("+ 🎲 HOLO CUBE", "#ff4081", 0.46, 1.82, -1.85, () => spawnSandboxProp("cube"));
+const spawnTurretBtn = makeHoloButton("+ ⚡ TURRET", "#69f0ae", 0.62, 1.56, -1.85, () => deployTurret(new THREE.Vector3((Math.random() - 0.5) * 0.9, 0.72, -1.8)));
+
+function syncSandboxButtons() {
+  const sb = gameMode === "sandbox";
+  spawnSolarBtn.grp.visible = sb;
+  spawnBotBtn.grp.visible = sb;
+  spawnCubeBtn.grp.visible = sb;
+  for (const r of rifts) { r.grp.visible = !sb; r.shadow.visible = !sb; }
+  for (const d of drones) { d.grp.visible = !sb; d.shadow.visible = !sb; }
+  for (const sp of sandboxProps) { sp.grp.visible = sb; sp.shadow.visible = sb; }
+  document.getElementById("btnMode").textContent = sb ? "⚡ Mode: Studio" : "🧊 Mode: Invasion";
+}
+
+// ---------- Mode 1: MR Portal Rifts, Drones & Placeable Auto-Turrets ----------
+function spawnRift(pos) {
+  const grp = new THREE.Group();
+  grp.position.copy(pos);
+  grp.lookAt(0, EYE_H, 0);
+
+  const outer = new THREE.Mesh(
+    new THREE.TorusGeometry(0.52, 0.045, 12, 36),
+    new THREE.MeshStandardMaterial({ color: 0xb388ff, emissive: 0x7c4dff, emissiveIntensity: 1.4, roughness: 0.2 })
+  );
+  const vortex = new THREE.Mesh(
+    new THREE.CircleGeometry(0.49, 28),
+    new THREE.MeshBasicMaterial({ color: 0x220848, transparent: true, opacity: 0.78, side: THREE.DoubleSide })
+  );
+  const innerRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.24, 0.44, 24),
+    new THREE.MeshBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.65, side: THREE.DoubleSide })
+  );
+  innerRing.position.z = 0.02;
+  grp.add(outer, vortex, innerRing);
+
+  const shadow = makeContactShadow(0.55);
+  scene.add(shadow);
+  worldRoot.add(grp);
+  sfx.portal();
+  rifts.push({ grp, outer, innerRing, shadow, hp: 140 + wave * 30, spawnT: 1.0 });
+}
+
+function spawnDrone(origin) {
+  const grp = new THREE.Group();
+  grp.position.copy(origin);
+  const body = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.2, 1),
+    new THREE.MeshStandardMaterial({ color: 0x263238, metalness: 0.85, roughness: 0.2 })
+  );
+  const eye = new THREE.Mesh(
+    new THREE.SphereGeometry(0.09, 12, 10),
+    new THREE.MeshBasicMaterial({ color: 0xff3d5a })
+  );
+  eye.position.z = 0.14;
+  const halo = new THREE.Mesh(
+    new THREE.TorusGeometry(0.27, 0.018, 8, 24),
+    new THREE.MeshBasicMaterial({ color: 0xff5252 })
+  );
+  halo.rotation.x = Math.PI / 2;
+  grp.add(body, eye, halo);
+
+  const shadow = makeContactShadow(0.3);
+  scene.add(shadow);
+  worldRoot.add(grp);
+
+  const targetAnchor = new THREE.Vector3(
+    (Math.random() - 0.5) * 3.0,
+    0.85 + Math.random() * 1.15,
+    -1.45 - Math.random() * 1.7
+  );
+  drones.push({
+    grp, halo, shadow, hp: 65 + wave * 14, anchor: targetAnchor,
+    phase: Math.random() * 6.28, fireCd: 2.0 + Math.random() * 1.8
+  });
+}
+
+function deployTurret(pos) {
+  const grp = new THREE.Group();
+  grp.position.copy(pos);
+
+  const base = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.14, 0.2, 0.1, 16),
+    new THREE.MeshStandardMaterial({ color: 0x1c2d42, metalness: 0.8, roughness: 0.25 })
+  );
+  const head = new THREE.Group();
+  head.position.y = 0.14;
+  const pod = new THREE.Mesh(
+    new THREE.SphereGeometry(0.12, 14, 12),
+    new THREE.MeshStandardMaterial({ color: 0x00e5ff, emissive: 0x005577, emissiveIntensity: 0.6, metalness: 0.7, roughness: 0.2 })
+  );
+  const barrel = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.025, 0.03, 0.24, 10),
+    new THREE.MeshStandardMaterial({ color: 0xe0f7fa, metalness: 0.9, roughness: 0.15 })
+  );
+  barrel.rotation.x = Math.PI / 2;
+  barrel.position.z = 0.14;
+  head.add(pod, barrel);
+  grp.add(base, head);
+
+  const shadow = makeContactShadow(0.28);
+  scene.add(shadow);
+  worldRoot.add(grp);
+  sfx.place();
+  emitSparks(pos, 18, 0x00ffa3, 2.2);
+
+  if (turrets.length >= 4) {
+    const old = turrets.shift();
+    worldRoot.remove(old.grp);
+    scene.remove(old.shadow);
+  }
+  turrets.push({ grp, head, shadow, cd: 0.4, grabbable: true });
+}
+
+function spawnTurretPickup(pos) {
+  const grp = new THREE.Group();
+  grp.position.copy(pos);
+  const core = new THREE.Mesh(
+    new THREE.DodecahedronGeometry(0.13),
+    new THREE.MeshStandardMaterial({ color: 0x00ffa3, emissive: 0x00aa66, emissiveIntensity: 0.9, metalness: 0.6, roughness: 0.2 })
+  );
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.2, 0.014, 8, 24),
+    new THREE.MeshBasicMaterial({ color: 0xffd15c })
+  );
+  grp.add(core, ring);
+  worldRoot.add(grp);
+  pickups.push({ grp, ring, life: 14 });
+}
+
+function addLaserBeam(p0, p1, hex = 0x00e5ff, dur = 0.12) {
+  const geo = new THREE.BufferGeometry().setFromPoints([p0.clone(), p1.clone()]);
+  const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: hex, linewidth: 2, transparent: true }));
+  scene.add(line);
+  laserLines.push({ line, geo, life: dur, max: dur });
+}
+
+// ---------- Mode 2: MR Hologram Room Sandbox Objects ----------
+function spawnSandboxProp(kind) {
+  const grp = new THREE.Group();
+  const spawnPos = new THREE.Vector3((Math.random() - 0.5) * 0.8, 1.05, -1.45);
+  grp.position.copy(spawnPos);
+  const shadow = makeContactShadow(kind === "solar" ? 0.5 : 0.28);
+  scene.add(shadow);
+
+  const prop = { kind, grp, shadow, vel: new THREE.Vector3(), heldBy: null, phase: Math.random() * 6.28, physics: kind === "cube" };
+
+  if (kind === "solar") {
+    const sun = new THREE.Mesh(
+      new THREE.SphereGeometry(0.15, 18, 14),
+      new THREE.MeshBasicMaterial({ color: 0xffca28 })
+    );
+    grp.add(sun);
+    const orbits = [];
+    const specs = [
+      [0.28, 0.04, 0x29b6f6, 2.2, false],
+      [0.42, 0.055, 0xff7043, 1.45, false],
+      [0.58, 0.07, 0xffe082, 0.95, true]
+    ];
+    for (const [rad, sz, col, spd, hasRing] of specs) {
+      const track = new THREE.Mesh(
+        new THREE.RingGeometry(rad - 0.004, rad + 0.004, 36),
+        new THREE.MeshBasicMaterial({ color: 0x80deea, transparent: true, opacity: 0.35, side: THREE.DoubleSide })
+      );
+      track.rotation.x = Math.PI / 2;
+      grp.add(track);
+      const piv = new THREE.Group();
+      const pl = new THREE.Mesh(new THREE.SphereGeometry(sz, 14, 12), new THREE.MeshStandardMaterial({ color: col, roughness: 0.35, metalness: 0.25 }));
+      pl.position.x = rad;
+      if (hasRing) {
+        const rg = new THREE.Mesh(new THREE.RingGeometry(sz * 1.35, sz * 2.1, 24), new THREE.MeshBasicMaterial({ color: 0xffe0b2, side: THREE.DoubleSide, transparent: true, opacity: 0.75 }));
+        rg.rotation.x = 1.2;
+        pl.add(rg);
+      }
+      piv.add(pl);
+      grp.add(piv);
+      orbits.push({ piv, spd });
+    }
+    prop.orbits = orbits;
+  } else if (kind === "bot") {
+    grp.position.y = 0.0;
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 0.18), new THREE.MeshStandardMaterial({ color: 0x00e5ff, metalness: 0.7, roughness: 0.25 }));
+    torso.position.y = 0.26;
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.17, 0.18), new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.5, roughness: 0.2 }));
+    head.position.y = 0.5;
+    const visor = new THREE.Mesh(new THREE.PlaneGeometry(0.17, 0.07), new THREE.MeshBasicMaterial({ color: 0x00ffa3 }));
+    visor.position.set(0, 0.5, 0.095);
+    const armL = new THREE.Mesh(new THREE.CapsuleGeometry(0.032, 0.14, 4, 8), new THREE.MeshStandardMaterial({ color: 0xffca28, metalness: 0.6 }));
+    armL.position.set(-0.17, 0.28, 0);
+    const armR = armL.clone();
+    armR.position.set(0.17, 0.28, 0);
+    grp.add(torso, head, visor, armL, armR);
+    prop.head = head; prop.armR = armR; prop.hopV = 0;
+  } else {
+    const col = [0xff4081, 0x00e5ff, 0xffd15c, 0x69f0ae][sandboxProps.length % 4];
+    const cube = new THREE.Mesh(
+      new THREE.BoxGeometry(0.22, 0.22, 0.22),
+      new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.35, metalness: 0.75, roughness: 0.18 })
+    );
+    grp.add(cube);
+    prop.vel.set((Math.random() - 0.5) * 0.8, 1.2, (Math.random() - 0.5) * 0.5);
+  }
+
+  worldRoot.add(grp);
+  sandboxProps.push(prop);
+  sfx.place();
+  emitSparks(grp.position, 18, 0x00e5ff, 2.0);
+  if (sandboxProps.length > 10) {
+    const old = sandboxProps.shift();
+    worldRoot.remove(old.grp);
+    scene.remove(old.shadow);
+  }
+}
+
+function toggleGameMode() {
+  gameMode = gameMode === "invasion" ? "sandbox" : "invasion";
+  sfx.chime();
+  syncSandboxButtons();
+  if (gameMode === "sandbox" && sandboxProps.length === 0) {
+    spawnSandboxProp("solar");
+    spawnSandboxProp("bot");
+    spawnSandboxProp("cube");
+  }
+}
+
+// ============================================================================
+// Core Mixed Reality Gameplay Loop
+// ============================================================================
+const gazeRay = new THREE.Raycaster();
+let dwellTarget = null, dwellT = 0;
+let riftSpawnCd = 0.6;
+
+function firePlayerBlast(hand) {
+  sfx.blast();
+  const origin = hand.worldPos.clone();
+  const dir = hand.forward.clone();
+
+  // Magnetic aim cone against drones & rifts in your real room
+  let bestObj = null, bestPos = null, bestKind = "", bestScore = 1e9;
+  const tmp = new THREE.Vector3();
+
+  for (const d of drones) {
+    tmp.copy(d.grp.position).sub(origin);
+    const dist = tmp.length();
+    const ang = tmp.normalize().angleTo(dir);
+    if (ang < 0.34 && ang * 8 + dist * 0.1 < bestScore) {
+      bestScore = ang * 8 + dist * 0.1; bestObj = d; bestPos = d.grp.position; bestKind = "drone";
+    }
+  }
+  for (const r of rifts) {
+    tmp.copy(r.grp.position).sub(origin);
+    const dist = tmp.length();
+    const ang = tmp.normalize().angleTo(dir);
+    if (ang < 0.34 && ang * 9 + dist * 0.12 < bestScore) {
+      bestScore = ang * 9 + dist * 0.12; bestObj = r; bestPos = r.grp.position; bestKind = "rift";
+    }
+  }
+
+  if (bestObj) {
+    addLaserBeam(origin, bestPos, 0x00ffa3, 0.14);
+    damageEnemy(bestObj, bestKind, 42);
+  } else {
+    addLaserBeam(origin, origin.clone().addScaledVector(dir, 5.5), 0x00e5ff, 0.1);
+  }
+}
+
+function damageEnemy(obj, kind, dmg) {
+  obj.hp -= dmg;
+  emitSparks(obj.grp.position, 14, kind === "rift" ? 0xb388ff : 0xff5252, 2.8);
+  if (obj.hp <= 0) {
+    sfx.boom();
+    emitSparks(obj.grp.position, 30, 0xffd15c, 4.0);
+    if (kind === "drone") {
+      score += 100; kills++;
+      if (Math.random() < 0.42) spawnTurretPickup(obj.grp.position);
+      worldRoot.remove(obj.grp); scene.remove(obj.shadow);
+      drones.splice(drones.indexOf(obj), 1);
+    } else {
+      score += 350; wave++;
+      spawnTurretPickup(obj.grp.position);
+      worldRoot.remove(obj.grp); scene.remove(obj.shadow);
+      rifts.splice(rifts.indexOf(obj), 1);
+    }
+    if (score > best) { best = score; localStorage.setItem("mrRealityBest", String(best)); }
+  }
+}
+
+function updateHandsAndHead(dt, now) {
+  if (keys.ArrowLeft) yaw += 1.6 * dt;
+  if (keys.ArrowRight) yaw -= 1.6 * dt;
+  if (keys.ArrowUp) pitch = THREE.MathUtils.clamp(pitch + 1.4 * dt, -1.3, 1.3);
+  if (keys.ArrowDown) pitch = THREE.MathUtils.clamp(pitch - 1.4 * dt, -1.3, 1.3);
+
+  if (gyroEnabled) {
+    const qOff = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -gyroYawOffset + yaw);
+    camera.quaternion.copy(qOff).multiply(gyroQuat);
+  } else {
+    camera.rotation.order = "YXZ";
+    camera.rotation.y = yaw;
+    camera.rotation.x = pitch;
+  }
+  rig.updateMatrixWorld(true);
+
+  if (useCamera && worker && !workerBusy && videoL.readyState >= 2 && videoL.currentTime !== lastVideoTime) {
+    lastVideoTime = videoL.currentTime; workerBusy = true; workerSentAt = now;
+    createImageBitmap(videoL).then((bmp) => worker.postMessage({ type: "frame", bitmap: bmp, ts: now }, [bmp]), () => { workerBusy = false; });
+  }
+  if (workerBusy && now - workerSentAt > 2500) workerBusy = false;
+
+  const mirror = facingMode === "user";
+  for (let i = 0; i < 2; i++) {
+    const h = hands[i];
+    const seen = useCamera && now - h.lastSeen < 420;
+    h.tracked = seen;
+    const prevPinch = h.pinch;
+    h.prevWorld.copy(h.worldPos);
+
+    if (seen) {
+      h.active = true;
+      h.localPos.lerp(h.targetLocal, Math.min(1, dt * 24));
+      h.pinch = !!h._rawPinch;
+      h.openPalm = !!h._rawOpen;
+      h.fist = !!h._rawFist;
+    } else if (i === 0) {
+      h.active = true;
+      const tx = stereo && gyroEnabled ? 0 : mouse.nx;
+      const ty = stereo && gyroEnabled ? -0.08 : mouse.ny;
+      h.localPos.lerp(new THREE.Vector3(tx, ty, -0.58), Math.min(1, dt * 18));
+      h.pinch = mouse.downL || !!keys.KeyF;
+      h.openPalm = !!keys.Space || (mouse.downL && !h.grabbed && gameMode === "invasion");
+      h.fist = mouse.downR || !!keys.KeyG;
+    } else {
+      h.active = false; h.pinch = h.openPalm = h.fist = false;
+    }
+
+    h.justPinched = h.pinch && !prevPinch;
+    h.justReleased = !h.pinch && prevPinch;
+
+    h.root.visible = h.active;
+    h.root.position.copy(h.localPos);
+    h.root.rotation.set(0, 0, -h.roll);
+    h.root.updateMatrixWorld(true);
+
+    h.worldPos.copy(h.localPos).applyMatrix4(camera.matrixWorld);
+    if (h.prevWorld.lengthSq() === 0) h.prevWorld.copy(h.worldPos);
+    h.worldVel.copy(h.worldPos).sub(h.prevWorld).divideScalar(Math.max(0.004, dt));
+
+    const eyeOrig = new THREE.Vector3(h.localPos.x * 0.2, h.localPos.y * 0.2 - 0.03, 0.04).applyMatrix4(camera.matrixWorld);
+    h.forward.copy(h.worldPos).sub(eyeOrig).normalize();
+
+    const col = h.pinch ? 0x00ffa3 : h.openPalm ? 0x00e5ff : h.fist ? 0xff9100 : 0x80d8ff;
+    h.mat.color.setHex(col); h.mat.emissive.setHex(col);
+
+    if (seen && h.rawLm) {
+      const p = h.rawLm;
+      const lx = (k) => (mirror ? 1 - p[k * 3] : p[k * 3]);
+      const ly = (k) => p[k * 3 + 1];
+      const lz = (k) => p[k * 3 + 2];
+      const cx = (lx(0) + lx(5) + lx(9) + lx(17)) * 0.25;
+      const cy = (ly(0) + ly(5) + ly(9) + ly(17)) * 0.25;
+      for (let j = 0; j < 21; j++) {
+        h.joints[j].visible = true;
+        h.joints[j].position.set((lx(j) - cx) * 0.52, (cy - ly(j)) * 0.52, -lz(j) * 0.4);
+      }
+      let ptr = 0;
+      for (const ch of FINGER_CHAINS) {
+        for (let s = 0; s < 4; s++) {
+          const a = h.joints[ch[s]].position, b = h.joints[ch[s + 1]].position;
+          h.bonePos[ptr++] = a.x; h.bonePos[ptr++] = a.y; h.bonePos[ptr++] = a.z;
+          h.bonePos[ptr++] = b.x; h.bonePos[ptr++] = b.y; h.bonePos[ptr++] = b.z;
+        }
+      }
+      h.bones.geometry.attributes.position.needsUpdate = true;
+      h.bones.visible = true;
+    } else {
+      for (let j = 0; j < 21; j++) h.joints[j].visible = false;
+      h.bones.visible = false;
+    }
+  }
+}
+
+function updateInteractions(dt, t) {
+  // Dock buttons (hand touch / pinch / gaze-dwell)
+  const camPos = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld);
+  const camDir = new THREE.Vector3(0, 0, -1).transformDirection(camera.matrixWorld);
+  gazeRay.camera = camera;
+  gazeRay.set(camPos, camDir);
+
+  const visibleButtons = dockButtons.filter((b) => b.grp.visible);
+  for (const b of visibleButtons) {
+    b.cd = Math.max(0, b.cd - dt);
+    b.grp.lookAt(camPos);
+    for (const h of hands) {
+      if (!h.active || b.cd > 0) continue;
+      if (h.worldPos.distanceTo(b.grp.position) < 0.34 && (h.justPinched || h.tracked)) {
+        b.cd = 0.8; b.onTrigger();
+      }
+    }
+  }
+
+  // Gaze-dwell on buttons OR enemy lock-fire for hands-free VR headsets!
+  const bHits = gazeRay.intersectObjects(visibleButtons.map((b) => b.mesh), false);
+  if (bHits.length) {
+    const hitBtn = visibleButtons.find((b) => b.mesh === bHits[0].object);
+    if (dwellTarget !== hitBtn) { dwellTarget = hitBtn; dwellT = 0; }
+    dwellT += dt / 0.85;
+    retDwell.visible = true;
+    retDwell.scale.setScalar(0.6 + 0.5 * Math.min(1, dwellT));
+    if (dwellT >= 1 && hitBtn.cd <= 0) {
+      dwellT = 0; hitBtn.cd = 0.9; hitBtn.onTrigger();
+    }
+  } else {
+    dwellTarget = null; dwellT = 0; retDwell.visible = false;
+  }
+
+  // Hand Pinch-Grab & Open-Palm Firing
+  for (const h of hands) {
+    if (!h.active) continue;
+    h.fireCd = Math.max(0, h.fireCd - dt);
+
+    // 1. Pinch-grab pickups, turrets, or sandbox props in real 3D space!
+    if (h.justPinched && !h.grabbed) {
+      // Check Turret Core pickups first
+      for (let i = pickups.length - 1; i >= 0; i--) {
+        if (pickups[i].grp.position.distanceTo(h.worldPos) < 0.55) {
+          const pk = pickups.splice(i, 1)[0];
+          worldRoot.remove(pk.grp);
+          deployTurret(h.worldPos.clone().addScaledVector(h.forward, 0.55));
+          sfx.grab();
+          break;
+        }
+      }
+      // Grab existing sandbox prop or turret to reposition in your real room!
+      for (const sp of sandboxProps) {
+        if (!sp.heldBy && sp.grp.position.distanceTo(h.worldPos) < 0.65) {
+          sp.heldBy = h; h.grabbed = sp; sfx.grab(); break;
+        }
+      }
+      if (!h.grabbed) {
+        for (const tr of turrets) {
+          if (!tr.heldBy && tr.grp.position.distanceTo(h.worldPos) < 0.55) {
+            tr.heldBy = h; h.grabbed = tr; sfx.grab(); break;
+          }
+        }
+      }
+    }
+
+    if (h.grabbed) {
+      const targetP = h.worldPos.clone().addScaledVector(h.forward, 0.35);
+      targetP.y = Math.max(0.12, targetP.y);
+      h.grabbed.grp.position.lerp(targetP, Math.min(1, dt * 20));
+      h.grabbed.grp.rotation.y += h.roll * dt * 2.2;
+      if (h.justReleased || !h.pinch) {
+        if (h.grabbed.vel) h.grabbed.vel.copy(h.worldVel).clampLength(0, 6.5);
+        h.grabbed.heldBy = null;
+        h.grabbed = null;
+        sfx.place();
+      }
+      continue;
+    }
+
+    // 2. Open Palm (or active fire trigger in Invasion) fires 3D plasma beams!
+    if (gameMode === "invasion" && h.openPalm && h.fireCd <= 0) {
+      firePlayerBlast(h);
+      h.fireCd = 0.2;
+    }
+
+    // 3. Closed Fist punches away incoming enemy plasma bolts!
+    if (h.fist) {
+      for (let i = bolts.length - 1; i >= 0; i--) {
+        if (bolts[i].mesh.position.distanceTo(h.worldPos) < 0.45) {
+          emitSparks(bolts[i].mesh.position, 14, 0xffd15c, 2.5);
+          scene.remove(bolts[i].mesh);
+          bolts.splice(i, 1);
+          score += 25; sfx.place();
+        }
+      }
+    }
+  }
+}
+
+function updateWorld(dt, t) {
+  const camPos = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld);
+
+  if (gameMode === "invasion") {
+    riftSpawnCd -= dt;
+    if (riftSpawnCd <= 0 && rifts.length < Math.min(3, 1 + Math.floor(wave / 2))) {
+      const ang = (Math.random() - 0.5) * 1.5;
+      const dist = 2.6 + Math.random() * 1.2;
+      spawnRift(new THREE.Vector3(Math.sin(ang) * dist, 1.2 + Math.random() * 0.7, -Math.cos(ang) * dist));
+      riftSpawnCd = 5.5;
+    }
+
+    for (const r of rifts) {
+      r.outer.rotation.z = t * 1.8;
+      r.innerRing.rotation.z = -t * 2.8;
+      r.shadow.position.set(r.grp.position.x, 0.01, r.grp.position.z);
+      r.spawnT -= dt;
+      if (r.spawnT <= 0 && drones.length < Math.min(7, 3 + wave)) {
+        spawnDrone(r.grp.position);
+        r.spawnT = Math.max(1.8, 3.6 - wave * 0.2);
+      }
+    }
+
+    for (const d of drones) {
+      const desired = new THREE.Vector3(
+        d.anchor.x + Math.sin(t * 1.5 + d.phase) * 0.55,
+        d.anchor.y + Math.cos(t * 2.1 + d.phase) * 0.25,
+        d.anchor.z + Math.cos(t * 1.2 + d.phase) * 0.35
+      );
+      d.grp.position.lerp(desired, Math.min(1, dt * 2.2));
+      d.grp.lookAt(camPos);
+      d.halo.rotation.z = t * 4;
+      d.shadow.position.set(d.grp.position.x, 0.01, d.grp.position.z);
+
+      d.fireCd -= dt;
+      if (d.fireCd <= 0) {
+        d.fireCd = Math.max(1.6, 3.4 - wave * 0.15);
+        const bm = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff4081 }));
+        bm.position.copy(d.grp.position);
+        const dir = camPos.clone().sub(d.grp.position).normalize();
+        scene.add(bm);
+        bolts.push({ mesh: bm, vel: dir.multiplyScalar(2.3), life: 3.5 });
+      }
+    }
+
+    for (let i = bolts.length - 1; i >= 0; i--) {
+      const b = bolts[i];
+      b.life -= dt;
+      b.mesh.position.addScaledVector(b.vel, dt);
+      if (b.mesh.position.distanceTo(camPos) < 0.32) {
+        roomShield = Math.max(0, roomShield - 8);
+        sfx.hit();
+        scene.remove(b.mesh); bolts.splice(i, 1);
+        if (roomShield <= 0) { roomShield = 100; score = Math.max(0, score - 150); }
+        continue;
+      }
+      if (b.life <= 0) { scene.remove(b.mesh); bolts.splice(i, 1); }
+    }
+
+    for (let i = pickups.length - 1; i >= 0; i--) {
+      const pk = pickups[i];
+      pk.life -= dt;
+      pk.grp.rotation.y += dt * 2.4;
+      pk.ring.rotation.x = t * 3;
+      if (pk.life <= 0) { worldRoot.remove(pk.grp); pickups.splice(i, 1); }
+    }
+
+    updateHUD(
+      `SHIELD ${Math.round(roomShield)}%`,
+      `MR WAVE ${wave}`,
+      `SCORE ${score}`,
+      `Open Palm = Blast • Pinch Green Orbs = Place Room Turrets (${turrets.length}/4) • Best ${best}`,
+      roomShield / 100,
+      roomShield > 35 ? "#00ffa3" : "#ff4d5a"
+    );
+  } else {
+    // Mode 2: MR Hologram Room Studio physics & companion animations
+    for (const sp of sandboxProps) {
+      if (sp.kind === "solar") {
+        for (const o of sp.orbits) o.piv.rotation.y += o.spd * dt;
+      } else if (sp.kind === "bot" && !sp.heldBy) {
+        sp.head.lookAt(camPos.x, sp.grp.position.y + 0.5, camPos.z);
+        const nearHand = hands.some((h) => h.active && h.worldPos.distanceTo(sp.grp.position) < 0.85);
+        sp.armR.rotation.z = nearHand ? -2.2 + Math.sin(t * 10) * 0.45 : -0.2;
+        if (nearHand && sp.hopV === 0 && sp.grp.position.y <= 0.01) { sp.hopV = 1.65; sfx.bounce(); }
+        sp.hopV -= 5.5 * dt;
+        sp.grp.position.y = Math.max(0, sp.grp.position.y + sp.hopV * dt);
+        if (sp.grp.position.y === 0) sp.hopV = 0;
+      } else if (sp.physics && !sp.heldBy) {
+        sp.vel.y -= 6.2 * dt;
+        sp.grp.position.addScaledVector(sp.vel, dt);
+        sp.grp.rotation.x += sp.vel.z * dt;
+        sp.grp.rotation.z -= sp.vel.x * dt;
+        // Bounce off your real-world floor (y = 0.11)!
+        if (sp.grp.position.y < 0.11) {
+          sp.grp.position.y = 0.11;
+          if (Math.abs(sp.vel.y) > 0.45) sfx.bounce();
+          sp.vel.y *= -0.68;
+          sp.vel.x *= 0.9; sp.vel.z *= 0.9;
+        }
+      }
+      sp.shadow.position.set(sp.grp.position.x, 0.01, sp.grp.position.z);
+    }
+
+    updateHUD(
+      `HOLOGRAMS ${sandboxProps.length + turrets.length}`,
+      `MR ROOM STUDIO`,
+      `PASSTHROUGH ON`,
+      `Pinch to Grab, Move & Throw 3D Holograms in Your Real Room • Tap Top Icons to Spawn!`,
+      1,
+      "#00e5ff"
+    );
+  }
+
+  // World-locked 3D Auto-Turrets track & shoot nearby drones in your room!
+  for (const tr of turrets) {
+    tr.shadow.position.set(tr.grp.position.x, 0.01, tr.grp.position.z);
+    tr.cd -= dt;
+    let nearest = null, bestD = 5.5;
+    for (const d of drones) {
+      const dist = d.grp.position.distanceTo(tr.grp.position);
+      if (dist < bestD) { bestD = dist; nearest = d; }
+    }
+    if (nearest) {
+      tr.head.lookAt(nearest.grp.position);
+      if (tr.cd <= 0) {
+        tr.cd = 0.65;
+        sfx.turret();
+        addLaserBeam(tr.grp.position.clone().add(new THREE.Vector3(0, 0.16, 0)), nearest.grp.position, 0xffd15c, 0.11);
+        damageEnemy(nearest, "drone", 24);
+      }
+    } else {
+      tr.head.rotation.y += dt * 0.9;
+    }
+  }
+
+  for (let i = laserLines.length - 1; i >= 0; i--) {
+    const l = laserLines[i];
+    l.life -= dt;
+    l.line.material.opacity = Math.max(0, l.life / l.max);
+    if (l.life <= 0) {
+      scene.remove(l.line); l.geo.dispose(); laserLines.splice(i, 1);
+    }
+  }
+}
+
+// ============================================================================
+// Stereo Split-Screen MR & Mono AR Rendering
+// ============================================================================
+function setStereoMR(enable) {
+  stereo = !!enable;
+  ptWrap.classList.toggle("stereo", stereo);
+  divider.style.display = stereo ? "block" : "none";
+  lensMask.style.display = stereo ? "block" : "none";
+  topBar.classList.toggle("minimal", stereo);
+  document.getElementById("btnStereo").classList.toggle("active", stereo);
+  if (stereo) {
+    document.documentElement.requestFullscreen?.().catch(() => {});
+    screen.orientation?.lock?.("landscape").catch(() => {});
+    navigator.wakeLock?.request?.("screen").catch(() => {});
+  }
+  onResize();
+}
+
+function onResize() {
+  const w = window.innerWidth, h = Math.max(1, window.innerHeight);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+window.addEventListener("resize", onResize);
+
+function renderMR() {
+  const w = window.innerWidth, h = window.innerHeight;
+  if (!stereo) {
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, w, h);
+    renderer.render(scene, camera);
+    return;
+  }
+  scene.updateMatrixWorld();
+  camera.aspect = (stereo ? w * 0.5 : w) / Math.max(1, h);
+  camera.updateProjectionMatrix();
+  stereoCam.aspect = 1.0;
+  stereoCam.eyeSep = ipd;
+  stereoCam.update(camera);
+
+  const halfW = Math.floor(w * 0.5);
+  renderer.setScissorTest(true);
+  renderer.setScissor(0, 0, halfW, h);
+  renderer.setViewport(0, 0, halfW, h);
+  renderer.render(scene, stereoCam.cameraL);
+
+  renderer.setScissor(halfW, 0, w - halfW, h);
+  renderer.setViewport(halfW, 0, w - halfW, h);
+  renderer.render(scene, stereoCam.cameraR);
+  renderer.setScissorTest(false);
+}
+
+// ============================================================================
+// Top Bar Controls & Launch Flow
+// ============================================================================
+document.getElementById("btnStereo").addEventListener("click", () => setStereoMR(!stereo));
+document.getElementById("btnMode").addEventListener("click", () => toggleGameMode());
+document.getElementById("btnRecenter").addEventListener("click", () => recenterRoom());
+document.getElementById("btnCam").addEventListener("click", async () => {
+  facingMode = facingMode === "environment" ? "user" : "environment";
+  try { await startPassthroughCamera(); useCamera = true; simRoomGroup.visible = false; } catch (_) {}
+});
+document.getElementById("btnFilter").addEventListener("click", () => {
+  filterIdx = (filterIdx + 1) % FILTERS.length;
+  document.getElementById("btnFilter").textContent = `🌈 Filter: ${FILTERS[filterIdx]}`;
+  ptWrap.classList.toggle("filter-vivid", filterIdx === 1);
+  ptWrap.classList.toggle("filter-cyber", filterIdx === 2);
+  spatialGridGroup.visible = !useCamera || filterIdx >= 1;
+});
+document.getElementById("btnZoomOut").addEventListener("click", () => {
+  camZoom = Math.max(0.72, camZoom - 0.05);
+  localStorage.setItem("mrArcade_zoom", camZoom.toFixed(2));
+  applyVideoTransform();
+});
+document.getElementById("btnZoomIn").addEventListener("click", () => {
+  camZoom = Math.min(1.4, camZoom + 0.05);
+  localStorage.setItem("mrArcade_zoom", camZoom.toFixed(2));
+  applyVideoTransform();
+});
+
+let started = false, lastT = performance.now(), startT = lastT, fpsFrames = 0, fpsClock = lastT, fps = 60;
+function loop(now) {
+  const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000));
+  lastT = now;
+  const elapsed = (now - startT) / 1000;
+
+  updateHandsAndHead(dt, now);
+  updateInteractions(dt, elapsed);
+  updateWorld(dt, elapsed);
+  updateSparks(dt);
+  renderMR();
+
+  fpsFrames++;
+  if (now - fpsClock >= 1000) {
+    fps = fpsFrames; detectHz = detectCounter; fpsFrames = 0; detectCounter = 0; fpsClock = now;
+    statBar.textContent =
+      `${fps} FPS • ${stereo ? "STEREO MR PASSTHROUGH" : "AR PASSTHROUGH"}` +
+      (gyroEnabled ? " • 360° GYRO" : "") +
+      (useCamera ? ` • HANDS ${detectHz}Hz (${facingMode === "environment" ? "REAR CAM" : "FRONT CAM"})` : " • SIM ROOM");
+  }
+  requestAnimationFrame(loop);
+}
+
+async function launch({ wantStereo, wantCam }) {
+  initAudio();
+  sfx.click();
+  try {
+    if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
+      await DeviceOrientationEvent.requestPermission();
+    }
+  } catch (_) {}
+
+  if (wantCam) {
+    overlay.querySelectorAll("button").forEach((b) => (b.disabled = true));
+    try {
+      await startPassthroughCamera();
+      await startHandWorker();
+      useCamera = true;
+    } catch (err) {
+      statusEl.textContent = `Camera unavailable (${err.message || err}) — launching Simulated MR Room…`;
+      useCamera = false;
+    }
+  }
+
+  simRoomGroup.visible = !useCamera;
+  spatialGridGroup.visible = !useCamera || filterIdx >= 1;
+  overlay.style.display = "none";
+  syncSandboxButtons();
+  setStereoMR(wantStereo);
+  deployTurret(new THREE.Vector3(0.55, 0.0, -1.9));
+
+  if (!started) {
+    started = true;
+    lastT = startT = fpsClock = performance.now();
+    requestAnimationFrame(loop);
+  }
+}
+
+document.getElementById("startMRHeadset").addEventListener("click", () => launch({ wantStereo: true, wantCam: true }));
+document.getElementById("startARMono").addEventListener("click", () => launch({ wantStereo: false, wantCam: true }));
+document.getElementById("startSim").addEventListener("click", () => launch({ wantStereo: false, wantCam: false }));
+
+window.__mrGame = {
+  get started() { return started; },
+  get stereo() { return stereo; },
+  get fps() { return fps; },
+  get mode() { return gameMode; },
+  setStereoMR,
+  toggleGameMode
+};
+</script>
+</body>
+</html>
