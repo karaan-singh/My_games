@@ -1,6 +1,9 @@
 ================================================================================
   MY_GAMES - AI CAMERA MOTION, SMARTPHONE VR ARCADE & CLASSIC GAMES COLLECTION
   Repository: https://github.com/karaan-singh/My_games
+  Live Play : https://karaan-singh.github.io/My_games/
+  VR Arcade : https://karaan-singh.github.io/My_games/vr-arcade/
+  Iron Man  : https://karaan-singh.github.io/My_games/iron-man/
 ================================================================================
 
 OVERVIEW

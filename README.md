@@ -1,6 +1,10 @@
 # 🎮 My_games — AI Camera Motion, Smartphone VR Arcade & Classic Games
 
-A collection of **20 lightweight, offline-capable games** powered by **Computer Vision (MediaPipe + OpenCV)**, **WebGL / Three.js Stereoscopic Smartphone VR**, and **Vanilla HTML5 Canvas** — all playable at **60 FPS** with full mouse/keyboard and hands-free VR gaze fallbacks.
+🌐 **Play All 20 Games Live on GitHub Pages:** **[https://karaan-singh.github.io/My_games/](https://karaan-singh.github.io/My_games/)**  
+🥽 **Direct 12-World Smartphone VR Hub:** **[https://karaan-singh.github.io/My_games/vr-arcade/](https://karaan-singh.github.io/My_games/vr-arcade/)**  
+🦾 **Direct Iron Man: Repulsor Defense (Live Camera):** **[https://karaan-singh.github.io/My_games/iron-man/](https://karaan-singh.github.io/My_games/iron-man/)**
+
+A collection of **20 lightweight, offline-capable games** powered by **Computer Vision (MediaPipe + OpenCV)**, **WebGL / Three.js Stereoscopic Smartphone VR**, and **Vanilla HTML5 Canvas** — all playable live in the browser at **60 FPS** (with trusted GitHub Pages HTTPS unlocking smartphone **Rear/Front Camera + 360° Gyroscope VR** out of the box!).
 
 ---
 

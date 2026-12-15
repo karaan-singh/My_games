@@ -153,7 +153,10 @@
 <div class="wrap">
   <section class="hero">
     <div>
-      <span class="badge-pill">🥽 WebGL Stereo VR • Rear/Front Camera Hand AI • 60 FPS</span>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+        <a href="../index.html" class="badge-pill" style="text-decoration:none;background:rgba(255,255,255,0.08);border-color:rgba(255,255,255,0.22);color:#fff">← All 20 Games Hub</a>
+        <span class="badge-pill">🥽 WebGL Stereo VR • Rear/Front Camera Hand AI • 60 FPS</span>
+      </div>
       <h1>VR Arcade: 12 Hand-Tracked Worlds</h1>
       <p>
         Graphically enhanced, ultra-lightweight 3D WebGL experiences engineered for
@@ -176,7 +179,7 @@
 
     <div class="qr-box">
       <div class="qr-img-wrap">
-        <img id="qrImg" src="/api/qr.svg" alt="Smartphone HTTPS QR Code" />
+        <img id="qrImg" alt="Smartphone HTTPS QR Code" />
       </div>
       <div class="qr-steps">
         <h3>📱 Attach Smartphone to VR Headset</h3>
@@ -203,7 +206,8 @@
   <main class="grid" id="gamesGrid"></main>
 </div>
 
-<script>
+<script type="module">
+import { makeQrDataUri } from "./engine/qr.js";
 const GAMES = [
   {
     num: 1, slug: "01-space-station", title: "Space Station Survival", icon: "🛸", topPick: true,
@@ -351,20 +355,22 @@ ipdSlider.addEventListener("input", () => {
   localStorage.setItem("vrArcade_ipd", (parseInt(ipdSlider.value, 10) / 1000).toFixed(3));
 });
 
-// Populate live Smartphone HTTPS URL + QR Code
-fetch("/api/info")
-  .then((r) => r.json())
-  .then((info) => {
-    const link = document.getElementById("httpsLink");
-    link.textContent = info.httpsUrl;
-    link.href = info.httpsUrl;
-    document.getElementById("qrImg").src = "/api/qr.svg?url=" + encodeURIComponent(info.httpsUrl);
-  })
-  .catch(() => {
-    const link = document.getElementById("httpsLink");
-    link.textContent = location.origin;
-    link.href = location.origin;
-  });
+// Populate live Smartphone HTTPS URL + Client-Side SVG QR Code (works on GitHub Pages AND local server!)
+const linkEl = document.getElementById("httpsLink");
+const qrEl = document.getElementById("qrImg");
+function setPairingUrl(url) {
+  linkEl.textContent = url;
+  linkEl.href = url;
+  qrEl.src = makeQrDataUri(url);
+}
+const cleanHref = location.href.split("#")[0];
+setPairingUrl(cleanHref);
+if (location.hostname === "localhost" || location.hostname === "127.0.0.1") {
+  fetch("./api/info")
+    .then((r) => (r.ok ? r.json() : null))
+    .then((info) => { if (info && info.httpsUrl) setPairingUrl(info.httpsUrl); })
+    .catch(() => {});
+}
 
 renderCards();
 

@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Iron Man: Repulsor Defense – Live Camera Edition</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #070d18; font-family: "Segoe UI", system-ui, sans-serif; color: #e8f6ff; user-select: none; touch-action: none; }
+  #video { display: none; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  #topNav { position: fixed; top: 12px; left: 14px; z-index: 12; display: flex; gap: 8px; }
+  .pill {
+    padding: 6px 13px; border-radius: 999px; background: rgba(7, 16, 32, 0.78);
+    border: 1px solid rgba(0, 229, 255, 0.35); color: #bdf2ff; font: 700 12px "Segoe UI", sans-serif;
+    text-decoration: none; cursor: pointer; backdrop-filter: blur(8px);
+  }
+  .pill:hover { background: rgba(0, 229, 255, 0.2); color: #fff; }
+  #overlay {
+    position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 20px;
+    background: radial-gradient(circle at 50% 30%, rgba(0, 229, 255, 0.18), transparent 60%), linear-gradient(160deg, #0b1326 0%, #04070f 100%);
+  }
+  .card {
+    max-width: 640px; width: 100%; background: rgba(10, 19, 38, 0.9); border: 1px solid rgba(0, 229, 255, 0.35);
+    border-radius: 24px; padding: 28px 24px; text-align: center; box-shadow: 0 24px 70px rgba(0,0,0,0.7);
+  }
+  .card h1 {
+    font-size: clamp(28px, 5vw, 46px); font-weight: 900; letter-spacing: 1.5px;
+    color: #00e5ff; text-shadow: 0 0 28px rgba(0, 229, 255, 0.5); margin: 8px 0;
+  }
+  .card p { color: #a7c9e8; font-size: 15.5px; line-height: 1.5; margin: 10px 0 16px; }
+  .rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; text-align: left; margin-bottom: 20px; }
+  .rule { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); border-radius: 14px; padding: 11px 13px; font-size: 13px; line-height: 1.4; }
+  .rule b { display: block; margin-bottom: 3px; color: #ffd15c; }
+  .btn-main {
+    width: 100%; max-width: 420px; padding: 15px 26px; border: none; border-radius: 999px; cursor: pointer;
+    font: 800 17px "Segoe UI", sans-serif; color: #03131d;
+    background: linear-gradient(135deg, #00e5ff, #2979ff); box-shadow: 0 8px 28px rgba(0, 229, 255, 0.45);
+  }
+  .btn-main:disabled { opacity: 0.6; cursor: wait; }
+  .btn-sec {
+    display: block; margin: 12px auto 0; background: none; border: none; color: #9ec5e8;
+    text-decoration: underline; cursor: pointer; font-size: 14px;
+  }
+  #status { margin-top: 12px; min-height: 20px; font-size: 13px; color: #ffd15c; }
+</style>
+</head>
+<body>
+<div id="topNav">
+  <a class="pill" href="../index.html">← All Games Hub</a>
+  <button class="pill" id="flipCamBtn" style="display:none">📷 Flip Camera</button>
+  <button class="pill" id="restartBtn" style="display:none">↻ Reboot Suit</button>
+</div>
+<video id="video" playsinline muted></video>
+<canvas id="game"></canvas>
+
+<div id="overlay">
+  <div class="card">
+    <div style="font-size:52px">🦾⚡🧟</div>
+    <h1>IRON MAN: REPULSOR DEFENSE</h1>
+    <p>J.A.R.V.I.S. Mark-85 AR Helmet HUD powered by MediaPipe Hand-Tracking AI. Defend the Stark perimeter against incoming zombie waves!</p>
+    <div class="rules">
+      <div class="rule"><b>✊ Closed Hand (Fist)</b><span><b>WILL NOT SHOOT</b> — locks repulsors in safe mode &amp; charges Arc Reactor.</span></div>
+      <div class="rule"><b>🖐️ Open Hand (Palm)</b><span><b>SHOOTS REPULSOR</b> — blasts glowing plasma beams into zombies!</span></div>
+      <div class="rule"><b>🙌 Both Palms Open</b><span><b>UNIBEAM OVERDRIVE</b> — dual gauntlets deal 1.45× plasma damage!</span></div>
+    </div>
+    <button class="btn-main" id="startCamBtn">▶ Power Up Suit (Start Camera)</button>
+    <button class="btn-sec" id="startSimBtn">No camera? Play in Stark Simulation Mode (Hold Left-Click = Open Palm)</button>
+    <div id="status"></div>
+  </div>
+</div>
+
+<script type="module">
+const BUNDLE_URL = new URL("../vr-arcade/lib/vision_bundle.mjs", location.href).href;
+const WASM_URL = new URL("../vr-arcade/lib/wasm", location.href).href;
+const MODEL_URL = new URL("./hand_landmarker.task", location.href).href;
+const WORKER_URL = new URL("../vr-arcade/engine/hand-worker.js", location.href).href;
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const video = document.getElementById("video");
+const overlay = document.getElementById("overlay");
+const statusEl = document.getElementById("status");
+const startCamBtn = document.getElementById("startCamBtn");
+const startSimBtn = document.getElementById("startSimBtn");
+const flipCamBtn = document.getElementById("flipCamBtn");
+const restartBtn = document.getElementById("restartBtn");
+
+let W = 1280, H = 720, DPR = 1;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+  W = window.innerWidth; H = window.innerHeight;
+  canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener("resize", resize);
+resize();
+
+const HAND_LINKS = [
+  [0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]
+];
+
+// ---------- Synthesized Iron Man Repulsor WebAudio ----------
+let actx = null, noiseBuf = null;
+function initAudio() {
+  if (actx) { actx.resume?.(); return; }
+  try {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    const len = actx.sampleRate;
+    noiseBuf = actx.createBuffer(1, len, len);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  } catch (_) {}
+}
+function playTone(freq, dur, type = "sine", vol = 0.14, slide = 1) {
+  if (!actx) return;
+  const t = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  if (slide !== 1) o.frequency.exponentialRampToValueAtTime(Math.max(25, freq * slide), t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(actx.destination); o.start(t); o.stop(t + dur + 0.01);
+}
+function playNoise(dur, freq, vol = 0.2) {
+  if (!actx || !noiseBuf) return;
+  const t = actx.currentTime, s = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain();
+  s.buffer = noiseBuf; f.type = "bandpass"; f.frequency.value = freq; f.Q.value = 1.1;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(f).connect(g).connect(actx.destination); s.start(t); s.stop(t + dur + 0.01);
+}
+const sfx = {
+  repulsor(uni = false) {
+    playTone(uni ? 540 : 440, uni ? 0.28 : 0.18, "sawtooth", uni ? 0.14 : 0.1, 2.8);
+    playTone(uni ? 140 : 175, uni ? 0.3 : 0.2, "sine", 0.22, 0.3);
+    playNoise(0.16, 1600, 0.18);
+  },
+  kill() { playNoise(0.18, 520, 0.22); playTone(260, 0.15, "triangle", 0.12, 0.45); },
+  damage() { playTone(135, 0.25, "square", 0.14, 0.7); },
+  wave() { [523, 659, 784].forEach((f, i) => setTimeout(() => playTone(f, 0.18, "triangle", 0.12), i * 80)); }
+};
+
+// ---------- Exact Open-Palm vs Closed-Fist Classifier ----------
+function classifyHand(pts, mirror) {
+  const lx = (i) => (mirror ? 1 - pts[i * 3] : pts[i * 3]);
+  const ly = (i) => pts[i * 3 + 1];
+  const wx = lx(0), wy = ly(0);
+  const palmLen = Math.max(1e-4, Math.hypot(lx(9) - wx, ly(9) - wy));
+  const px = (lx(0) + lx(5) + lx(9) + lx(13) + lx(17)) / 5;
+  const py = (ly(0) + ly(5) + ly(9) + ly(13) + ly(17)) / 5;
+
+  let extended = 0;
+  for (const [tip, pip, mcp] of [[8,6,5],[12,10,9],[16,14,13],[20,18,17]]) {
+    const dTip = Math.hypot(lx(tip) - wx, ly(tip) - wy);
+    const dPip = Math.hypot(lx(pip) - wx, ly(pip) - wy);
+    const dMcp = Math.hypot(lx(mcp) - wx, ly(mcp) - wy);
+    if (dTip > dPip * 1.13 && dTip > dMcp * 1.32 && dTip / palmLen > 1.38) extended++;
+  }
+  const lmPx = [];
+  for (let i = 0; i < 21; i++) lmPx.push([lx(i), ly(i)]);
+  // Closed fist (0-2 extended fingers) => is_open = false (WILL NOT SHOOT). Open palm (3-4 fingers) => SHOOTS!
+  return { isOpen: extended >= 3, px, py, palmLen, lmPx };
+}
+
+// ---------- Pre-Rendered Zombie Sprites ----------
+function makeZombieSprites() {
+  const cfg = {
+    walker:  { skin: "#5f9b55", coat: "#3c3c42", eyes: "#ffe838", helmet: false, bulk: 1.0 },
+    runner:  { skin: "#a85c52", coat: "#4a2434", eyes: "#ff2a2a", helmet: false, bulk: 0.88 },
+    armored: { skin: "#63925f", coat: "#525a66", eyes: "#00d8ff", helmet: true,  bulk: 1.12 },
+    boss:    { skin: "#477d4b", coat: "#37233f", eyes: "#5aff68", helmet: true,  bulk: 1.28 }
+  };
+  const out = {};
+  for (const [k, c] of Object.entries(cfg)) {
+    const cv = document.createElement("canvas");
+    cv.width = 200; cv.height = 240;
+    const g = cv.getContext("2d");
+    const cx = 100, bw = 42 * c.bulk;
+    g.fillStyle = c.coat;
+    g.fillRect(cx - bw * 0.55, 162, bw * 0.42, 70);
+    g.fillRect(cx + bw * 0.13, 162, bw * 0.42, 70);
+    g.beginPath();
+    g.moveTo(cx - bw, 92); g.lineTo(cx + bw, 92); g.lineTo(cx + bw * 0.85, 170); g.lineTo(cx - bw * 0.85, 170);
+    g.closePath(); g.fill();
+    // Ribs
+    g.fillStyle = "#8f2430"; g.beginPath(); g.ellipse(cx, 128, bw * 0.45, 22, 0, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = "#d8dfd0"; g.lineWidth = 3;
+    for (const ry of [118, 128, 138]) { g.beginPath(); g.moveTo(cx - bw * 0.3, ry); g.lineTo(cx + bw * 0.3, ry); g.stroke(); }
+    // Arms
+    g.strokeStyle = c.coat; g.lineWidth = 18; g.lineCap = "round";
+    for (const s of [-1, 1]) {
+      g.beginPath(); g.moveTo(cx + s * bw, 102); g.lineTo(cx + s * (bw + 36), 138); g.stroke();
+      g.fillStyle = c.skin; g.beginPath(); g.arc(cx + s * (bw + 36), 138, 12, 0, Math.PI * 2); g.fill();
+    }
+    // Head
+    const hr = 31 * Math.min(1.15, c.bulk);
+    g.fillStyle = c.skin; g.beginPath(); g.arc(cx, 58, hr, 0, Math.PI * 2); g.fill();
+    if (c.helmet) {
+      g.fillStyle = "#8d99a8"; g.beginPath(); g.arc(cx, 52, hr + 3, Math.PI, 0); g.fill();
+      g.fillRect(cx - bw * 0.8, 92, bw * 1.6, 26);
+    }
+    for (const s of [-1, 1]) {
+      g.fillStyle = "#111"; g.beginPath(); g.arc(cx + s * 12, 55, 6.5, 0, Math.PI * 2); g.fill();
+      g.fillStyle = c.eyes; g.beginPath(); g.arc(cx + s * 12, 55, 4.5, 0, Math.PI * 2); g.fill();
+    }
+    g.fillStyle = "#1a0f18"; g.fillRect(cx - 13, 70, 26, 11);
+    out[k] = cv;
+  }
+  return out;
+}
+const SPRITES = makeZombieSprites();
+
+// ---------- Camera & MediaPipe Worker ----------
+let useCamera = false, facingMode = "user", worker = null, workerBusy = false, workerSentAt = 0, lastVideoTime = -1;
+let stream = null;
+
+async function startCamera() {
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  statusEl.textContent = "Requesting camera access…";
+  stream = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: { facingMode: { ideal: facingMode }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } }
+  });
+  video.srcObject = stream;
+  await new Promise((r) => (video.onloadedmetadata = r));
+  await video.play();
+}
+
+async function startWorker() {
+  if (worker) return;
+  statusEl.textContent = "Loading Stark Hand-Tracking AI…";
+  worker = await new Promise((resolve, reject) => {
+    const w = new Worker(WORKER_URL);
+    const timer = setTimeout(() => { w.terminate(); reject(new Error("AI worker timeout")); }, 20000);
+    w.onmessage = (e) => {
+      if (e.data.type === "ready") {
+        clearTimeout(timer);
+        w.onmessage = (ev) => {
+          if (ev.data.type === "result") {
+            workerBusy = false;
+            onHandsResult(ev.data.hands);
+          }
+        };
+        resolve(w);
+      } else if (e.data.type === "error") {
+        clearTimeout(timer); w.terminate(); reject(new Error(e.data.message));
+      }
+    };
+    w.postMessage({ type: "init", bundleUrl: BUNDLE_URL, wasmUrl: WASM_URL, modelUrl: MODEL_URL, numHands: 2 });
+  });
+}
+
+function videoCoverRect() {
+  const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
+  const s = Math.max(W / vw, H / vh);
+  return { x: (W - vw * s) / 2, y: (H - vh * s) / 2, w: vw * s, h: vh * s };
+}
+
+// ---------- Game State ----------
+const gauntlets = [0, 1].map((i) => ({
+  slot: i, active: false, isOpen: false, wasOpen: false,
+  px: W / 2, py: H / 2, tx: W / 2, ty: H / 2, r: 44,
+  fireCd: 0, charge: 0, recoil: 0, lmScreen: [], lastSeen: -1e9
+}));
+const mouse = { x: W / 2, y: H / 2, open: false };
+
+let score = 0, best = parseInt(localStorage.getItem("ironManRepulsorBest") || "0", 10);
+let kills = 0, wave = 1, waveNeed = 8, waveKills = 0, armor = 100, arc = 100, combo = 0, comboT = 0;
+let gameOver = false, dmgFlash = 0, banner = "", bannerT = 0, spawnCd = 0.5;
+let zombies = [], beams = [], rings = [], sparks = [], popups = [];
+
+function resetGame() {
+  score = 0; kills = 0; wave = 1; waveNeed = 8; waveKills = 0; armor = 100; arc = 100;
+  combo = 0; comboT = 0; gameOver = false; dmgFlash = 0;
+  banner = "WAVE 1 — OPEN PALM TO SHOOT • CLOSED FIST = SAFE"; bannerT = 2.8;
+  zombies = []; beams = []; rings = []; sparks = []; popups = []; spawnCd = 0.5;
+}
+
+function onHandsResult(hands) {
+  const now = performance.now();
+  const rect = videoCoverRect();
+  const mirror = facingMode === "user";
+  for (let i = 0; i < hands.length && i < 2; i++) {
+    const slot = hands.length === 1 ? 0 : i;
+    const g = gauntlets[slot];
+    const c = classifyHand(hands[i].pts, mirror);
+    g.active = true; g.lastSeen = now;
+    g.isOpen = c.isOpen;
+    g.tx = rect.x + c.px * rect.w;
+    g.ty = rect.y + c.py * rect.h;
+    g.r = Math.max(32, Math.min(92, c.palmLen * rect.w * 0.42));
+    g.lmScreen = c.lmPx.map(([x, y]) => [rect.x + x * rect.w, rect.y + y * rect.h]);
+  }
+}
+
+function spawnZombie() {
+  const r = Math.random();
+  let kind = "walker", hp = 75 + wave * 12, spd = 0.085 + Math.min(0.05, wave * 0.007), pts = 100;
+  if (wave >= 3 && waveKills === waveNeed - 1 && !zombies.some((z) => z.kind === "boss")) {
+    kind = "boss"; hp = 260 + wave * 45; spd = 0.055; pts = 500;
+  } else if (r < 0.22 && wave >= 2) {
+    kind = "armored"; hp = 125 + wave * 18; spd = 0.075; pts = 200;
+  } else if (r < 0.5) {
+    kind = "runner"; hp = 55 + wave * 10; spd = 0.13; pts = 140;
+  }
+  zombies.push({
+    kind, x: 0.14 + Math.random() * 0.72, yBase: 0.46 + Math.random() * 0.2,
+    depth: 0.22, spd, hp, maxHp: hp, pts, ph: Math.random() * 6.28, flash: 0, atkCd: 0
+  });
+}
+
+function zombieScreen(z, t) {
+  const wx = Math.sin(t * 3.8 + z.ph) * 0.016 * z.depth;
+  const by = Math.abs(Math.sin(t * 7.2 + z.ph)) * 12 * z.depth;
+  const sx = (z.x + wx) * W;
+  const sy = (z.yBase + (z.depth - 0.3) * 0.22) * H - by;
+  const sc = (0.34 + z.depth * 0.88) * (z.kind === "boss" ? 1.28 : 1);
+  return { sx, sy, sc, hitR: 54 * sc };
+}
+
+function fireRepulsor(g, t, unibeam) {
+  const dmg = (68 + g.charge * 45) * (unibeam ? 1.45 : 1);
+  g.charge = 0; g.recoil = 1;
+  sfx.repulsor(unibeam);
+  rings.push({ x: g.px, y: g.py, r0: 14, r1: g.r * (unibeam ? 2.5 : 1.9), col: unibeam ? "#fff59d" : "#00e5ff", life: 0.24, max: 0.24 });
+
+  const lockR = Math.max(195, g.r * 3.8);
+  let main = null, bestSc = 1e9;
+  const splash = [];
+  for (const z of zombies) {
+    const p = zombieScreen(z, t);
+    const ay = p.sy - p.hitR * 0.18;
+    const d = Math.hypot(p.sx - g.px, ay - g.py);
+    if (d <= p.hitR + g.r * 0.85) splash.push([z, p.sx, ay]);
+    if (d <= lockR + p.hitR) {
+      const sc = d - z.depth * 55;
+      if (sc < bestSc) { bestSc = sc; main = [z, p.sx, ay]; }
+    }
+  }
+  if (main) {
+    beams.push({ x0: g.px, y0: g.py, x1: main[1], y1: main[2], uni: unibeam, life: 0.17, max: 0.17 });
+    hitZombie(main[0], dmg, main[1], main[2]);
+    for (const sp of splash) {
+      if (sp[0] !== main[0]) {
+        beams.push({ x0: g.px, y0: g.py, x1: sp[1], y1: sp[2], uni: false, life: 0.12, max: 0.12 });
+        hitZombie(sp[0], dmg * 0.65, sp[1], sp[2]);
+      }
+    }
+  } else {
+    arc = Math.max(8, arc - 3);
+  }
+}
+
+function hitZombie(z, dmg, tx, ty) {
+  z.hp -= dmg; z.flash = 1; z.depth = Math.max(0.2, z.depth - 0.045);
+  rings.push({ x: tx, y: ty, r0: 8, r1: 58, col: "#80f8ff", life: 0.2, max: 0.2 });
+  for (let i = 0; i < 12; i++) {
+    const a = Math.random() * Math.PI * 2, sp = 90 + Math.random() * 320;
+    sparks.push({ x: tx, y: ty, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, col: i % 2 ? "#00e5ff" : "#fff59d", life: 0.32, max: 0.32 });
+  }
+  if (z.hp <= 0) {
+    kills++; waveKills++; combo++; comboT = 3.2;
+    const mult = Math.min(5, 1 + Math.floor(combo / 3));
+    const pts = z.pts * mult;
+    score += pts;
+    if (score > best) { best = score; localStorage.setItem("ironManRepulsorBest", String(best)); }
+    arc = Math.min(100, arc + 10);
+    sfx.kill();
+    popups.push({ x: tx, y: ty - 20, txt: `+${pts}${mult > 1 ? " x" + mult + "!" : ""}`, col: "#7df9ff", life: 0.75 });
+  } else {
+    popups.push({ x: tx, y: ty - 12, txt: `-${Math.round(dmg)}`, col: "#ffe57f", life: 0.45 });
+  }
+}
+
+canvas.addEventListener("pointermove", (e) => { mouse.x = e.clientX; mouse.y = e.clientY; });
+canvas.addEventListener("pointerdown", (e) => { initAudio(); mouse.x = e.clientX; mouse.y = e.clientY; mouse.open = true; });
+window.addEventListener("pointerup", () => { mouse.open = false; });
+window.addEventListener("keydown", (e) => { if (e.code === "KeyR") resetGame(); if (e.code === "Space") mouse.open = true; });
+window.addEventListener("keyup", (e) => { if (e.code === "Space") mouse.open = false; });
+
+function update(dt, t, now) {
+  if (useCamera && worker && !workerBusy && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime; workerBusy = true; workerSentAt = now;
+    createImageBitmap(video).then((bmp) => worker.postMessage({ type: "frame", bitmap: bmp, ts: now }, [bmp]), () => { workerBusy = false; });
+  }
+  if (workerBusy && now - workerSentAt > 2500) workerBusy = false;
+
+  for (let i = 0; i < 2; i++) {
+    const g = gauntlets[i];
+    g.wasOpen = g.isOpen;
+    if (useCamera) {
+      g.active = now - g.lastSeen < 420;
+      if (g.active) {
+        const a = Math.min(1, dt * 24);
+        g.px += (g.tx - g.px) * a; g.py += (g.ty - g.py) * a;
+      } else g.isOpen = false;
+    } else if (i === 0) {
+      g.active = true; g.px = mouse.x; g.py = mouse.y; g.isOpen = mouse.open; g.r = 46; g.lmScreen = [];
+    } else {
+      g.active = false; g.isOpen = false;
+    }
+  }
+
+  if (comboT > 0 && (comboT -= dt) <= 0) combo = 0;
+  if (bannerT > 0) bannerT -= dt;
+  if (dmgFlash > 0) dmgFlash = Math.max(0, dmgFlash - dt * 2.8);
+
+  if (gameOver) {
+    if (gauntlets[0].active && gauntlets[1].active && gauntlets[0].isOpen && gauntlets[1].isOpen) resetGame();
+    updateFX(dt); return;
+  }
+
+  if (waveKills >= waveNeed && zombies.length === 0) {
+    wave++; waveKills = 0; waveNeed = 8 + wave * 3;
+    armor = Math.min(100, armor + 20);
+    banner = `WAVE ${wave} INCOMING — ARMOR +20%`; bannerT = 2.4;
+    sfx.wave();
+  }
+  spawnCd -= dt;
+  if (spawnCd <= 0 && waveKills + zombies.length < waveNeed && zombies.length < Math.min(9, 3 + wave)) {
+    spawnZombie();
+    spawnCd = Math.max(0.55, 1.55 - wave * 0.11);
+  }
+
+  const bothOpen = gauntlets[0].active && gauntlets[1].active && gauntlets[0].isOpen && gauntlets[1].isOpen;
+  for (const g of gauntlets) {
+    g.fireCd = Math.max(0, g.fireCd - dt);
+    g.recoil = Math.max(0, g.recoil - dt * 5.5);
+    if (!g.active) continue;
+    if (!g.isOpen) {
+      // CLOSED HAND -> NEVER SHOOTS! Charges Arc Reactor instead.
+      g.charge = Math.min(1, g.charge + dt * 1.4);
+      arc = Math.min(100, arc + dt * 24);
+    } else if (!g.wasOpen || g.fireCd <= 0) {
+      // OPEN HAND -> SHOOTS REPULSOR!
+      fireRepulsor(g, t, bothOpen);
+      g.fireCd = bothOpen ? 0.18 : 0.21;
+    }
+  }
+  arc = Math.min(100, arc + dt * 8);
+
+  zombies = zombies.filter((z) => z.hp > 0);
+  for (const z of zombies) {
+    z.flash = Math.max(0, z.flash - dt * 5.5);
+    if (z.depth < 1) z.depth = Math.min(1, z.depth + z.spd * dt);
+    else {
+      z.atkCd -= dt;
+      if (z.atkCd <= 0) {
+        z.atkCd = 1.15;
+        armor = Math.max(0, armor - (z.kind === "boss" ? 16 : z.kind === "armored" ? 11 : 8));
+        dmgFlash = 0.75; sfx.damage();
+        if (armor <= 0) { gameOver = true; banner = "STARK ARMOR OFFLINE"; }
+      }
+    }
+  }
+  updateFX(dt);
+}
+
+function updateFX(dt) {
+  beams.forEach((b) => (b.life -= dt)); beams = beams.filter((b) => b.life > 0);
+  rings.forEach((r) => (r.life -= dt)); rings = rings.filter((r) => r.life > 0);
+  sparks.forEach((s) => { s.life -= dt; s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 320 * dt; });
+  sparks = sparks.filter((s) => s.life > 0);
+  popups.forEach((p) => { p.life -= dt; p.y -= 48 * dt; });
+  popups = popups.filter((p) => p.life > 0);
+}
+
+function render(t) {
+  if (useCamera && video.readyState >= 2) {
+    const r = videoCoverRect();
+    ctx.save();
+    if (facingMode === "user") { ctx.translate(W, 0); ctx.scale(-1, 1); ctx.drawImage(video, W - r.x - r.w, r.y, r.w, r.h); }
+    else ctx.drawImage(video, r.x, r.y, r.w, r.h);
+    ctx.restore();
+    ctx.fillStyle = "rgba(6, 16, 30, 0.34)"; ctx.fillRect(0, 0, W, H);
+  } else {
+    ctx.fillStyle = "#080f1d"; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = "rgba(0, 229, 255, 0.08)"; ctx.lineWidth = 1;
+    for (let x = 0; x < W; x += 64) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = 0; y < H; y += 64) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  }
+
+  // Zombies sorted far -> near
+  for (const z of [...zombies].sort((a, b) => a.depth - b.depth)) {
+    const { sx, sy, sc, hitR } = zombieScreen(z, t);
+    const sp = SPRITES[z.kind];
+    const dw = sp.width * sc, dh = sp.height * sc;
+    ctx.save();
+    if (z.flash > 0.05) ctx.filter = `brightness(${1 + z.flash * 1.6})`;
+    ctx.drawImage(sp, sx - dw / 2, sy - dh / 2, dw, dh);
+    ctx.restore();
+
+    const bw = Math.max(44, 76 * sc), bx = sx - bw / 2, by = Math.max(20, sy - 118 * sc);
+    ctx.fillStyle = "rgba(10,16,24,0.85)"; ctx.fillRect(bx - 1, by - 1, bw + 2, 9);
+    const pct = Math.max(0, z.hp / z.maxHp);
+    ctx.fillStyle = pct > 0.5 ? "#38ef7d" : pct > 0.25 ? "#ffb300" : "#ff4055";
+    ctx.fillRect(bx, by, bw * pct, 7);
+    if (z.depth > 0.82) {
+      ctx.strokeStyle = "#ff3d4d"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(sx, sy - 12 * sc, hitR + Math.abs(Math.sin(t * 10)) * 8, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+
+  // Repulsor Beams
+  ctx.save(); ctx.lineCap = "round";
+  for (const b of beams) {
+    const k = b.life / b.max;
+    ctx.strokeStyle = "rgba(0, 229, 255, 0.45)"; ctx.lineWidth = (b.uni ? 28 : 20) * k + 4;
+    ctx.beginPath(); ctx.moveTo(b.x0, b.y0); ctx.lineTo(b.x1, b.y1); ctx.stroke();
+    ctx.strokeStyle = "#84ffff"; ctx.lineWidth = (b.uni ? 13 : 9) * k + 2; ctx.stroke();
+    ctx.strokeStyle = "#ffffff"; ctx.lineWidth = Math.max(2, (b.uni ? 6 : 4) * k); ctx.stroke();
+  }
+  ctx.restore();
+
+  for (const r of rings) {
+    const p = 1 - r.life / r.max;
+    ctx.strokeStyle = r.col; ctx.lineWidth = Math.max(1, 5 * (1 - p));
+    ctx.beginPath(); ctx.arc(r.x, r.y, r.r0 + (r.r1 - r.r0) * p, 0, Math.PI * 2); ctx.stroke();
+  }
+  for (const s of sparks) {
+    ctx.fillStyle = s.col; ctx.beginPath(); ctx.arc(s.x, s.y, Math.max(1, 4 * (s.life / s.max)), 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Iron Man Exo-Gauntlets
+  for (const g of gauntlets) {
+    if (!g.active) continue;
+    if (g.lmScreen.length === 21) {
+      ctx.strokeStyle = g.isOpen ? "#ffc400" : "#d32f2f"; ctx.lineWidth = 3;
+      ctx.beginPath();
+      for (const [a, b] of HAND_LINKS) { ctx.moveTo(g.lmScreen[a][0], g.lmScreen[a][1]); ctx.lineTo(g.lmScreen[b][0], g.lmScreen[b][1]); }
+      ctx.stroke();
+      for (let i = 0; i < 21; i++) {
+        const tip = i === 4 || i === 8 || i === 12 || i === 16 || i === 20;
+        ctx.fillStyle = g.isOpen && tip ? "#b8ffff" : "#ffb300";
+        ctx.beginPath(); ctx.arc(g.lmScreen[i][0], g.lmScreen[i][1], tip ? 5 : 3, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    if (g.isOpen) {
+      const gr = g.r * (1.12 + g.recoil * 0.35 + 0.08 * Math.sin(t * 22));
+      ctx.strokeStyle = "#00e5ff"; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(g.px, g.py, gr * 1.45, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = "rgba(0, 229, 255, 0.78)"; ctx.beginPath(); ctx.arc(g.px, g.py, gr, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(g.px, g.py, gr * 0.6, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.strokeStyle = "#ff4d5a"; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(g.px, g.py, g.r, 0, Math.PI * 2); ctx.stroke();
+      if (g.charge > 0.05) {
+        ctx.strokeStyle = "#ffd15c"; ctx.lineWidth = 3.5;
+        ctx.beginPath(); ctx.arc(g.px, g.py, g.r + 7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * g.charge); ctx.stroke();
+      }
+    }
+    ctx.font = "800 14px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+    ctx.fillStyle = g.isOpen ? "#7df9ff" : "#ff8a95";
+    ctx.fillText(g.isOpen ? "OPEN: FIRING!" : "CLOSED: SAFE (NO FIRE)", g.px, Math.min(H - 44, g.py + g.r * 1.7 + 20));
+  }
+
+  for (const p of popups) {
+    ctx.font = "900 22px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+    ctx.fillStyle = p.col; ctx.fillText(p.txt, p.x, p.y);
+  }
+
+  if (dmgFlash > 0.02) {
+    ctx.fillStyle = `rgba(255, 30, 45, ${Math.min(0.4, dmgFlash * 0.45)})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // J.A.R.V.I.S. Visor HUD
+  ctx.font = "800 15px 'Segoe UI', sans-serif"; ctx.textAlign = "left"; ctx.fillStyle = "#00e5ff";
+  ctx.fillText("J.A.R.V.I.S. // MARK LXXXV", 22, 66);
+  ctx.fillStyle = "#fff"; ctx.font = "700 13px 'Segoe UI', sans-serif";
+  ctx.fillText(`SUIT ARMOR ${Math.round(armor)}%`, 22, 90);
+  ctx.fillStyle = "rgba(255,255,255,0.14)"; ctx.fillRect(22, 97, 210, 12);
+  ctx.fillStyle = armor > 40 ? "#38ef7d" : "#ff4055"; ctx.fillRect(22, 97, 2.1 * armor, 12);
+
+  ctx.fillStyle = "#fff"; ctx.fillText(`ARC OUTPUT ${Math.round(arc)}%`, 22, 128);
+  ctx.fillStyle = "rgba(255,255,255,0.14)"; ctx.fillRect(22, 135, 210, 10);
+  ctx.fillStyle = "#00e5ff"; ctx.fillRect(22, 135, 2.1 * arc, 10);
+
+  ctx.textAlign = "center"; ctx.fillStyle = "#ffd15c"; ctx.font = "900 19px 'Segoe UI', sans-serif";
+  ctx.fillText(`WAVE ${wave}  •  HOSTILES LEFT: ${Math.max(0, waveNeed - waveKills)}`, W / 2, 42);
+
+  ctx.textAlign = "right"; ctx.font = "900 26px 'Segoe UI', sans-serif"; ctx.fillStyle = "#ffd15c";
+  ctx.fillText(`SCORE ${String(score).padStart(6, "0")}`, W - 22, 46);
+  ctx.font = "700 14px 'Segoe UI', sans-serif"; ctx.fillStyle = "#d8eeff";
+  ctx.fillText(`KILLS: ${kills}   BEST: ${best}`, W - 22, 72);
+
+  const anyOpen = gauntlets.some((g) => g.active && g.isOpen);
+  ctx.textAlign = "left"; ctx.font = "800 15px 'Segoe UI', sans-serif";
+  ctx.fillStyle = anyOpen ? "#7df9ff" : "#ff9aa5";
+  ctx.fillText(
+    anyOpen ? "REPULSOR WEAPONS: [OPEN PALM — FIRING!]" : "REPULSOR WEAPONS: [CLOSED FIST — SAFE / RECHARGING]",
+    22, H - 18
+  );
+
+  if (bannerT > 0 && !gameOver) {
+    ctx.textAlign = "center"; ctx.font = "900 22px 'Segoe UI', sans-serif"; ctx.fillStyle = "#00e5ff";
+    ctx.fillText(banner, W / 2, 86);
+  }
+  if (gameOver) {
+    ctx.fillStyle = "rgba(5, 10, 22, 0.82)"; ctx.fillRect(W / 2 - 280, H / 2 - 90, 560, 180);
+    ctx.strokeStyle = "#ff4d5a"; ctx.lineWidth = 2; ctx.strokeRect(W / 2 - 280, H / 2 - 90, 560, 180);
+    ctx.textAlign = "center"; ctx.fillStyle = "#ff5c6c"; ctx.font = "900 32px 'Segoe UI', sans-serif";
+    ctx.fillText("STARK ARMOR OFFLINE", W / 2, H / 2 - 34);
+    ctx.fillStyle = "#fff"; ctx.font = "700 17px 'Segoe UI', sans-serif";
+    ctx.fillText(`Final Score: ${score}  •  Zombies Blasted: ${kills}  •  Wave ${wave}`, W / 2, H / 2 + 8);
+    ctx.fillStyle = "#00e5ff"; ctx.font = "800 16px 'Segoe UI', sans-serif";
+    ctx.fillText("Open BOTH hands, press [R], or tap Reboot Suit to play again", W / 2, H / 2 + 48);
+  }
+}
+
+let started = false, lastT = performance.now(), startT = lastT;
+function loop(now) {
+  const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000));
+  lastT = now;
+  const elapsed = (now - startT) / 1000;
+  update(dt, elapsed, now);
+  render(elapsed);
+  requestAnimationFrame(loop);
+}
+
+function begin() {
+  overlay.style.display = "none";
+  restartBtn.style.display = "inline-block";
+  if (useCamera) flipCamBtn.style.display = "inline-block";
+  resetGame();
+  if (!started) {
+    started = true;
+    lastT = startT = performance.now();
+    requestAnimationFrame(loop);
+  }
+}
+
+startCamBtn.addEventListener("click", async () => {
+  initAudio();
+  startCamBtn.disabled = true;
+  try {
+    await startCamera();
+    await startWorker();
+    useCamera = true;
+    begin();
+  } catch (err) {
+    statusEl.textContent = `Camera unavailable (${err.message || err}) — launching Simulation Mode…`;
+    useCamera = false;
+    setTimeout(begin, 600);
+  }
+});
+startSimBtn.addEventListener("click", () => { initAudio(); useCamera = false; begin(); });
+restartBtn.addEventListener("click", () => resetGame());
+flipCamBtn.addEventListener("click", async () => {
+  facingMode = facingMode === "user" ? "environment" : "user";
+  try { await startCamera(); } catch (_) {}
+});
+</script>
+</body>
+</html>
