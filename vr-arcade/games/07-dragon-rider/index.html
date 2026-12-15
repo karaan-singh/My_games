@@ -1,0 +1,2540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Dragon Rider – VR Arcade</title>
+</head>
+<body>
+<script type="module">
+import * as THREE from "../../lib/three.module.min.js";
+import { VREngine } from "../../engine/vr-engine.js";
+
+// ============================================================================
+// GAME 7: DRAGON RIDER — 3D Smartphone-VR + Hand-Tracking Aerial Fantasy
+// ============================================================================
+
+const vr = new VREngine({
+  id: "dragon-rider",
+  title: "Dragon Rider",
+  icon: "🐉",
+  subtitle:
+    "Soar atop an armored Emerald-Crimson Dragon! Pull glowing magical reins to bank through alpine peaks, floating sky-citadels & volcanic calderas while unleashing roaring Dragonfire.",
+  accent: "#ff9429",
+  eyeHeight: 1.55,
+  fov: 78,
+  far: 290,
+  numHands: 2,
+  ambientPreset: "wind",
+  instructions: [
+    ["✋ Move Hands / Reins", "Pull & tilt glowing reins to bank, climb & dive"],
+    ["👌 Pinch / Fist / Space", "Open jaws & unleash roaring Dragonfire breath"],
+    ["👁️ Gaze-Lock Targets", "Look at blockades, balloons & wyverns to auto-blast"],
+    ["📱 VR Gyro / WASD", "Look 360° in VR or steer via Head-Tilt, Mouse & Keys"],
+  ],
+});
+
+const scene = vr.scene;
+
+// ----------------------------------------------------------------------------
+// Helper: Merge non-indexed BufferGeometries for single-draw-call InstancedMesh
+// ----------------------------------------------------------------------------
+function mergeGeometriesSimple(geos) {
+  const nonIdx = geos.map((g) => (g.index ? g.toNonIndexed() : g));
+  let totalVerts = 0;
+  for (const g of nonIdx) totalVerts += g.attributes.position.count;
+  const pos = new Float32Array(totalVerts * 3);
+  const norm = new Float32Array(totalVerts * 3);
+  let offset = 0;
+  for (const g of nonIdx) {
+    const p = g.attributes.position.array;
+    if (!g.attributes.normal) g.computeVertexNormals();
+    const n = g.attributes.normal.array;
+    pos.set(p, offset);
+    norm.set(n, offset);
+    offset += p.length;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  out.setAttribute("normal", new THREE.BufferAttribute(norm, 3));
+  for (const g of geos) g.dispose();
+  return out;
+}
+
+// ----------------------------------------------------------------------------
+// Environment, Golden Sunset Sky, Fog & Dynamic Lighting
+// ----------------------------------------------------------------------------
+scene.environment = vr.gfx.makeEnvMap(0xffb86c, 0x7c3b58, 0x181326);
+scene.fog = new THREE.FogExp2(0x3a253a, 0.0052);
+
+const skyGroup = vr.gfx.skyDome(0x1a1c4b, 0xd8622b, 0xffcc68, 260, 255);
+scene.add(skyGroup);
+
+// Blazing Golden Sunset Disc + Atmospheric Halo anchored inside skyGroup
+const sunHaloMat = new THREE.SpriteMaterial({
+  map: vr.gfx.glowTexture("#ffb347"),
+  color: 0xffdd88,
+  transparent: true,
+  opacity: 0.92,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+});
+const sunHalo = new THREE.Sprite(sunHaloMat);
+sunHalo.scale.set(78, 78, 1);
+sunHalo.position.set(16, 48, -215);
+skyGroup.add(sunHalo);
+
+const sunCore = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: vr.gfx.glowTexture("#ffffff"),
+    color: 0xfff3d1,
+    transparent: true,
+    opacity: 0.96,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  })
+);
+sunCore.scale.set(24, 24, 1);
+sunCore.position.set(16, 48, -212);
+skyGroup.add(sunCore);
+
+const hemiLight = new THREE.HemisphereLight(0xffd7a8, 0x26304a, 1.05);
+scene.add(hemiLight);
+
+const sunLight = new THREE.DirectionalLight(0xffbe73, 2.2);
+sunLight.position.set(18, 42, -50);
+scene.add(sunLight);
+
+const rimLight = new THREE.DirectionalLight(0x5ce1e6, 0.7);
+rimLight.position.set(-24, -10, 25);
+scene.add(rimLight);
+
+// ----------------------------------------------------------------------------
+// Shared Procedural Textures & PBR Materials
+// ----------------------------------------------------------------------------
+const scaleTex = vr.gfx.noiseTexture("#0e7c59", "#074734", 700);
+scaleTex.repeat.set(4, 4);
+
+const rockTex = vr.gfx.noiseTexture("#4f4856", "#2b2633", 650);
+rockTex.repeat.set(3, 3);
+
+const leatherTex = vr.gfx.noiseTexture("#3d2218", "#26130c", 420);
+leatherTex.repeat.set(2, 2);
+
+const runeGridTex = vr.gfx.gridTexture("#1c1208", "#ffb732", 6, 2);
+
+const MAT = {
+  emeraldScale: new THREE.MeshStandardMaterial({
+    color: 0x12986b,
+    map: scaleTex,
+    emissive: 0x04281b,
+    emissiveIntensity: 0.45,
+    roughness: 0.32,
+    metalness: 0.48,
+  }),
+  crimsonBelly: new THREE.MeshStandardMaterial({
+    color: 0xc92232,
+    emissive: 0x42070e,
+    emissiveIntensity: 0.4,
+    roughness: 0.4,
+    metalness: 0.28,
+  }),
+  wingMembrane: new THREE.MeshStandardMaterial({
+    color: 0xd92638,
+    emissive: 0x5c0e14,
+    emissiveIntensity: 0.55,
+    roughness: 0.44,
+    metalness: 0.16,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.93,
+  }),
+  goldTrim: new THREE.MeshStandardMaterial({
+    color: 0xffc44d,
+    emissive: 0x6b3e00,
+    emissiveIntensity: 0.35,
+    roughness: 0.2,
+    metalness: 0.88,
+  }),
+  hornIvory: new THREE.MeshStandardMaterial({
+    color: 0xe6d4b8,
+    emissive: 0x24170b,
+    roughness: 0.34,
+    metalness: 0.25,
+  }),
+  obsidianClaw: new THREE.MeshStandardMaterial({
+    color: 0x231d28,
+    roughness: 0.28,
+    metalness: 0.62,
+  }),
+  saddleLeather: new THREE.MeshStandardMaterial({
+    color: 0x4a281b,
+    map: leatherTex,
+    roughness: 0.58,
+    metalness: 0.15,
+  }),
+  magmaMaw: new THREE.MeshStandardMaterial({
+    color: 0xffaa22,
+    emissive: 0xff5500,
+    emissiveIntensity: 2.2,
+    roughness: 0.2,
+  }),
+  dragonEye: new THREE.MeshBasicMaterial({ color: 0xffe066 }),
+  stoneRuin: new THREE.MeshStandardMaterial({
+    color: 0x6d6675,
+    map: rockTex,
+    roughness: 0.75,
+    metalness: 0.12,
+  }),
+  iceShard: new THREE.MeshStandardMaterial({
+    color: 0x7be8ff,
+    emissive: 0x1678a8,
+    emissiveIntensity: 0.65,
+    roughness: 0.14,
+    metalness: 0.25,
+    transparent: true,
+    opacity: 0.86,
+  }),
+  magmaRock: new THREE.MeshStandardMaterial({
+    color: 0x3b2626,
+    map: rockTex,
+    emissive: 0xd93800,
+    emissiveIntensity: 0.85,
+    roughness: 0.55,
+    metalness: 0.22,
+  }),
+  darkIron: new THREE.MeshStandardMaterial({
+    color: 0x2d303b,
+    roughness: 0.36,
+    metalness: 0.82,
+  }),
+  wyvernScale: new THREE.MeshStandardMaterial({
+    color: 0x2c1b47,
+    emissive: 0x19082e,
+    roughness: 0.34,
+    metalness: 0.55,
+  }),
+  wyvernWing: new THREE.MeshStandardMaterial({
+    color: 0x51185e,
+    emissive: 0x2a0636,
+    roughness: 0.45,
+    side: THREE.DoubleSide,
+  }),
+};
+
+// ----------------------------------------------------------------------------
+// Build the Articulated First-Person 3D Emerald/Crimson Dragon & Saddle
+// ----------------------------------------------------------------------------
+const dragonGroup = new THREE.Group();
+vr.rig.add(dragonGroup);
+
+// 1. Muscular Dragon Torso & Armored Chest
+const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.56, 1.35, 8, 16), MAT.emeraldScale);
+torso.rotation.x = Math.PI * 0.5;
+torso.scale.set(1.08, 1.0, 0.88);
+torso.position.set(0, 0.68, -0.22);
+dragonGroup.add(torso);
+
+const chestPlate = new THREE.Mesh(new THREE.CapsuleGeometry(0.46, 1.15, 6, 12), MAT.crimsonBelly);
+chestPlate.rotation.x = Math.PI * 0.48;
+chestPlate.scale.set(0.95, 1.0, 0.65);
+chestPlate.position.set(0, 0.52, -0.34);
+dragonGroup.add(chestPlate);
+
+// Dorsal spines behind and ahead of saddle
+for (let i = 0; i < 4; i++) {
+  const sp = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.24, 5), MAT.crimsonBelly);
+  sp.position.set(0, 1.08 - i * 0.04, 0.48 + i * 0.24);
+  sp.rotation.x = -0.35;
+  dragonGroup.add(sp);
+}
+
+// 2. Ornate Rider Saddle (right below & in front of rider at eyeHeight 1.55)
+const saddleGroup = new THREE.Group();
+dragonGroup.add(saddleGroup);
+
+const saddleSeat = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.16, 0.86), MAT.saddleLeather);
+saddleSeat.position.set(0, 1.02, 0.02);
+saddleGroup.add(saddleSeat);
+
+// Side leather flaps + golden stirrup guards
+for (const s of [-1, 1]) {
+  const flap = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.44, 0.68), MAT.saddleLeather);
+  flap.position.set(s * 0.48, 0.84, -0.02);
+  flap.rotation.z = s * -0.26;
+  saddleGroup.add(flap);
+
+  const trim = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.08, 0.7), MAT.goldTrim);
+  trim.position.set(s * 0.52, 0.66, -0.02);
+  saddleGroup.add(trim);
+}
+
+// Rear cantle arch
+const cantle = new THREE.Mesh(
+  new THREE.TorusGeometry(0.38, 0.075, 8, 16, Math.PI),
+  MAT.goldTrim
+);
+cantle.position.set(0, 1.12, 0.42);
+cantle.rotation.x = -0.45;
+saddleGroup.add(cantle);
+
+// Front Saddle Pommel & Interactive Flame/Boost Surge Gem
+const pommelBase = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.26, 8), MAT.saddleLeather);
+pommelBase.position.set(0, 1.16, -0.44);
+pommelBase.rotation.x = 0.28;
+saddleGroup.add(pommelBase);
+
+const pommelArch = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.036, 8, 16), MAT.goldTrim);
+pommelArch.position.set(0, 1.24, -0.47);
+pommelArch.rotation.x = 0.35;
+saddleGroup.add(pommelArch);
+
+const saddleGemMat = new THREE.MeshStandardMaterial({
+  color: 0x38ef7d,
+  emissive: 0x19c37d,
+  emissiveIntensity: 1.5,
+  roughness: 0.15,
+  metalness: 0.3,
+});
+const saddleGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), saddleGemMat);
+saddleGem.position.set(0, 1.27, -0.48);
+saddleGroup.add(saddleGem);
+
+// 3. Articulated Sinuous Armored Neck (5 chained segments + Golden Rein Collar)
+const neckSegments = [];
+const neckBase = new THREE.Group();
+neckBase.position.set(0, 0.9, -0.82);
+dragonGroup.add(neckBase);
+
+// Golden Rune Collar & Rein Anchor Rings at neck segment 0
+const collarTorus = new THREE.Mesh(new THREE.TorusGeometry(0.39, 0.048, 10, 22), MAT.goldTrim);
+collarTorus.rotation.x = 0.42;
+neckBase.add(collarTorus);
+
+const leftCollarAnchor = new THREE.Object3D();
+leftCollarAnchor.position.set(-0.39, 0.06, -0.05);
+neckBase.add(leftCollarAnchor);
+
+const rightCollarAnchor = new THREE.Object3D();
+rightCollarAnchor.position.set(0.39, 0.06, -0.05);
+neckBase.add(rightCollarAnchor);
+
+for (const s of [-1, 1]) {
+  const reinRing = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.016, 8, 14), MAT.goldTrim);
+  reinRing.position.set(s * 0.39, 0.06, -0.05);
+  reinRing.rotation.y = Math.PI * 0.5;
+  neckBase.add(reinRing);
+}
+
+let parentNeck = neckBase;
+const NECK_COUNT = 5;
+for (let i = 0; i < NECK_COUNT; i++) {
+  const segGroup = new THREE.Group();
+  if (i > 0) segGroup.position.set(0, 0.055, -0.34);
+  parentNeck.add(segGroup);
+
+  const r = 0.34 - i * 0.036;
+  const armorMesh = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.88, r, 0.42, 10), MAT.emeraldScale);
+  armorMesh.rotation.x = Math.PI * 0.5;
+  armorMesh.position.z = -0.16;
+  segGroup.add(armorMesh);
+
+  const throatMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(r * 0.72, r * 0.82, 0.38, 8),
+    MAT.crimsonBelly
+  );
+  throatMesh.rotation.x = Math.PI * 0.5;
+  throatMesh.position.set(0, -r * 0.32, -0.16);
+  segGroup.add(throatMesh);
+
+  // Dorsal spine crest along the neck
+  const crest = new THREE.Mesh(
+    new THREE.ConeGeometry(0.048 - i * 0.005, 0.22 - i * 0.015, 5),
+    i % 2 === 0 ? MAT.goldTrim : MAT.crimsonBelly
+  );
+  crest.position.set(0, r * 0.92, -0.16);
+  crest.rotation.x = -0.45;
+  segGroup.add(crest);
+
+  neckSegments.push(segGroup);
+  parentNeck = segGroup;
+}
+
+// 4. Fierce Horned Dragon Head & Hinged Fire-Breathing Jaw
+const headGroup = new THREE.Group();
+headGroup.position.set(0, 0.03, -0.34);
+parentNeck.add(headGroup);
+
+const cranium = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.28, 0.42), MAT.emeraldScale);
+cranium.position.set(0, 0.04, -0.16);
+headGroup.add(cranium);
+
+const snout = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.56, 6), MAT.emeraldScale);
+snout.rotation.x = -Math.PI * 0.5;
+snout.scale.set(1.0, 1.0, 0.72);
+snout.position.set(0, 0.02, -0.52);
+headGroup.add(snout);
+
+const nasalCrest = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.16, 5), MAT.goldTrim);
+nasalCrest.position.set(0, 0.14, -0.68);
+nasalCrest.rotation.x = -0.25;
+headGroup.add(nasalCrest);
+
+// Glowing Amber Eyes, Brow Ridges, Cheek Spikes & Swept-Back Twin Horns
+// Note: Twin horns flare to x = +-0.26 so they frame the forward VR sightline cleanly!
+for (const s of [-1, 1]) {
+  const brow = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.06, 0.26), MAT.crimsonBelly);
+  brow.position.set(s * 0.18, 0.15, -0.24);
+  brow.rotation.z = s * -0.25;
+  headGroup.add(brow);
+
+  const eye = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 6), MAT.dragonEye);
+  eye.scale.set(0.6, 0.8, 1.3);
+  eye.position.set(s * 0.2, 0.08, -0.26);
+  headGroup.add(eye);
+
+  const nostril = new THREE.Mesh(new THREE.SphereGeometry(0.028, 6, 5), MAT.magmaMaw);
+  nostril.position.set(s * 0.085, 0.06, -0.72);
+  headGroup.add(nostril);
+
+  // Swept-back twin royal horns (base -> curved mid -> ivory tip)
+  const hornRoot = new THREE.Group();
+  hornRoot.position.set(s * 0.15, 0.16, -0.08);
+  hornRoot.rotation.set(0.58, s * -0.24, s * -0.22);
+  headGroup.add(hornRoot);
+
+  const hBase = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.062, 0.34, 7), MAT.crimsonBelly);
+  hBase.position.y = 0.17;
+  hornRoot.add(hBase);
+
+  const hTip = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.42, 7), MAT.hornIvory);
+  hTip.position.set(0, 0.51, 0.06);
+  hTip.rotation.x = 0.25;
+  hornRoot.add(hTip);
+
+  // Cheek frill spike
+  const cheekSpike = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.22, 5), MAT.goldTrim);
+  cheekSpike.position.set(s * 0.24, -0.02, -0.06);
+  cheekSpike.rotation.set(0.9, 0, s * -0.55);
+  headGroup.add(cheekSpike);
+}
+
+// Hinged Lower Jaw + Glowing Magma Throat + Dynamic Fire Breath Light
+const jawGroup = new THREE.Group();
+jawGroup.position.set(0, -0.06, -0.14);
+headGroup.add(jawGroup);
+
+const lowerJaw = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.5, 6), MAT.crimsonBelly);
+lowerJaw.rotation.x = -Math.PI * 0.5;
+lowerJaw.scale.set(0.95, 1.0, 0.55);
+lowerJaw.position.set(0, -0.02, -0.36);
+jawGroup.add(lowerJaw);
+
+const throatOrb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), MAT.magmaMaw);
+throatOrb.position.set(0, 0.01, -0.26);
+throatOrb.visible = false;
+headGroup.add(throatOrb);
+
+const breathOrigin = new THREE.Object3D();
+breathOrigin.position.set(0, -0.01, -0.82);
+headGroup.add(breathOrigin);
+
+const mawLight = new THREE.PointLight(0xff6a1a, 0, 14);
+mawLight.position.set(0, 0.05, -0.95);
+headGroup.add(mawLight);
+
+// Dragonfire Cone Aura Sprite Chain attached to mouth when breathing fire
+const breathFlames = [];
+const flameGlowTex = vr.gfx.glowTexture("#ff6e1a");
+for (let i = 0; i < 6; i++) {
+  const sp = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: flameGlowTex,
+      color: i < 2 ? 0xfff0aa : 0xff7711,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  sp.visible = false;
+  headGroup.add(sp);
+  breathFlames.push(sp);
+}
+
+// 5. TWO Colossal Articulated Flapping 3D Wings (Shoulder + Elbow + Wing Spars + Membranes)
+function createDragonWing(side) {
+  const s = side; // -1 left, +1 right
+  const shoulder = new THREE.Group();
+  shoulder.position.set(s * 0.54, 0.9, -0.88);
+
+  // Armored shoulder pauldron
+  const pauldron = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18, 0), MAT.goldTrim);
+  shoulder.add(pauldron);
+
+  // Inner upper-arm bone (from (0,0,0) to elbow (s*1.55, 0.10, -0.58))
+  const elbowPos = new THREE.Vector3(s * 1.55, 0.1, -0.58);
+  const armLen = elbowPos.length();
+  const upperArm = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.065, 0.105, armLen, 8),
+    MAT.emeraldScale
+  );
+  upperArm.position.copy(elbowPos).multiplyScalar(0.5);
+  upperArm.quaternion.setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0),
+    elbowPos.clone().normalize()
+  );
+  shoulder.add(upperArm);
+
+  // Inner wing membrane (quad split into 2 triangles)
+  const innerVerts = new Float32Array([
+    0, 0, 0,
+    elbowPos.x, elbowPos.y, elbowPos.z,
+    s * 1.32, -0.05, 0.82,
+    0, 0, 0,
+    s * 1.32, -0.05, 0.82,
+    0, -0.1, 1.12,
+  ]);
+  const innerGeo = new THREE.BufferGeometry();
+  innerGeo.setAttribute("position", new THREE.BufferAttribute(innerVerts, 3));
+  innerGeo.computeVertexNormals();
+  const innerMembrane = new THREE.Mesh(innerGeo, MAT.wingMembrane);
+  shoulder.add(innerMembrane);
+
+  // Outer wing pivoting at the elbow
+  const elbow = new THREE.Group();
+  elbow.position.copy(elbowPos);
+  shoulder.add(elbow);
+
+  // Golden Wing Thumb-Claw at elbow joint
+  const claw = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.28, 6), MAT.hornIvory);
+  claw.position.set(0, 0.06, -0.18);
+  claw.rotation.x = -Math.PI * 0.42;
+  elbow.add(claw);
+
+  // 3 Radiating Wing-Finger Spars + Scalloped Outer Membranes
+  const f1 = new THREE.Vector3(s * 2.55, 0.12, 0.36); // Leading wingtip
+  const f2 = new THREE.Vector3(s * 1.92, -0.02, 1.06); // Mid wing-finger
+  const f3 = new THREE.Vector3(s * 0.92, -0.06, 1.38); // Inner wing-finger
+  const f4 = new THREE.Vector3(s * -0.22, -0.14, 1.38); // Seam to inner wing
+
+  for (const [tip, rTop, rBot, mat] of [
+    [f1, 0.026, 0.065, MAT.emeraldScale],
+    [f2, 0.018, 0.042, MAT.crimsonBelly],
+    [f3, 0.016, 0.038, MAT.crimsonBelly],
+  ]) {
+    const len = tip.length();
+    const spar = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, len, 7), mat);
+    spar.position.copy(tip).multiplyScalar(0.5);
+    spar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tip.clone().normalize());
+    elbow.add(spar);
+  }
+
+  const outerVerts = new Float32Array([
+    0, 0, 0, f1.x, f1.y, f1.z, f2.x, f2.y, f2.z,
+    0, 0, 0, f2.x, f2.y, f2.z, f3.x, f3.y, f3.z,
+    0, 0, 0, f3.x, f3.y, f3.z, f4.x, f4.y, f4.z,
+  ]);
+  const outerGeo = new THREE.BufferGeometry();
+  outerGeo.setAttribute("position", new THREE.BufferAttribute(outerVerts, 3));
+  outerGeo.computeVertexNormals();
+  const outerMembrane = new THREE.Mesh(outerGeo, MAT.wingMembrane);
+  elbow.add(outerMembrane);
+
+  return { shoulder, elbow, side: s };
+}
+
+const leftWing = createDragonWing(-1);
+const rightWing = createDragonWing(1);
+dragonGroup.add(leftWing.shoulder, rightWing.shoulder);
+
+// 6. Articulated Trailing Spiked Tail (visible when turning head 360° in VR!)
+const tailSegments = [];
+let parentTail = dragonGroup;
+for (let i = 0; i < 5; i++) {
+  const tg = new THREE.Group();
+  tg.position.set(0, i === 0 ? 0.72 : -0.03, i === 0 ? 0.65 : 0.56);
+  parentTail.add(tg);
+
+  const r = 0.28 - i * 0.042;
+  const tm = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.8, r, 0.6, 8), MAT.emeraldScale);
+  tm.rotation.x = Math.PI * 0.5;
+  tm.position.z = 0.26;
+  tg.add(tm);
+
+  if (i === 4) {
+    const spade = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), MAT.crimsonBelly);
+    spade.scale.set(1.25, 0.22, 1.6);
+    spade.position.z = 0.62;
+    tg.add(spade);
+  }
+  tailSegments.push(tg);
+  parentTail = tg;
+}
+
+// ----------------------------------------------------------------------------
+// Glowing Magical Reins (Rig-local space for zero frame-lag at high speed!)
+// ----------------------------------------------------------------------------
+const REIN_PTS = 14;
+function createMagicalRein(hexColor) {
+  const positions = new Float32Array(REIN_PTS * 3);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  const mat = new THREE.LineBasicMaterial({
+    color: hexColor,
+    transparent: true,
+    opacity: 0.92,
+  });
+  const line = new THREE.Line(geo, mat);
+  line.frustumCulled = false;
+  vr.rig.add(line);
+
+  // 3 glowing energy rune beads sliding along each rein
+  const beads = [];
+  const beadGeo = new THREE.OctahedronGeometry(0.022, 0);
+  const beadMat = new THREE.MeshBasicMaterial({ color: 0xffe484 });
+  for (let i = 0; i < 3; i++) {
+    const b = new THREE.Mesh(beadGeo, beadMat);
+    vr.rig.add(b);
+    beads.push(b);
+  }
+  return { line, positions, geo, beads };
+}
+
+const leftRein = createMagicalRein(0xffb833);
+const rightRein = createMagicalRein(0x40f2ff);
+
+// Floating Golden Bridle Handle shown in hands-free VR gaze mode
+const bridleBar = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.016, 0.016, 0.36, 8),
+  MAT.goldTrim
+);
+bridleBar.rotation.z = Math.PI * 0.5;
+vr.rig.add(bridleBar);
+
+// ----------------------------------------------------------------------------
+// Endless 3D Canyon World: River/Lava Floor, Instanced Mountains & Clouds
+// ----------------------------------------------------------------------------
+const CANYON_HALF_W = 16.5;
+const MIN_FLIGHT_Y = 4.5;
+const MAX_FLIGHT_Y = 26.5;
+
+// Canyon Floor & Shimmering River / Lava Gorge (follows rig Z smoothly)
+const canyonFloorGroup = new THREE.Group();
+scene.add(canyonFloorGroup);
+
+const riverMat = new THREE.MeshStandardMaterial({
+  color: 0x1aa6b8,
+  emissive: 0x094152,
+  emissiveIntensity: 0.65,
+  roughness: 0.18,
+  metalness: 0.65,
+});
+const riverPlane = new THREE.Mesh(new THREE.PlaneGeometry(34, 340, 1, 1), riverMat);
+riverPlane.rotation.x = -Math.PI * 0.5;
+riverPlane.position.set(0, 0.2, -125);
+canyonFloorGroup.add(riverPlane);
+
+const bankMat = new THREE.MeshStandardMaterial({
+  color: 0x3b3846,
+  map: rockTex,
+  roughness: 0.85,
+  metalness: 0.1,
+});
+for (const s of [-1, 1]) {
+  const bank = new THREE.Mesh(new THREE.PlaneGeometry(110, 340, 1, 1), bankMat);
+  bank.rotation.x = -Math.PI * 0.5;
+  bank.rotation.y = s * -0.14;
+  bank.position.set(s * 66, 4.5, -125);
+  canyonFloorGroup.add(bank);
+}
+
+// 96 Snow-Capped Jagged 3D Mountain Peaks (2 InstancedMeshes = 2 draw calls!)
+const PEAK_COUNT = 96;
+const mountainRockGeo = new THREE.ConeGeometry(1, 1, 7);
+const mountainRockMat = new THREE.MeshStandardMaterial({
+  color: 0x4b4454,
+  map: rockTex,
+  roughness: 0.82,
+  metalness: 0.12,
+});
+const mountainCapGeo = new THREE.ConeGeometry(0.43, 0.38, 7);
+const mountainCapMat = new THREE.MeshStandardMaterial({
+  color: 0xf4f8ff,
+  emissive: 0x263248,
+  emissiveIntensity: 0.35,
+  roughness: 0.35,
+  metalness: 0.15,
+});
+
+const mountainRockInst = new THREE.InstancedMesh(mountainRockGeo, mountainRockMat, PEAK_COUNT);
+const mountainCapInst = new THREE.InstancedMesh(mountainCapGeo, mountainCapMat, PEAK_COUNT);
+mountainRockInst.frustumCulled = false;
+mountainCapInst.frustumCulled = false;
+scene.add(mountainRockInst, mountainCapInst);
+
+const peaks = [];
+const _dummy = new THREE.Object3D();
+
+function updatePeakMatrix(p, idx) {
+  _dummy.position.set(p.x, p.h * 0.5 - 1.5, p.z);
+  _dummy.rotation.set(p.tiltX, p.rotY, p.tiltZ);
+  _dummy.scale.set(p.r, p.h, p.r * 1.12);
+  _dummy.updateMatrix();
+  mountainRockInst.setMatrixAt(idx, _dummy.matrix);
+
+  _dummy.position.set(
+    p.x - Math.sin(p.tiltZ) * p.h * 0.31,
+    p.h * 0.82 - 1.5,
+    p.z + Math.sin(p.tiltX) * p.h * 0.31
+  );
+  _dummy.scale.set(p.r * 1.03, p.h, p.r * 1.15);
+  _dummy.updateMatrix();
+  mountainCapInst.setMatrixAt(idx, _dummy.matrix);
+}
+
+for (let i = 0; i < PEAK_COUNT; i++) {
+  const side = i % 2 === 0 ? -1 : 1;
+  const tier = i % 3; // 0: inner canyon cliff, 1: mid peak, 2: towering alpine giant
+  const r = 9 + tier * 7 + Math.random() * 7;
+  const h = 28 + tier * 24 + Math.random() * 26;
+  const x = side * (CANYON_HALF_W + r * 0.72 + tier * 13 + Math.random() * 10);
+  const z = 25 - (i / PEAK_COUNT) * 290;
+  const p = {
+    x,
+    z,
+    r,
+    h,
+    tier,
+    side,
+    rotY: Math.random() * Math.PI * 2,
+    tiltX: (Math.random() - 0.5) * 0.1,
+    tiltZ: -side * (0.04 + Math.random() * 0.08),
+  };
+  peaks.push(p);
+  updatePeakMatrix(p, i);
+}
+mountainRockInst.instanceMatrix.needsUpdate = true;
+mountainCapInst.instanceMatrix.needsUpdate = true;
+
+// 72 Volumetric-Look Multi-Lobe Drifting Cloud Puffs (1 InstancedMesh draw call!)
+const CLOUD_COUNT = 72;
+const cLobe1 = new THREE.IcosahedronGeometry(1.0, 1);
+const cLobe2 = new THREE.IcosahedronGeometry(0.76, 1);
+cLobe2.translate(0.95, -0.14, 0.12);
+const cLobe3 = new THREE.IcosahedronGeometry(0.72, 1);
+cLobe3.translate(-0.92, -0.18, -0.1);
+const cLobe4 = new THREE.IcosahedronGeometry(0.62, 1);
+cLobe4.translate(0.15, 0.42, 0.35);
+const cloudGeo = mergeGeometriesSimple([cLobe1, cLobe2, cLobe3, cLobe4]);
+
+const cloudMat = new THREE.MeshStandardMaterial({
+  color: 0xfff0e0,
+  emissive: 0x5c3c4a,
+  emissiveIntensity: 0.45,
+  roughness: 0.9,
+  metalness: 0.0,
+  transparent: true,
+  opacity: 0.78,
+});
+const cloudInst = new THREE.InstancedMesh(cloudGeo, cloudMat, CLOUD_COUNT);
+cloudInst.frustumCulled = false;
+scene.add(cloudInst);
+
+const clouds = [];
+for (let i = 0; i < CLOUD_COUNT; i++) {
+  clouds.push({
+    x: (Math.random() - 0.5) * 115,
+    y: i % 4 === 0 ? 2.5 + Math.random() * 4.5 : 17 + Math.random() * 26,
+    z: 20 - (i / CLOUD_COUNT) * 280,
+    sx: 2.6 + Math.random() * 4.6,
+    sy: 1.4 + Math.random() * 2.1,
+    sz: 2.2 + Math.random() * 3.5,
+    drift: (Math.random() - 0.5) * 1.8,
+    rotY: Math.random() * Math.PI * 2,
+  });
+}
+
+// ----------------------------------------------------------------------------
+// Scenic Landmarks: Floating Sky-Island Stone Arches & Waterfalls / Lava Rifts
+// ----------------------------------------------------------------------------
+const skyArches = [];
+for (let i = 0; i < 6; i++) {
+  const g = new THREE.Group();
+  if (i % 2 === 0) {
+    // Colossal Spanning Stone Arch across the canyon
+    const arch = new THREE.Mesh(
+      new THREE.TorusGeometry(19, 2.3, 7, 18, Math.PI),
+      MAT.stoneRuin
+    );
+    arch.position.y = 3;
+    g.add(arch);
+
+    // Glowing rune keystone at top of arch
+    const keystone = new THREE.Mesh(new THREE.OctahedronGeometry(1.6, 0), MAT.goldTrim);
+    keystone.position.set(0, 22, 0);
+    g.add(keystone);
+  } else {
+    // Floating Sky-Island with inverted crag spire & ancient shrine obelisk
+    const topDeck = new THREE.Mesh(new THREE.CylinderGeometry(5.8, 4.4, 2.4, 8), MAT.stoneRuin);
+    g.add(topDeck);
+
+    const underSpire = new THREE.Mesh(new THREE.ConeGeometry(4.4, 8.5, 7), mountainRockMat);
+    underSpire.rotation.x = Math.PI;
+    underSpire.position.y = -5.4;
+    g.add(underSpire);
+
+    const shrine = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.9, 4.6, 6), MAT.goldTrim);
+    shrine.position.y = 3.2;
+    g.add(shrine);
+  }
+  g.position.set((i % 2 === 0 ? 0 : (i % 4 === 1 ? -11 : 11)), i % 2 === 0 ? 2 : 19, -35 - i * 44);
+  scene.add(g);
+  skyArches.push({ group: g, isArch: i % 2 === 0 });
+}
+
+// Cliffside Waterfalls (Zones 1-2) / Molten Lava Rifts (Zone 3)
+const cascadeMat = new THREE.MeshBasicMaterial({
+  color: 0x7ef4ff,
+  transparent: true,
+  opacity: 0.78,
+  side: THREE.DoubleSide,
+});
+const cascades = [];
+const mistGlowTex = vr.gfx.glowTexture("#b8f8ff");
+for (let i = 0; i < 8; i++) {
+  const g = new THREE.Group();
+  const side = i % 2 === 0 ? -1 : 1;
+  const ribbon = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 34), cascadeMat);
+  ribbon.position.y = 16;
+  ribbon.rotation.y = side * Math.PI * 0.42;
+  g.add(ribbon);
+
+  const splash = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: mistGlowTex,
+      color: 0xaef6ff,
+      transparent: true,
+      opacity: 0.75,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  splash.scale.set(9.5, 6.5, 1);
+  splash.position.set(-side * 1.2, 1.8, 0);
+  g.add(splash);
+
+  g.position.set(side * (CANYON_HALF_W + 3.8), 0, -22 - i * 33);
+  scene.add(g);
+  cascades.push({ group: g, side, ribbon, splash });
+}
+
+// ----------------------------------------------------------------------------
+// Pooled Gameplay Entities (Collectibles, Destructibles, Obstacles, Fireballs)
+// ----------------------------------------------------------------------------
+const goldenRings = [];
+const dragonEggs = [];
+const blockades = [];
+const goblinBalloons = [];
+const darkWyverns = [];
+const stonePillars = [];
+const ruinChains = [];
+const stormClouds = [];
+const fireballs = [];
+
+const goldGlowTex = vr.gfx.glowTexture("#ffcc33");
+const cyanGlowTex = vr.gfx.glowTexture("#33f6ff");
+const magentaGlowTex = vr.gfx.glowTexture("#ff33b8");
+
+// 1. Golden Mana Rings (Speed Boost + Combo Multiplier)
+const ringDiscMat = new THREE.MeshBasicMaterial({
+  color: 0xffd24c,
+  transparent: true,
+  opacity: 0.18,
+  side: THREE.DoubleSide,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+});
+for (let i = 0; i < 7; i++) {
+  const g = new THREE.Group();
+  g.visible = false;
+  const torus = new THREE.Mesh(new THREE.TorusGeometry(2.85, 0.22, 10, 28), MAT.goldTrim);
+  g.add(torus);
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(2.7, 24), ringDiscMat);
+  g.add(disc);
+  for (let k = 0; k < 4; k++) {
+    const a = (k * Math.PI) / 2;
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), saddleGemMat);
+    gem.position.set(Math.cos(a) * 3.1, Math.sin(a) * 3.1, 0);
+    g.add(gem);
+  }
+  scene.add(g);
+  goldenRings.push({ group: g, active: false });
+}
+
+// 2. Floating Arcane Dragon-Eggs / Crystals
+const eggCoreMat = new THREE.MeshStandardMaterial({
+  color: 0x26f7b2,
+  emissive: 0x0cb88a,
+  emissiveIntensity: 0.95,
+  roughness: 0.16,
+  metalness: 0.45,
+});
+for (let i = 0; i < 10; i++) {
+  const g = new THREE.Group();
+  g.visible = false;
+  const egg = new THREE.Mesh(new THREE.SphereGeometry(0.62, 12, 10), eggCoreMat);
+  egg.scale.set(0.86, 1.22, 0.86);
+  g.add(egg);
+
+  const orbit = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.055, 8, 20), MAT.goldTrim);
+  orbit.rotation.x = 0.75;
+  g.add(orbit);
+
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: cyanGlowTex,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  halo.scale.set(2.9, 2.9, 1);
+  g.add(halo);
+
+  scene.add(g);
+  dragonEggs.push({ group: g, orbit, active: false, baseY: 12, phase: i });
+}
+
+// Ensure engine raycasters have camera reference for any billboard intersections
+if (vr.gazeRaycaster) vr.gazeRaycaster.camera = vr.camera;
+for (const h of vr.hands) {
+  if (h.raycaster) h.raycaster.camera = vr.camera;
+}
+
+// Helper to register destructible foes for Closed-Headset VR Gaze-Lock & Hand Raycast!
+const hitProxyGeo = new THREE.SphereGeometry(2.4, 8, 6);
+const hitProxyMat = new THREE.MeshBasicMaterial({
+  transparent: true,
+  opacity: 0,
+  depthWrite: false,
+  colorWrite: false,
+});
+function registerDestructible(entry, typeLabel) {
+  const proxy = new THREE.Mesh(hitProxyGeo, hitProxyMat);
+  entry.group.add(proxy);
+  vr.registerInteractive(entry.group, {
+    label: typeLabel,
+    radius: 2.4,
+    dwell: true,
+    dwellTime: 0.36,
+    onActivate: () => {
+      if (entry.active && !gameState.over) {
+        fireAimedBurstAt(entry.group.position);
+      }
+    },
+  });
+}
+
+// 3. Fractured Ice / Magma-Rock Blockades (Destructible!)
+for (let i = 0; i < 5; i++) {
+  const g = new THREE.Group();
+  g.visible = false;
+  const shards = [];
+  for (let k = 0; k < 7; k++) {
+    const sh = new THREE.Mesh(new THREE.ConeGeometry(1.15, 4.6, 5), MAT.iceShard);
+    sh.position.set((k - 3) * 0.92, (k % 2 === 0 ? -0.3 : 0.3), (k % 3 - 1) * 0.35);
+    sh.rotation.set((k - 3) * 0.06, k * 0.7, (k - 3) * -0.14);
+    g.add(sh);
+    shards.push(sh);
+  }
+  const fractureCore = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: goldGlowTex,
+      color: 0xff9933,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  fractureCore.scale.set(4.8, 4.8, 1);
+  g.add(fractureCore);
+
+  scene.add(g);
+  const item = { group: g, shards, active: false, isMagma: false, radius: 3.3 };
+  blockades.push(item);
+  registerDestructible(item, "Blockade");
+}
+
+// 4. Sky-Goblin Dirigible Balloons (Destructible!)
+const balloonClothMat = new THREE.MeshStandardMaterial({
+  color: 0xb8292f,
+  map: runeGridTex,
+  roughness: 0.55,
+  metalness: 0.2,
+});
+for (let i = 0; i < 5; i++) {
+  const g = new THREE.Group();
+  g.visible = false;
+
+  const envelope = new THREE.Mesh(new THREE.SphereGeometry(2.15, 14, 12), balloonClothMat);
+  envelope.scale.set(1.0, 1.24, 1.15);
+  envelope.position.y = 1.6;
+  g.add(envelope);
+
+  const band = new THREE.Mesh(new THREE.TorusGeometry(2.14, 0.12, 8, 22), MAT.goldTrim);
+  band.rotation.x = Math.PI * 0.5;
+  band.position.y = 1.6;
+  g.add(band);
+
+  // Ropes & Wooden Goblin Gondola + Burner Flame + Spinning Propeller
+  for (const sx of [-0.7, 0.7]) {
+    const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.2, 5), MAT.darkIron);
+    rope.position.set(sx, -0.3, 0);
+    g.add(rope);
+  }
+  const basket = new THREE.Mesh(new THREE.BoxGeometry(1.45, 1.0, 1.45), MAT.saddleLeather);
+  basket.position.y = -1.45;
+  g.add(basket);
+
+  const burner = new THREE.Mesh(new THREE.SphereGeometry(0.36, 8, 6), MAT.magmaMaw);
+  burner.position.y = -0.55;
+  g.add(burner);
+
+  const prop = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.18, 0.08), MAT.goldTrim);
+  prop.position.set(0, -1.4, 0.82);
+  g.add(prop);
+
+  scene.add(g);
+  const item = {
+    group: g,
+    prop,
+    active: false,
+    baseX: 0,
+    baseY: 14,
+    phase: i * 1.3,
+    radius: 2.75,
+  };
+  goblinBalloons.push(item);
+  registerDestructible(item, "Goblin Balloon");
+}
+
+// 5. Dark Shadow Wyverns (Destructible!)
+for (let i = 0; i < 5; i++) {
+  const g = new THREE.Group();
+  g.visible = false;
+
+  const body = new THREE.Mesh(new THREE.ConeGeometry(0.7, 3.2, 7), MAT.wyvernScale);
+  body.rotation.x = Math.PI * 0.5;
+  g.add(body);
+
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.46, 1.15, 6), MAT.wyvernScale);
+  head.rotation.x = Math.PI * 0.5;
+  head.position.z = 1.7;
+  g.add(head);
+
+  const eyeAura = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: magentaGlowTex,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  eyeAura.scale.set(2.2, 1.4, 1);
+  eyeAura.position.set(0, 0.18, 1.85);
+  g.add(eyeAura);
+
+  const wWings = [];
+  for (const s of [-1, 1]) {
+    const piv = new THREE.Group();
+    piv.position.set(s * 0.4, 0.15, 0.3);
+    const blade = new THREE.Mesh(new THREE.ConeGeometry(1.1, 3.2, 4), MAT.wyvernWing);
+    blade.rotation.z = s * -Math.PI * 0.5;
+    blade.scale.set(1, 1, 0.22);
+    blade.position.x = s * 1.55;
+    piv.add(blade);
+    g.add(piv);
+    wWings.push({ piv, s });
+  }
+
+  scene.add(g);
+  const item = {
+    group: g,
+    wWings,
+    active: false,
+    baseX: 0,
+    baseY: 15,
+    phase: i * 1.7,
+    radius: 2.6,
+  };
+  darkWyverns.push(item);
+  registerDestructible(item, "Dark Wyvern");
+}
+
+// 6. Ancient Stone Pillars (Dodge + Near-Miss Wingtip Graze Bonus!)
+for (let i = 0; i < 7; i++) {
+  const g = new THREE.Group();
+  g.visible = false;
+
+  const col = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 2.35, 29, 8), MAT.stoneRuin);
+  col.position.y = 14.5;
+  g.add(col);
+
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(4.6, 1.6, 4.6), MAT.stoneRuin);
+  cap.position.y = 28.8;
+  g.add(cap);
+
+  for (const ry of [9, 17, 25]) {
+    const band = new THREE.Mesh(new THREE.TorusGeometry(1.92, 0.14, 6, 14), MAT.goldTrim);
+    band.rotation.x = Math.PI * 0.5;
+    band.position.y = ry;
+    g.add(band);
+  }
+
+  scene.add(g);
+  stonePillars.push({ group: g, active: false, grazed: false });
+}
+
+// 7. Swinging Ruin Chains & Spiked Bronze Pendulums
+for (let i = 0; i < 5; i++) {
+  const g = new THREE.Group();
+  g.visible = false;
+
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(18, 1.8, 2.2), MAT.stoneRuin);
+  g.add(lintel);
+
+  const pivot = new THREE.Group();
+  g.add(pivot);
+
+  const chainRod = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 12.5, 6), MAT.darkIron);
+  chainRod.position.y = -6.25;
+  pivot.add(chainRod);
+
+  for (let k = 0; k < 4; k++) {
+    const link = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.09, 6, 12), MAT.darkIron);
+    link.position.y = -2.2 - k * 2.5;
+    if (k % 2 === 1) link.rotation.y = Math.PI * 0.5;
+    pivot.add(link);
+  }
+
+  const mace = new THREE.Mesh(new THREE.IcosahedronGeometry(1.75, 0), MAT.goldTrim);
+  mace.position.y = -12.6;
+  pivot.add(mace);
+
+  scene.add(g);
+  ruinChains.push({ group: g, pivot, mace, active: false, phase: i * 1.1, speed: 1.95 });
+}
+
+// 8. Crackling Storm Lightning Clouds
+const stormPuffMat = new THREE.MeshStandardMaterial({
+  color: 0x1c1d30,
+  emissive: 0x24164a,
+  emissiveIntensity: 0.7,
+  roughness: 0.85,
+  transparent: true,
+  opacity: 0.9,
+});
+const boltLineMat = new THREE.LineBasicMaterial({ color: 0x9cf6ff });
+for (let i = 0; i < 5; i++) {
+  const g = new THREE.Group();
+  g.visible = false;
+
+  for (let k = 0; k < 4; k++) {
+    const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(1.9 - k * 0.22, 1), stormPuffMat);
+    puff.position.set((k - 1.5) * 1.15, (k % 2) * 0.65, (k % 3 - 1) * 0.5);
+    g.add(puff);
+  }
+
+  const boltPts = new Float32Array(7 * 3);
+  const boltGeo = new THREE.BufferGeometry();
+  boltGeo.setAttribute("position", new THREE.BufferAttribute(boltPts, 3));
+  const bolt = new THREE.Line(boltGeo, boltLineMat);
+  g.add(bolt);
+
+  const aura = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: cyanGlowTex,
+      color: 0xa682ff,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  aura.scale.set(6.8, 5.2, 1);
+  g.add(aura);
+
+  scene.add(g);
+  stormClouds.push({ group: g, bolt, boltPts, boltGeo, aura, active: false, timer: 0 });
+}
+
+// 9. Pooled Blazing 3D Dragonfire Projectiles
+const fireballCoreGeo = new THREE.SphereGeometry(0.36, 10, 8);
+for (let i = 0; i < 18; i++) {
+  const g = new THREE.Group();
+  g.visible = false;
+  const core = new THREE.Mesh(fireballCoreGeo, MAT.magmaMaw);
+  g.add(core);
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: flameGlowTex,
+      color: 0xffaa33,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  halo.scale.set(2.5, 2.5, 1);
+  g.add(halo);
+  scene.add(g);
+  fireballs.push({
+    group: g,
+    vel: new THREE.Vector3(),
+    active: false,
+    life: 0,
+    target: null,
+  });
+}
+
+// 10. Diegetic 3D Dragonfire Target-Lock Ring in World Space
+const lockRingGroup = new THREE.Group();
+lockRingGroup.visible = false;
+const lockOuter = new THREE.Mesh(
+  new THREE.RingGeometry(1.75, 2.02, 24),
+  new THREE.MeshBasicMaterial({
+    color: 0xff9429,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.9,
+    depthTest: false,
+  })
+);
+lockOuter.renderOrder = 950;
+const lockInner = new THREE.Mesh(
+  new THREE.RingGeometry(0.85, 1.02, 4),
+  new THREE.MeshBasicMaterial({
+    color: 0xffe47a,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.85,
+    depthTest: false,
+  })
+);
+lockInner.renderOrder = 950;
+lockRingGroup.add(lockOuter, lockInner);
+scene.add(lockRingGroup);
+
+// ----------------------------------------------------------------------------
+// 3D "MOUNT AGAIN" Saddle Resurrection Crystal (Crash / Game Over Interactive)
+// ----------------------------------------------------------------------------
+const restartGroup = new THREE.Group();
+restartGroup.position.set(0, 1.46, -1.12);
+restartGroup.visible = false;
+vr.rig.add(restartGroup);
+
+const crystalPedestal = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.2, 0.28, 0.12, 8),
+  MAT.goldTrim
+);
+crystalPedestal.position.y = -0.34;
+restartGroup.add(crystalPedestal);
+
+const restartCrystalMat = new THREE.MeshStandardMaterial({
+  color: 0x26f7b2,
+  emissive: 0x11aa77,
+  emissiveIntensity: 1.4,
+  roughness: 0.14,
+  metalness: 0.38,
+});
+const restartCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.23, 0), restartCrystalMat);
+restartCrystal.scale.set(0.85, 1.35, 0.85);
+restartGroup.add(restartCrystal);
+
+const restartRing = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.022, 8, 24), MAT.goldTrim);
+restartGroup.add(restartRing);
+
+// 3D Holographic Banner above the Saddle Crystal (visible cleanly in Stereo VR!)
+const restartBannerCanvas = document.createElement("canvas");
+restartBannerCanvas.width = 512;
+restartBannerCanvas.height = 192;
+const restartBannerCtx = restartBannerCanvas.getContext("2d");
+const restartBannerTex = new THREE.CanvasTexture(restartBannerCanvas);
+restartBannerTex.colorSpace = THREE.SRGBColorSpace;
+const restartBanner = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.82, 0.31),
+  new THREE.MeshBasicMaterial({
+    map: restartBannerTex,
+    transparent: true,
+    depthTest: false,
+    toneMapped: false,
+  })
+);
+restartBanner.position.set(0, 0.44, 0);
+restartBanner.renderOrder = 995;
+restartGroup.add(restartBanner);
+
+function drawRestartBanner(finalScore, finalDist, bestScore, isNewBest) {
+  const g = restartBannerCtx;
+  g.clearRect(0, 0, 512, 192);
+  g.fillStyle = "rgba(10, 14, 28, 0.88)";
+  g.strokeStyle = "#ff9429";
+  g.lineWidth = 4;
+  g.beginPath();
+  g.roundRect(10, 10, 492, 172, 24);
+  g.fill();
+  g.stroke();
+
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.font = "900 34px 'Segoe UI', sans-serif";
+  g.fillStyle = "#ffcc4d";
+  g.fillText("🐉 MOUNT AGAIN", 256, 52);
+
+  g.font = "700 22px 'Segoe UI', sans-serif";
+  g.fillStyle = "#ffffff";
+  g.fillText(`SCORE ${finalScore}  •  FLOWN ${finalDist}m`, 256, 102);
+
+  g.font = "700 20px 'Segoe UI', sans-serif";
+  g.fillStyle = isNewBest ? "#4cff9a" : "#9ec6e6";
+  g.fillText(
+    isNewBest ? `★ NEW HIGH SCORE! (${bestScore}) ★` : `Pinch / Click / Gaze Crystal • Best: ${bestScore}`,
+    256,
+    146
+  );
+  restartBannerTex.needsUpdate = true;
+}
+
+// ----------------------------------------------------------------------------
+// Zones / Biome Definitions (Alpine Peaks -> Cloud Citadel -> Volcanic Caldera)
+// ----------------------------------------------------------------------------
+const ZONES = [
+  {
+    name: "Alpine Peaks",
+    fog: new THREE.Color(0x373452),
+    river: new THREE.Color(0x1bb5c9),
+    riverEmissive: new THREE.Color(0x094759),
+    cap: new THREE.Color(0xf2f7ff),
+    rock: new THREE.Color(0x4d4759),
+    cloud: new THREE.Color(0xfff1e3),
+    cascade: new THREE.Color(0x7ef4ff),
+    sun: new THREE.Color(0xffc378),
+  },
+  {
+    name: "Cloud Citadel",
+    fog: new THREE.Color(0x422a5c),
+    river: new THREE.Color(0x52459c),
+    riverEmissive: new THREE.Color(0x281e63),
+    cap: new THREE.Color(0xffdf9e),
+    rock: new THREE.Color(0x5d5270),
+    cloud: new THREE.Color(0xf3dcff),
+    cascade: new THREE.Color(0xb2a4ff),
+    sun: new THREE.Color(0xff9ce3),
+  },
+  {
+    name: "Volcanic Caldera",
+    fog: new THREE.Color(0x471a18),
+    river: new THREE.Color(0xff4d12),
+    riverEmissive: new THREE.Color(0xd92b00),
+    cap: new THREE.Color(0xff7733),
+    rock: new THREE.Color(0x2b1d21),
+    cloud: new THREE.Color(0xc98b7e),
+    cascade: new THREE.Color(0xff5917),
+    sun: new THREE.Color(0xff6b2b),
+  },
+];
+
+// ----------------------------------------------------------------------------
+// Game State, Spawner Director & Combat Helpers
+// ----------------------------------------------------------------------------
+const ZONE_LEN = 700; // meters per biome transition
+
+const gameState = {
+  distance: 0,
+  score: 0,
+  bestScore: Math.floor(vr.getBest()),
+  hp: 100,
+  combo: 1,
+  comboTimer: 0,
+  boostTimer: 0,
+  surgeCharge: 1.0,
+  shattered: 0,
+  eggsCollected: 0,
+  zoneIndex: 0,
+  tier: 1,
+  speed: 27,
+  velX: 0,
+  velY: 0,
+  steerX: 0,
+  steerY: 0,
+  flapPhase: 0,
+  jawOpen: 0,
+  breathing: false,
+  fireCooldown: 0,
+  sfxFireTimer: 0,
+  autoLockTimer: 0,
+  hurtCooldown: 0,
+  nextSpawnZ: -45,
+  spawnStepIndex: 0,
+  over: false,
+};
+
+vr.rig.position.set(0, 14, 0);
+
+// Interactive Saddle Pommel Gem: tap/pinch for Dragon Roar Flame Surge!
+vr.registerInteractive(saddleGem, {
+  label: "Dragon Roar Surge",
+  radius: 0.36,
+  dwell: false,
+  onActivate: () => {
+    if (gameState.over) return;
+    if (gameState.surgeCharge >= 1.0) {
+      triggerRoarSurge();
+    } else {
+      vr.toast("FLAME GEM CHARGING...", "#ffcc4d", 0.9);
+    }
+  },
+});
+
+// Interactive 3D "MOUNT AGAIN" Saddle Crystal (Hand Pinch, Click, OR VR Gaze-Dwell!)
+vr.registerInteractive(restartGroup, {
+  label: "Mount Again",
+  radius: 0.85,
+  dwell: true,
+  dwellTime: 0.85,
+  onActivate: () => {
+    if (gameState.over) resetGame();
+  },
+});
+
+function flightGuideX(z) {
+  return Math.sin(z * 0.013) * 8.2 + Math.cos(z * 0.006) * 3.0;
+}
+function flightGuideY(z) {
+  return 14.5 + Math.cos(z * 0.017) * 4.8;
+}
+
+function getInactive(pool) {
+  for (const item of pool) {
+    if (!item.active) return item;
+  }
+  return null;
+}
+
+function deactivateAllPools() {
+  for (const pool of [
+    goldenRings,
+    dragonEggs,
+    blockades,
+    goblinBalloons,
+    darkWyverns,
+    stonePillars,
+    ruinChains,
+    stormClouds,
+    fireballs,
+  ]) {
+    for (const item of pool) {
+      item.active = false;
+      item.group.visible = false;
+    }
+  }
+}
+
+function spawnWaveSlice(z) {
+  const step = gameState.spawnStepIndex++;
+  const zIdx = gameState.zoneIndex;
+  const gx = THREE.MathUtils.clamp(flightGuideX(z), -12.5, 12.5);
+  const gy = THREE.MathUtils.clamp(flightGuideY(z), 7.5, 22.5);
+
+  // 1. Every 2nd slice: Golden Mana Ring OR Destructible Pass Guard along flight path
+  if (step % 3 === 0) {
+    const ring = getInactive(goldenRings);
+    if (ring) {
+      ring.active = true;
+      ring.group.visible = true;
+      ring.group.position.set(gx, gy, z);
+      ring.group.rotation.y = Math.sin(z * 0.02) * 0.25;
+    }
+    // Trail of 2 Arcane Dragon-Eggs leading out of the ring
+    for (let e = 1; e <= 2; e++) {
+      const egg = getInactive(dragonEggs);
+      if (egg) {
+        const ez = z - e * 7.5;
+        egg.active = true;
+        egg.group.visible = true;
+        egg.baseY = THREE.MathUtils.clamp(flightGuideY(ez), 7.0, 23.0);
+        egg.group.position.set(THREE.MathUtils.clamp(flightGuideX(ez), -13, 13), egg.baseY, ez);
+      }
+    }
+  } else if (step % 3 === 1) {
+    // Destructible target for Dragonfire Breath!
+    const roll = (step + zIdx) % 3;
+    if (roll === 0) {
+      // Fractured Ice (Zones 0-1) or Magma-Rock Blockade (Zone 2)
+      const blk = getInactive(blockades);
+      if (blk) {
+        blk.active = true;
+        blk.isMagma = zIdx === 2;
+        const mat = blk.isMagma ? MAT.magmaRock : MAT.iceShard;
+        for (const sh of blk.shards) sh.material = mat;
+        blk.group.visible = true;
+        blk.group.position.set(gx, gy, z);
+      }
+    } else if (roll === 1 || zIdx === 0) {
+      // Sky-Goblin Dirigible Balloon
+      const bal = getInactive(goblinBalloons);
+      if (bal) {
+        bal.active = true;
+        bal.group.visible = true;
+        bal.baseX = gx;
+        bal.baseY = gy;
+        bal.group.position.set(gx, gy, z);
+      }
+    } else {
+      // Swooping Dark Shadow Wyvern
+      const wyv = getInactive(darkWyverns);
+      if (wyv) {
+        wyv.active = true;
+        wyv.group.visible = true;
+        wyv.baseX = gx;
+        wyv.baseY = gy;
+        wyv.group.position.set(gx, gy, z);
+      }
+    }
+
+    // Bonus Dragon-Egg off to the opposite flank for skilled riders
+    const egg = getInactive(dragonEggs);
+    if (egg) {
+      egg.active = true;
+      egg.group.visible = true;
+      egg.baseY = THREE.MathUtils.clamp(gy + (step % 2 === 0 ? 3.5 : -3.5), 7, 23);
+      egg.group.position.set(
+        THREE.MathUtils.clamp(-gx * 0.75, -13, 13),
+        egg.baseY,
+        z - 5
+      );
+    }
+  } else {
+    // Indestructible Canyon Hazard placed offset from the golden flight line so a clear banking path always exists!
+    const hType = (step + zIdx) % 3;
+    const offsetSide = gx > 0 ? -1 : 1;
+    const hx = THREE.MathUtils.clamp(gx + offsetSide * (4.6 + Math.random() * 3.0), -13.5, 13.5);
+
+    if (hType === 0) {
+      const pil = getInactive(stonePillars);
+      if (pil) {
+        pil.active = true;
+        pil.grazed = false;
+        pil.group.visible = true;
+        pil.group.position.set(hx, 0, z);
+      }
+    } else if (hType === 1) {
+      const ch = getInactive(ruinChains);
+      if (ch) {
+        ch.active = true;
+        ch.group.visible = true;
+        ch.group.position.set(THREE.MathUtils.clamp(gx * 0.4, -7, 7), 26.5, z);
+        ch.speed = 1.75 + Math.min(1.1, gameState.tier * 0.2);
+      }
+    } else {
+      const st = getInactive(stormClouds);
+      if (st) {
+        st.active = true;
+        st.group.visible = true;
+        st.group.position.set(hx, THREE.MathUtils.clamp(gy + (step % 2 === 0 ? 2 : -2), 8, 23), z);
+      }
+    }
+
+    // Extra enemy wyvern in Volcanic Caldera / higher tiers!
+    if (zIdx >= 2 || gameState.tier >= 2) {
+      const wyv = getInactive(darkWyverns);
+      if (wyv) {
+        wyv.active = true;
+        wyv.group.visible = true;
+        wyv.baseX = THREE.MathUtils.clamp(gx - offsetSide * 5.5, -12, 12);
+        wyv.baseY = gy;
+        wyv.group.position.set(wyv.baseX, wyv.baseY, z - 10);
+      }
+    }
+  }
+}
+
+const _mouthWorld = new THREE.Vector3();
+const _aimDir = new THREE.Vector3();
+const _tmpV1 = new THREE.Vector3();
+const _tmpV2 = new THREE.Vector3();
+
+function spawnFireball(dir, lockedTarget = null) {
+  const fb = getInactive(fireballs);
+  if (!fb) return;
+  breathOrigin.getWorldPosition(_mouthWorld);
+  fb.active = true;
+  fb.life = 1.35;
+  fb.target = lockedTarget;
+  fb.group.visible = true;
+  fb.group.position.copy(_mouthWorld);
+  fb.vel.copy(dir).normalize().multiplyScalar(gameState.speed + 78);
+
+  vr.particles.emit({
+    pos: _mouthWorld,
+    count: 10,
+    color: 0xff8822,
+    speed: 6.5,
+    spread: 0.7,
+    life: 0.35,
+    gravity: -2.0,
+  });
+}
+
+function fireAimedBurstAt(targetPos) {
+  breathOrigin.getWorldPosition(_mouthWorld);
+  _aimDir.copy(targetPos).sub(_mouthWorld).normalize();
+  gameState.jawOpen = 1.0;
+  spawnFireball(_aimDir, null);
+  if (gameState.sfxFireTimer <= 0) {
+    vr.sfx.fireball();
+    gameState.sfxFireTimer = 0.22;
+  }
+}
+
+function shatterDestructible(item, points, label, burstColor1, burstColor2) {
+  _tmpV1.copy(item.group.position);
+  item.active = false;
+  item.group.visible = false;
+
+  vr.sfx.explosion();
+  vr.vibrate(35);
+  vr.particles.emit({
+    pos: _tmpV1,
+    count: 26,
+    color: burstColor1,
+    speed: 11,
+    spread: 1.35,
+    life: 0.75,
+    gravity: 5.5,
+  });
+  vr.particles.emit({
+    pos: _tmpV1,
+    count: 16,
+    color: burstColor2,
+    speed: 7.5,
+    spread: 1.1,
+    life: 0.55,
+    gravity: 1.0,
+  });
+
+  const gained = points * gameState.combo;
+  gameState.score += gained;
+  gameState.shattered++;
+  gameState.comboTimer = 5.0;
+  gameState.surgeCharge = Math.min(1.0, gameState.surgeCharge + 0.22);
+  vr.toast(`${label} +${gained}`, "#ffae42", 1.15);
+}
+
+function triggerRoarSurge() {
+  gameState.surgeCharge = 0;
+  gameState.boostTimer = Math.max(gameState.boostTimer, 3.2);
+  gameState.hp = Math.min(100, gameState.hp + 18);
+  gameState.jawOpen = 1.0;
+  vr.sfx.fireball();
+  vr.sfx.powerup();
+  vr.vibrate([35, 30, 55]);
+  vr.toast("🔥 DRAGON ROAR SURGE! 🔥", "#ffbe3b", 1.5);
+
+  // Shatter all nearby destructible foes ahead within 62m!
+  const rz = vr.rig.position.z;
+  for (const [pool, pts, lbl, c1, c2] of [
+    [blockades, 200, "SHATTERED!", 0x7be8ff, 0xff9933],
+    [goblinBalloons, 250, "BALLOON BLASTED!", 0xff7722, 0xffdd55],
+    [darkWyverns, 350, "WYVERN VANQUISHED!", 0xd55cff, 0xffaa33],
+  ]) {
+    for (const item of pool) {
+      if (item.active && item.group.position.z < rz + 4 && item.group.position.z > rz - 62) {
+        shatterDestructible(item, pts, lbl, c1, c2);
+      }
+    }
+  }
+}
+
+function damageDragon(amount, reason) {
+  if (gameState.hurtCooldown > 0 || gameState.over) return;
+  gameState.hp = Math.max(0, gameState.hp - amount);
+  gameState.combo = 1;
+  gameState.comboTimer = 0;
+  gameState.hurtCooldown = 1.05;
+  vr.sfx.hit();
+  vr.vibrate([45, 25, 45]);
+
+  if (gameState.hp <= 0) {
+    gameState.over = true;
+    const finalDist = Math.floor(gameState.distance);
+    const isNewBest = vr.saveBest(gameState.score);
+    vr.saveBest(finalDist, "_dist");
+    gameState.bestScore = Math.max(gameState.bestScore, gameState.score);
+
+    vr.sfx.explosion();
+    drawRestartBanner(gameState.score, finalDist, gameState.bestScore, isNewBest);
+    restartGroup.visible = true;
+    lockRingGroup.visible = false;
+    vr.toast("DRAGON EXHAUSTED — GAZE OR PINCH CRYSTAL!", "#ff5c6c", 2.6);
+  } else {
+    vr.toast(`${reason} -${amount}%`, "#ff5c6c", 1.2);
+  }
+}
+
+function resetGame() {
+  vr.sfx.powerup();
+  deactivateAllPools();
+  restartGroup.visible = false;
+
+  vr.rig.position.set(0, 14, 0);
+  vr.rig.rotation.set(0, 0, 0);
+
+  gameState.distance = 0;
+  gameState.score = 0;
+  gameState.hp = 100;
+  gameState.combo = 1;
+  gameState.comboTimer = 0;
+  gameState.boostTimer = 1.5;
+  gameState.surgeCharge = 1.0;
+  gameState.shattered = 0;
+  gameState.eggsCollected = 0;
+  gameState.zoneIndex = 0;
+  gameState.tier = 1;
+  gameState.speed = 27;
+  gameState.velX = 0;
+  gameState.velY = 0;
+  gameState.steerX = 0;
+  gameState.steerY = 0;
+  gameState.hurtCooldown = 0;
+  gameState.nextSpawnZ = -45;
+  gameState.spawnStepIndex = 0;
+  gameState.over = false;
+
+  // Reposition mountain peaks, clouds, arches & cascades cleanly ahead of Z = 0
+  for (let i = 0; i < PEAK_COUNT; i++) {
+    peaks[i].z = 25 - (i / PEAK_COUNT) * 290;
+    updatePeakMatrix(peaks[i], i);
+  }
+  mountainRockInst.instanceMatrix.needsUpdate = true;
+  mountainCapInst.instanceMatrix.needsUpdate = true;
+
+  for (let i = 0; i < CLOUD_COUNT; i++) {
+    clouds[i].z = 20 - (i / CLOUD_COUNT) * 280;
+  }
+  for (let i = 0; i < skyArches.length; i++) {
+    skyArches[i].group.position.z = -35 - i * 44;
+  }
+  for (let i = 0; i < cascades.length; i++) {
+    cascades[i].group.position.z = -22 - i * 33;
+  }
+
+  for (let k = 0; k < 8; k++) {
+    spawnWaveSlice(gameState.nextSpawnZ);
+    gameState.nextSpawnZ -= 26;
+  }
+  vr.toast("🐉 TAKE FLIGHT, DRAGON RIDER!", "#4cff9a", 1.8);
+}
+
+// Seed initial canyon waves before first frame
+for (let k = 0; k < 8; k++) {
+  spawnWaveSlice(gameState.nextSpawnZ);
+  gameState.nextSpawnZ -= 26;
+}
+
+// Pre-allocated vectors for zero-GC game loop
+const _camFwdLocal = new THREE.Vector3();
+const _camRightLocal = new THREE.Vector3();
+const _camOriginWorld = new THREE.Vector3();
+const _aimRayOrigin = new THREE.Vector3();
+const _aimRayDir = new THREE.Vector3();
+const _h0Rig = new THREE.Vector3();
+const _h1Rig = new THREE.Vector3();
+const _collarL = new THREE.Vector3();
+const _collarR = new THREE.Vector3();
+const _handWorld = new THREE.Vector3();
+const _lerpCol = new THREE.Color();
+
+function updateReinCurve(rein, startRig, endRig, sag, time, pulse) {
+  const arr = rein.positions;
+  for (let i = 0; i < REIN_PTS; i++) {
+    const t = i / (REIN_PTS - 1);
+    const arc = Math.sin(t * Math.PI);
+    const x = THREE.MathUtils.lerp(startRig.x, endRig.x, t) + Math.sin(time * 7 + t * 5) * 0.008 * pulse;
+    const y = THREE.MathUtils.lerp(startRig.y, endRig.y, t) - arc * sag;
+    const z = THREE.MathUtils.lerp(startRig.z, endRig.z, t);
+    arr[i * 3] = x;
+    arr[i * 3 + 1] = y;
+    arr[i * 3 + 2] = z;
+  }
+  rein.geo.attributes.position.needsUpdate = true;
+
+  for (let b = 0; b < rein.beads.length; b++) {
+    const bt = ((time * (0.9 + pulse) + b / rein.beads.length) % 1);
+    const idx = Math.min(REIN_PTS - 1, Math.floor(bt * (REIN_PTS - 1)));
+    rein.beads[b].position.set(arr[idx * 3], arr[idx * 3 + 1], arr[idx * 3 + 2]);
+    const s = 0.8 + 0.45 * pulse;
+    rein.beads[b].scale.setScalar(s);
+  }
+}
+
+// ----------------------------------------------------------------------------
+// Main 60-FPS Stereo-VR & Hand-Tracking Game Loop
+// ----------------------------------------------------------------------------
+vr.start((dt, time) => {
+  const h0 = vr.hands[0];
+  const h1 = vr.hands[1];
+  const keys = vr.keys;
+
+  // Allow keyboard Enter to remount on game over in addition to 3D Saddle Crystal
+  if (gameState.over && keys.Enter) {
+    resetGame();
+    return;
+  }
+
+  // 1. Compute Universal Flight Steering (2-Hand Reins, 1-Hand/Mouse, VR Head-Tilt, & WASD!)
+  _camFwdLocal.set(0, 0, -1).applyQuaternion(vr.camera.quaternion);
+  _camRightLocal.set(1, 0, 0).applyQuaternion(vr.camera.quaternion);
+
+  let rawSteerX = 0;
+  let rawSteerY = 0;
+  let throttleBias = 0;
+
+  if (h0.tracked && h1.tracked) {
+    // Two-handed physical Dragon Reins!
+    const avgX = (h0.localPos.x + h1.localPos.x) * 0.5;
+    const avgY = (h0.localPos.y + h1.localPos.y) * 0.5;
+    const avgZ = (h0.localPos.z + h1.localPos.z) * 0.5;
+    const barTilt = h1.localPos.y - h0.localPos.y; // left higher than right -> bank right
+    rawSteerX = avgX * 2.1 + barTilt * 1.35 + (h0.roll + h1.roll) * 0.25;
+    rawSteerY = (avgY + 0.08) * 2.35;
+    throttleBias = THREE.MathUtils.clamp((-0.62 - avgZ) * 2.2, -0.5, 0.7);
+  } else if (h0.tracked) {
+    // Single-handed camera tracking + wrist twist
+    rawSteerX = h0.localPos.x * 2.2 + h0.roll * 0.45;
+    rawSteerY = (h0.localPos.y + 0.08) * 2.35;
+    throttleBias = THREE.MathUtils.clamp((-0.62 - h0.localPos.z) * 2.0, -0.4, 0.6);
+  } else if (vr.gyroEnabled && vr.stereo) {
+    // Closed-Front Smartphone VR Headset: smooth intuitive Head-Look + Head-Tilt banking!
+    rawSteerX = _camFwdLocal.x * 1.95 - _camRightLocal.y * 0.95;
+    rawSteerY = (_camFwdLocal.y + 0.04) * 2.05;
+  } else {
+    // Desktop Mouse / Touch / Non-stereo Gyro hybrid
+    rawSteerX = h0.localPos.x * 1.95 + h0.roll * 0.4 + (vr.gyroEnabled ? _camFwdLocal.x * 1.2 : 0);
+    rawSteerY = (h0.localPos.y + 0.08) * 2.1 + (vr.gyroEnabled ? (_camFwdLocal.y + 0.04) * 1.2 : 0);
+  }
+
+  // Keyboard WASD additive flight control in ALL modes
+  if (keys.KeyA) rawSteerX -= 0.95;
+  if (keys.KeyD) rawSteerX += 0.95;
+  if (keys.KeyW) rawSteerY += 0.95;
+  if (keys.KeyS) rawSteerY -= 0.95;
+
+  rawSteerX = THREE.MathUtils.clamp(rawSteerX, -1.15, 1.15);
+  rawSteerY = THREE.MathUtils.clamp(rawSteerY, -1.15, 1.15);
+
+  if (gameState.over) {
+    rawSteerX = 0;
+    rawSteerY = 0;
+  }
+
+  gameState.steerX = THREE.MathUtils.lerp(gameState.steerX, rawSteerX, Math.min(1, dt * 7.5));
+  gameState.steerY = THREE.MathUtils.lerp(gameState.steerY, rawSteerY, Math.min(1, dt * 7.5));
+
+  // 2. Advance Dragon Flight Physics & Zone Progression
+  if (!gameState.over) {
+    if (gameState.hurtCooldown > 0) gameState.hurtCooldown -= dt;
+    if (gameState.boostTimer > 0) gameState.boostTimer -= dt;
+    if (gameState.comboTimer > 0) {
+      gameState.comboTimer -= dt;
+      if (gameState.comboTimer <= 0) gameState.combo = 1;
+    }
+
+    // Passive stamina regeneration & Flame Gem charge
+    gameState.hp = Math.min(100, gameState.hp + dt * 1.3);
+    gameState.surgeCharge = Math.min(1.0, gameState.surgeCharge + dt * 0.065);
+
+    const totalZones = Math.floor(gameState.distance / ZONE_LEN);
+    const newZoneIdx = totalZones % ZONES.length;
+    gameState.tier = 1 + Math.floor(totalZones / ZONES.length);
+    if (newZoneIdx !== gameState.zoneIndex) {
+      gameState.zoneIndex = newZoneIdx;
+      vr.sfx.success();
+      vr.toast(`ENTERING ${ZONES[newZoneIdx].name.toUpperCase()}!`, "#ffd257", 2.0);
+    }
+
+    const baseSpd = 27 + gameState.zoneIndex * 3.2 + (gameState.tier - 1) * 4.5;
+    const boostAdd = gameState.boostTimer > 0 ? 13.5 : 0;
+    const targetSpeed = baseSpd + boostAdd + throttleBias * 5.0 - gameState.steerY * 2.2;
+    gameState.speed = THREE.MathUtils.lerp(gameState.speed, targetSpeed, Math.min(1, dt * 4.5));
+
+    gameState.velX = THREE.MathUtils.lerp(gameState.velX, gameState.steerX * 21.5, Math.min(1, dt * 6.5));
+    gameState.velY = THREE.MathUtils.lerp(gameState.velY, gameState.steerY * 16.5, Math.min(1, dt * 6.5));
+
+    vr.rig.position.x = THREE.MathUtils.clamp(
+      vr.rig.position.x + gameState.velX * dt,
+      -CANYON_HALF_W + 1.6,
+      CANYON_HALF_W - 1.6
+    );
+    vr.rig.position.y = THREE.MathUtils.clamp(
+      vr.rig.position.y + gameState.velY * dt,
+      MIN_FLIGHT_Y,
+      MAX_FLIGHT_Y
+    );
+    const dz = gameState.speed * dt;
+    vr.rig.position.z -= dz;
+    gameState.distance += dz;
+    gameState.score += Math.round(dz * 0.45 * gameState.combo);
+
+    // Seamless floating-point origin rebase for infinite marathon flights
+    if (vr.rig.position.z < -4000) {
+      const shift = 4000;
+      vr.rig.position.z += shift;
+      gameState.nextSpawnZ += shift;
+      for (let i = 0; i < PEAK_COUNT; i++) {
+        peaks[i].z += shift;
+        updatePeakMatrix(peaks[i], i);
+      }
+      mountainRockInst.instanceMatrix.needsUpdate = true;
+      mountainCapInst.instanceMatrix.needsUpdate = true;
+      for (const c of clouds) c.z += shift;
+      for (const sa of skyArches) sa.group.position.z += shift;
+      for (const cas of cascades) cas.group.position.z += shift;
+      for (const pool of [
+        goldenRings,
+        dragonEggs,
+        blockades,
+        goblinBalloons,
+        darkWyverns,
+        stonePillars,
+        ruinChains,
+        stormClouds,
+        fireballs,
+      ]) {
+        for (const item of pool) {
+          if (item.active) item.group.position.z += shift;
+        }
+      }
+    }
+
+    // Subtle comfort horizon cue on rig while dragonGroup banks dramatically underneath!
+    vr.rig.rotation.z = -gameState.steerX * 0.065;
+  } else {
+    // Gentle circling hover when exhausted awaiting "MOUNT AGAIN" crystal activation
+    vr.rig.rotation.z = THREE.MathUtils.lerp(vr.rig.rotation.z, 0, Math.min(1, dt * 4));
+    restartCrystal.rotation.y = time * 2.1;
+    restartRing.rotation.x = Math.sin(time * 1.7) * 0.6;
+    restartRing.rotation.y = time * 1.4;
+  }
+
+  // Keep world matrix fresh after moving vr.rig.position so aiming & world coords have zero lag!
+  vr.rig.updateMatrixWorld(true);
+
+  const rigPos = vr.rig.position;
+  skyGroup.position.copy(rigPos);
+  canyonFloorGroup.position.set(0, 0, rigPos.z);
+
+  // Smoothly blend biome colors (fog, river/lava, snow/ember caps, cascades, sun)
+  const zTarget = ZONES[gameState.zoneIndex];
+  const blendRate = Math.min(1, dt * 1.8);
+  scene.fog.color.lerp(zTarget.fog, blendRate);
+  riverMat.color.lerp(zTarget.river, blendRate);
+  riverMat.emissive.lerp(zTarget.riverEmissive, blendRate);
+  mountainCapMat.color.lerp(zTarget.cap, blendRate);
+  mountainRockMat.color.lerp(zTarget.rock, blendRate);
+  cloudMat.color.lerp(zTarget.cloud, blendRate);
+  cascadeMat.color.lerp(zTarget.cascade, blendRate);
+  sunLight.color.lerp(zTarget.sun, blendRate);
+
+  // 3. Animate Articulated 3D Dragon (Flapping Wings, Sinuous Neck, Tail, Saddle Gem & Reins!)
+  const climbEffort = THREE.MathUtils.clamp(0.55 + gameState.steerY * 0.55, 0.22, 1.35);
+  const flapRate = (gameState.over ? 2.4 : 4.2 + (gameState.boostTimer > 0 ? 1.9 : 0)) * (0.75 + climbEffort * 0.45);
+  const prevFlapSin = Math.sin(gameState.flapPhase);
+  gameState.flapPhase += dt * flapRate;
+  const flapSin = Math.sin(gameState.flapPhase);
+
+  // Subtle organic wingbeat whoosh on strong downstrokes
+  if (prevFlapSin >= 0 && flapSin < 0 && !gameState.over && climbEffort > 0.45) {
+    vr.sfx.noise(0.18, 170, 0.9, 0.055, "lowpass");
+  }
+
+  const wingAmp = gameState.steerY < -0.45 ? 0.16 : 0.48 + climbEffort * 0.14;
+  const wingBob = -flapSin * 0.085 * wingAmp;
+
+  dragonGroup.position.y = wingBob;
+  dragonGroup.rotation.z = -gameState.steerX * 0.46;
+  dragonGroup.rotation.x = gameState.steerY * 0.28;
+  dragonGroup.rotation.y = -gameState.steerX * 0.18;
+
+  // Articulated 2-stage Left & Right Dragon Wings with banking asymmetry & elbow phase lag!
+  const elbowSin = Math.sin(gameState.flapPhase - 0.72);
+  for (const w of [leftWing, rightWing]) {
+    const bankOffset = w.side * -gameState.steerX * 0.22;
+    w.shoulder.rotation.z = w.side * (flapSin * wingAmp + 0.1) + bankOffset;
+    w.shoulder.rotation.x = Math.cos(gameState.flapPhase) * 0.14 - gameState.steerY * 0.12;
+    w.shoulder.rotation.y = w.side * -0.08;
+
+    w.elbow.rotation.z = w.side * (elbowSin * wingAmp * 0.62 - 0.14);
+    w.elbow.rotation.y = w.side * (Math.cos(gameState.flapPhase) * 0.12);
+  }
+
+  // Sinuous 5-segment Armored Neck curving toward steering + subtle breathing sway
+  const neckYaw = -gameState.steerX * 0.11 + Math.sin(time * 1.7) * 0.012;
+  const neckPitch = gameState.steerY * 0.085 + Math.cos(gameState.flapPhase) * 0.025;
+  for (let i = 0; i < NECK_COUNT; i++) {
+    const seg = neckSegments[i];
+    seg.rotation.y = neckYaw;
+    seg.rotation.x = (i < 2 ? 0.12 : -0.07) + neckPitch;
+    seg.rotation.z = -gameState.steerX * 0.05;
+  }
+  headGroup.rotation.x = -0.1 - neckPitch * 1.4;
+  headGroup.rotation.y = neckYaw * 1.2;
+
+  // Trailing Spiked Tail counter-sway
+  for (let i = 0; i < tailSegments.length; i++) {
+    tailSegments[i].rotation.y = gameState.steerX * 0.12 + Math.sin(time * 3.4 - i * 0.65) * 0.08;
+    tailSegments[i].rotation.x = -0.05 - gameState.steerY * 0.06;
+  }
+
+  // Saddle Pommel Gem glow indicates Roar Surge readiness!
+  const surgeReady = gameState.surgeCharge >= 1.0;
+  saddleGem.rotation.y = time * (surgeReady ? 3.2 : 1.1);
+  saddleGemMat.color.setHex(surgeReady ? 0xffcc33 : 0x26e699);
+  saddleGemMat.emissive.setHex(surgeReady ? 0xff7700 : 0x0b7a4b);
+  saddleGemMat.emissiveIntensity = surgeReady ? 1.8 + Math.sin(time * 8) * 0.6 : 0.8;
+
+  // Update Glowing Magical Reins in rig-local space (zero 1-frame lag!)
+  dragonGroup.updateMatrixWorld(true);
+  leftCollarAnchor.getWorldPosition(_collarL);
+  rightCollarAnchor.getWorldPosition(_collarR);
+  vr.rig.worldToLocal(_collarL);
+  vr.rig.worldToLocal(_collarR);
+
+  if (h1.active) {
+    bridleBar.visible = false;
+    _h0Rig.copy(h0.localPos).applyMatrix4(vr.camera.matrix);
+    _h1Rig.copy(h1.localPos).applyMatrix4(vr.camera.matrix);
+    updateReinCurve(leftRein, _collarL, _h1Rig, 0.11, time, Math.abs(gameState.steerX) + 0.4);
+    updateReinCurve(rightRein, _collarR, _h0Rig, 0.11, time, Math.abs(gameState.steerX) + 0.4);
+  } else if (vr.stereo && vr.gyroEnabled && !h0.tracked) {
+    // Hands-free VR Headset mode: floating golden bridle bar shifts smoothly with your head steering!
+    bridleBar.visible = true;
+    bridleBar.position.set(
+      gameState.steerX * 0.22,
+      1.26 + gameState.steerY * 0.12,
+      -0.62
+    );
+    bridleBar.rotation.z = Math.PI * 0.5 - gameState.steerX * 0.35;
+    _h1Rig.set(bridleBar.position.x - 0.17, bridleBar.position.y, bridleBar.position.z);
+    _h0Rig.set(bridleBar.position.x + 0.17, bridleBar.position.y, bridleBar.position.z);
+    updateReinCurve(leftRein, _collarL, _h1Rig, 0.09, time, Math.abs(gameState.steerX) + 0.4);
+    updateReinCurve(rightRein, _collarR, _h0Rig, 0.09, time, Math.abs(gameState.steerX) + 0.4);
+  } else {
+    // Single hand / Mouse V-bridle meeting at primary hand
+    bridleBar.visible = true;
+    _h0Rig.copy(h0.localPos).applyMatrix4(vr.camera.matrix);
+    bridleBar.position.copy(_h0Rig);
+    bridleBar.rotation.z = Math.PI * 0.5 - h0.roll;
+    _h1Rig.set(_h0Rig.x - 0.14, _h0Rig.y, _h0Rig.z);
+    const rEnd = _tmpV1.set(_h0Rig.x + 0.14, _h0Rig.y, _h0Rig.z);
+    updateReinCurve(leftRein, _collarL, _h1Rig, 0.1, time, Math.abs(gameState.steerX) + 0.4);
+    updateReinCurve(rightRein, _collarR, rEnd, 0.1, time, Math.abs(gameState.steerX) + 0.4);
+  }
+
+  // 4. Target Lock & Roaring Dragonfire Breath System!
+  _camOriginWorld.setFromMatrixPosition(vr.camera.matrixWorld);
+  if (vr.stereo && vr.gyroEnabled && !h0.tracked) {
+    _aimRayOrigin.copy(_camOriginWorld);
+    _aimRayDir.set(0, 0, -1).transformDirection(vr.camera.matrixWorld);
+  } else {
+    _handWorld.copy(h0.localPos).applyMatrix4(vr.camera.matrixWorld);
+    _aimRayOrigin.set(h0.localPos.x * 0.25, h0.localPos.y * 0.25 - 0.04, 0.05).applyMatrix4(
+      vr.camera.matrixWorld
+    );
+    _aimRayDir.copy(_handWorld).sub(_aimRayOrigin).normalize();
+  }
+
+  // Find best destructible target near aim/gaze ray within 65m
+  let lockedItem = null;
+  let bestAlign = 0.942; // ~19.5 degree generous lock cone
+  if (!gameState.over) {
+    for (const pool of [blockades, goblinBalloons, darkWyverns]) {
+      for (const item of pool) {
+        if (!item.active) continue;
+        const dz = item.group.position.z - rigPos.z;
+        if (dz > -2 || dz < -68) continue;
+        _tmpV1.copy(item.group.position).sub(_aimRayOrigin);
+        const dist = _tmpV1.length();
+        if (dist < 1) continue;
+        const align = _tmpV1.divideScalar(dist).dot(_aimRayDir);
+        if (align > bestAlign) {
+          bestAlign = align;
+          lockedItem = item;
+        }
+      }
+    }
+  }
+
+  if (lockedItem) {
+    lockRingGroup.visible = true;
+    lockRingGroup.position.copy(lockedItem.group.position);
+    vr.camera.getWorldQuaternion(lockRingGroup.quaternion);
+    lockOuter.rotation.z = time * 3.5;
+    lockInner.rotation.z = -time * 5.0;
+    gameState.autoLockTimer += dt;
+  } else {
+    lockRingGroup.visible = false;
+    gameState.autoLockTimer = 0;
+  }
+
+  // Two-hand Open Palm gesture triggers Dragon Roar Surge if charged!
+  if (!gameState.over && h0.openPalm && h1.active && h1.openPalm && gameState.surgeCharge >= 1.0) {
+    triggerRoarSurge();
+  }
+
+  const manualFire =
+    !gameState.over &&
+    (h0.action ||
+      h0.openPalm ||
+      h0.point ||
+      (h1.active && (h1.action || h1.openPalm || h1.point)) ||
+      keys.Space);
+  const gazeAutoFire = !gameState.over && lockedItem !== null && gameState.autoLockTimer >= 0.16;
+  const wantFire = manualFire || gazeAutoFire;
+
+  if (gameState.fireCooldown > 0) gameState.fireCooldown -= dt;
+  if (gameState.sfxFireTimer > 0) gameState.sfxFireTimer -= dt;
+
+  if (wantFire) {
+    gameState.breathing = true;
+    gameState.jawOpen = THREE.MathUtils.lerp(gameState.jawOpen, 1.0, Math.min(1, dt * 16));
+
+    if (gameState.fireCooldown <= 0) {
+      gameState.fireCooldown = 0.13;
+      if (lockedItem) {
+        breathOrigin.getWorldPosition(_mouthWorld);
+        _tmpV2.copy(lockedItem.group.position).sub(_mouthWorld).normalize();
+      } else {
+        // Converge dragon breath from mouth to point 38m along player's aim ray
+        breathOrigin.getWorldPosition(_mouthWorld);
+        _tmpV2.copy(_aimRayOrigin).addScaledVector(_aimRayDir, 38).sub(_mouthWorld).normalize();
+      }
+      spawnFireball(_tmpV2, lockedItem);
+
+      if (gameState.sfxFireTimer <= 0) {
+        vr.sfx.fireball();
+        vr.vibrate(14);
+        gameState.sfxFireTimer = 0.25;
+      }
+    }
+  } else {
+    gameState.breathing = false;
+    gameState.jawOpen = THREE.MathUtils.lerp(gameState.jawOpen, 0.0, Math.min(1, dt * 10));
+  }
+
+  // Animate Dragon Jaw, Magma Throat & Flame Cone Sprites
+  jawGroup.rotation.x = -gameState.jawOpen * 0.56;
+  throatOrb.visible = gameState.jawOpen > 0.12;
+  throatOrb.scale.setScalar(0.8 + Math.sin(time * 28) * 0.22);
+  mawLight.intensity = gameState.jawOpen * (4.2 + Math.sin(time * 32) * 1.1);
+
+  for (let i = 0; i < breathFlames.length; i++) {
+    const sp = breathFlames[i];
+    if (gameState.jawOpen > 0.25 && wantFire) {
+      sp.visible = true;
+      const t = (time * 9 + i / breathFlames.length) % 1;
+      sp.position.set(
+        Math.sin(time * 22 + i * 2.1) * 0.18 * t,
+        -0.02 + Math.cos(time * 19 + i) * 0.14 * t,
+        -0.88 - t * 3.6
+      );
+      const sc = (0.55 + t * 1.85) * gameState.jawOpen;
+      sp.scale.set(sc, sc, 1);
+      sp.material.opacity = (1 - t * 0.82) * 0.85;
+    } else {
+      sp.visible = false;
+    }
+  }
+
+  // Golden Tailwind Boost Particles streaming past wings!
+  if (!gameState.over && gameState.boostTimer > 0 && Math.random() < 0.65) {
+    _tmpV1.set(
+      rigPos.x + (Math.random() - 0.5) * 7.5,
+      rigPos.y + (Math.random() - 0.5) * 3.5,
+      rigPos.z - 9
+    );
+    vr.particles.emit({
+      pos: _tmpV1,
+      count: 2,
+      color: 0xffd24c,
+      speed: 2.5,
+      spread: 0.5,
+      life: 0.35,
+      gravity: 0,
+    });
+  }
+
+  // 5. Recycle Endless Canyon Mountains, Clouds, Sky Arches & Waterfalls/Lava Rifts
+  let peaksDirty = false;
+  for (let i = 0; i < PEAK_COUNT; i++) {
+    const p = peaks[i];
+    if (p.z > rigPos.z + 28) {
+      p.z -= 290 + Math.random() * 16;
+      const r = 9 + p.tier * 7 + Math.random() * 7;
+      p.r = r;
+      p.h = 28 + p.tier * 24 + Math.random() * 26;
+      p.x = p.side * (CANYON_HALF_W + r * 0.72 + p.tier * 13 + Math.random() * 10);
+      updatePeakMatrix(p, i);
+      peaksDirty = true;
+    }
+  }
+  if (peaksDirty) {
+    mountainRockInst.instanceMatrix.needsUpdate = true;
+    mountainCapInst.instanceMatrix.needsUpdate = true;
+  }
+
+  for (let i = 0; i < CLOUD_COUNT; i++) {
+    const c = clouds[i];
+    c.x += c.drift * dt;
+    if (c.z > rigPos.z + 22) {
+      c.z -= 280 + Math.random() * 18;
+      c.x = (Math.random() - 0.5) * 115;
+    }
+    _dummy.position.set(c.x, c.y, c.z);
+    _dummy.rotation.set(0, c.rotY, 0);
+    _dummy.scale.set(c.sx, c.sy, c.sz);
+    _dummy.updateMatrix();
+    cloudInst.setMatrixAt(i, _dummy.matrix);
+  }
+  cloudInst.instanceMatrix.needsUpdate = true;
+
+  for (const sa of skyArches) {
+    if (sa.group.position.z > rigPos.z + 24) {
+      sa.group.position.z -= 264;
+      if (!sa.isArch) {
+        sa.group.position.x = (Math.random() < 0.5 ? -1 : 1) * (9 + Math.random() * 6);
+        sa.group.position.y = 14 + Math.random() * 10;
+      }
+    }
+  }
+
+  for (const cas of cascades) {
+    if (cas.group.position.z > rigPos.z + 22) {
+      cas.group.position.z -= 264;
+    }
+    const pulse = 0.85 + Math.sin(time * 9 + cas.group.position.z) * 0.15;
+    cas.splash.scale.set(9.5 * pulse, 6.5 * pulse, 1);
+  }
+
+  // Spawn fresh canyon waves ahead of the dragon
+  while (!gameState.over && gameState.nextSpawnZ > rigPos.z - 225) {
+    spawnWaveSlice(gameState.nextSpawnZ);
+    const spacing = Math.max(20.5, 26.5 - gameState.zoneIndex * 1.4 - (gameState.tier - 1) * 1.5);
+    gameState.nextSpawnZ -= spacing;
+  }
+
+  // 6. Update Fireballs & Destructible Hit Detection
+  for (const fb of fireballs) {
+    if (!fb.active) continue;
+    fb.life -= dt;
+    if (fb.life <= 0) {
+      fb.active = false;
+      fb.group.visible = false;
+      continue;
+    }
+    // Gentle homing toward locked destructible target for heroic VR accuracy!
+    if (fb.target && fb.target.active) {
+      _tmpV1.copy(fb.target.group.position).sub(fb.group.position).normalize();
+      const spd = fb.vel.length();
+      fb.vel.lerp(_tmpV1.multiplyScalar(spd), Math.min(1, dt * 8));
+    }
+    fb.group.position.addScaledVector(fb.vel, dt);
+
+    // Check collisions against Blockades, Goblin Balloons & Dark Wyverns
+    let hit = false;
+    for (const blk of blockades) {
+      if (blk.active && fb.group.position.distanceTo(blk.group.position) < blk.radius + 1.1) {
+        shatterDestructible(
+          blk,
+          200,
+          blk.isMagma ? "MAGMA GATE SHATTERED!" : "ICE WALL SHATTERED!",
+          blk.isMagma ? 0xff6611 : 0x7be8ff,
+          0xffdd66
+        );
+        hit = true;
+        break;
+      }
+    }
+    if (!hit) {
+      for (const bal of goblinBalloons) {
+        if (bal.active && fb.group.position.distanceTo(bal.group.position) < bal.radius + 1.0) {
+          shatterDestructible(bal, 250, "GOBLIN BALLOON DOWN!", 0xff6e1a, 0xffe066);
+          hit = true;
+          break;
+        }
+      }
+    }
+    if (!hit) {
+      for (const wyv of darkWyverns) {
+        if (wyv.active && fb.group.position.distanceTo(wyv.group.position) < wyv.radius + 1.0) {
+          shatterDestructible(wyv, 350, "DARK WYVERN SLAIN!", 0xd94dff, 0xffaa33);
+          hit = true;
+          break;
+        }
+      }
+    }
+    if (hit) {
+      fb.active = false;
+      fb.group.visible = false;
+    }
+  }
+
+  // 7. Update Collectibles, Enemies & Obstacles + Rider Collision / Hand Magnet
+  const dragonCenter = _tmpV2.set(rigPos.x, rigPos.y + 0.9, rigPos.z - 1.1);
+  _handWorld.copy(h0.localPos).applyMatrix4(vr.camera.matrixWorld);
+
+  // Golden Mana Rings
+  for (const ring of goldenRings) {
+    if (!ring.active) continue;
+    ring.group.rotation.z = time * 1.4;
+    if (ring.group.position.z > rigPos.z + 10) {
+      ring.active = false;
+      ring.group.visible = false;
+      continue;
+    }
+    if (!gameState.over && ring.group.position.distanceTo(dragonCenter) < 3.55) {
+      ring.active = false;
+      ring.group.visible = false;
+      gameState.combo = Math.min(8, gameState.combo + 1);
+      gameState.comboTimer = 6.0;
+      gameState.boostTimer = 2.4;
+      gameState.hp = Math.min(100, gameState.hp + 8);
+      gameState.surgeCharge = Math.min(1.0, gameState.surgeCharge + 0.25);
+      const pts = 150 * gameState.combo;
+      gameState.score += pts;
+      vr.sfx.powerup();
+      vr.vibrate(22);
+      vr.particles.emit({
+        pos: ring.group.position,
+        count: 22,
+        color: 0xffd24c,
+        speed: 8.5,
+        spread: 1.2,
+        life: 0.6,
+        gravity: 0.5,
+      });
+      vr.toast(`GOLDEN RING! x${gameState.combo} BOOST +${pts}`, "#ffd95e", 1.2);
+    }
+  }
+
+  // Floating Arcane Dragon-Eggs / Crystals (supports flight pickup + Hand Magnet snatch!)
+  for (const egg of dragonEggs) {
+    if (!egg.active) continue;
+    egg.group.position.y = egg.baseY + Math.sin(time * 2.8 + egg.phase) * 0.55;
+    egg.group.rotation.y = time * 2.2 + egg.phase;
+    egg.orbit.rotation.z = time * 3.1;
+
+    if (egg.group.position.z > rigPos.z + 10) {
+      egg.active = false;
+      egg.group.visible = false;
+      continue;
+    }
+
+    // Hand-tracking Arcane Magnet Pull when reaching/pinching toward nearby egg!
+    const distDragon = egg.group.position.distanceTo(dragonCenter);
+    if (!gameState.over && distDragon < 9.5 && (h0.action || h0.openPalm)) {
+      egg.group.position.lerp(dragonCenter, Math.min(1, dt * 9.5));
+    }
+
+    if (!gameState.over && egg.group.position.distanceTo(dragonCenter) < 2.85) {
+      egg.active = false;
+      egg.group.visible = false;
+      gameState.eggsCollected++;
+      gameState.hp = Math.min(100, gameState.hp + 12);
+      gameState.comboTimer = Math.max(gameState.comboTimer, 4.5);
+      gameState.surgeCharge = Math.min(1.0, gameState.surgeCharge + 0.18);
+      const pts = 100 * gameState.combo;
+      gameState.score += pts;
+      vr.sfx.coin();
+      vr.vibrate(18);
+      vr.particles.emit({
+        pos: egg.group.position,
+        count: 16,
+        color: 0x33f7b8,
+        speed: 6.0,
+        spread: 1.0,
+        life: 0.55,
+        gravity: 1.0,
+      });
+      vr.toast(`ARCANE DRAGON EGG! +${pts}`, "#4cffc3", 1.0);
+    }
+  }
+
+  // Destructible Blockades, Goblin Balloons & Dark Wyverns motion + collision
+  for (const blk of blockades) {
+    if (!blk.active) continue;
+    if (blk.group.position.z > rigPos.z + 10) {
+      blk.active = false;
+      blk.group.visible = false;
+      continue;
+    }
+    if (!gameState.over && blk.group.position.distanceTo(dragonCenter) < 3.2) {
+      blk.active = false;
+      blk.group.visible = false;
+      vr.particles.emit({
+        pos: blk.group.position,
+        count: 20,
+        color: blk.isMagma ? 0xff5511 : 0x7be8ff,
+        speed: 9,
+        spread: 1.2,
+        life: 0.6,
+        gravity: 4,
+      });
+      damageDragon(24, blk.isMagma ? "MAGMA BLOCKADE IMPACT!" : "ICE BLOCKADE IMPACT!");
+    }
+  }
+
+  for (const bal of goblinBalloons) {
+    if (!bal.active) continue;
+    bal.group.position.x = bal.baseX + Math.sin(time * 1.15 + bal.phase) * 3.4;
+    bal.group.position.y = bal.baseY + Math.cos(time * 1.6 + bal.phase) * 1.4;
+    bal.prop.rotation.z = time * 18;
+    if (bal.group.position.z > rigPos.z + 10) {
+      bal.active = false;
+      bal.group.visible = false;
+      continue;
+    }
+    if (!gameState.over && bal.group.position.distanceTo(dragonCenter) < 2.85) {
+      bal.active = false;
+      bal.group.visible = false;
+      damageDragon(22, "GOBLIN BALLOON COLLISION!");
+    }
+  }
+
+  for (const wyv of darkWyverns) {
+    if (!wyv.active) continue;
+    wyv.group.position.z += 11.5 * dt; // flies head-on toward the dragon!
+    wyv.group.position.x = wyv.baseX + Math.sin(time * 2.1 + wyv.phase) * 4.2;
+    wyv.group.position.y = wyv.baseY + Math.cos(time * 2.5 + wyv.phase) * 2.0;
+    const wf = Math.sin(time * 11 + wyv.phase) * 0.62;
+    for (const w of wyv.wWings) w.piv.rotation.z = w.s * wf;
+
+    if (wyv.group.position.z > rigPos.z + 10) {
+      wyv.active = false;
+      wyv.group.visible = false;
+      continue;
+    }
+    if (!gameState.over && wyv.group.position.distanceTo(dragonCenter) < 2.55) {
+      wyv.active = false;
+      wyv.group.visible = false;
+      damageDragon(25, "DARK WYVERN STRIKE!");
+    }
+  }
+
+  // Stone Pillars (with thrilling Wingtip Graze bonus!)
+  for (const pil of stonePillars) {
+    if (!pil.active) continue;
+    if (pil.group.position.z > rigPos.z + 10) {
+      pil.active = false;
+      pil.group.visible = false;
+      continue;
+    }
+    if (!gameState.over && dragonCenter.y < 29.8) {
+      const dx = dragonCenter.x - pil.group.position.x;
+      const dz = dragonCenter.z - pil.group.position.z;
+      const horizDist = Math.hypot(dx, dz);
+      if (horizDist < 2.45) {
+        damageDragon(24, "STONE PILLAR CRASH!");
+      } else if (!pil.grazed && Math.abs(dz) < 1.8 && horizDist < 4.5) {
+        pil.grazed = true;
+        const pts = 75 * gameState.combo;
+        gameState.score += pts;
+        vr.sfx.swim();
+        vr.toast(`WINGTIP GRAZE! +${pts}`, "#70f3ff", 0.95);
+      }
+    }
+  }
+
+  // Swinging Ruin Chains
+  for (const ch of ruinChains) {
+    if (!ch.active) continue;
+    const swing = Math.sin(time * ch.speed + ch.phase) * 0.72;
+    ch.pivot.rotation.z = swing;
+    if (ch.group.position.z > rigPos.z + 10) {
+      ch.active = false;
+      ch.group.visible = false;
+      continue;
+    }
+    if (!gameState.over) {
+      ch.mace.getWorldPosition(_tmpV1);
+      if (_tmpV1.distanceTo(dragonCenter) < 2.65) {
+        damageDragon(24, "SWINGING RUIN CHAIN!");
+      }
+    }
+  }
+
+  // Storm Lightning Clouds
+  for (const st of stormClouds) {
+    if (!st.active) continue;
+    st.timer -= dt;
+    if (st.timer <= 0) {
+      st.timer = 0.12 + Math.random() * 0.25;
+      const flash = Math.random() < 0.55;
+      st.bolt.visible = flash;
+      st.aura.material.opacity = flash ? 0.95 : 0.35;
+      if (flash) {
+        for (let b = 0; b < 7; b++) {
+          st.boltPts[b * 3] = (Math.random() - 0.5) * 2.2;
+          st.boltPts[b * 3 + 1] = 1.6 - b * 0.85;
+          st.boltPts[b * 3 + 2] = (Math.random() - 0.5) * 1.4;
+        }
+        st.boltGeo.attributes.position.needsUpdate = true;
+      }
+    }
+    if (st.group.position.z > rigPos.z + 10) {
+      st.active = false;
+      st.group.visible = false;
+      continue;
+    }
+    if (!gameState.over && st.group.position.distanceTo(dragonCenter) < 3.15) {
+      vr.sfx.lightning();
+      damageDragon(20, "STORM LIGHTNING SHOCK!");
+    }
+  }
+
+  // 8. Update Stereo-Safe 3D Visor HUD (cleanly quantized to prevent redundant canvas redraws)
+  const hpInt = Math.ceil(gameState.hp);
+  const distInt = Math.floor(gameState.distance);
+  const zName = ZONES[gameState.zoneIndex].name.toUpperCase();
+  const tierSuffix = gameState.tier > 1 ? ` ${gameState.tier}` : "";
+  const barCol = hpInt > 55 ? "#38ef7d" : hpInt > 28 ? "#ffb300" : "#ff4d5a";
+
+  let subText;
+  if (gameState.over) {
+    subText = "Gaze, Pinch, or Click the Saddle Crystal (or Enter) to Mount Again!";
+  } else if (gameState.boostTimer > 0.1) {
+    subText = `⚡ GOLDEN TAILWIND! • Shattered: ${gameState.shattered} • Eggs: ${gameState.eggsCollected}`;
+  } else if (surgeReady) {
+    subText = `🔥 Saddle Gem Charged (Tap Gem / Dual Open-Palm!) • Shattered: ${gameState.shattered}`;
+  } else {
+    subText = `Shattered: ${gameState.shattered} • Eggs: ${gameState.eggsCollected} • Pinch / Space / Gaze Foes for Fire`;
+  }
+
+  vr.setHUD({
+    left: `🐉 ${distInt}m` + (gameState.combo > 1 ? ` • x${gameState.combo}` : ""),
+    center: `${zName}${tierSuffix}`,
+    right: `SCORE ${gameState.score} (BEST ${Math.max(gameState.bestScore, gameState.score)})`,
+    sub: subText,
+    bar: Math.round(gameState.hp) / 100,
+    barColor: barCol,
+    barLabel: `DRAGON STAMINA ${hpInt}%`,
+    alert: hpInt <= 28 || gameState.hurtCooldown > 0.5,
+  });
+});
+</script>
+</body>
+</html>

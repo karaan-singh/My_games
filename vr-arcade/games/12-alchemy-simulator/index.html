@@ -1,0 +1,3212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Alchemy Simulator – VR Arcade</title>
+</head>
+<body>
+<script type="module">
+import * as THREE from "../../lib/three.module.min.js";
+import { VREngine } from "../../engine/vr-engine.js";
+
+/* ============================================================================
+   GAME 12: ALCHEMY SIMULATOR
+   3D Smartphone-VR + Hand-Tracking + Gaze-Dwell + Desktop Mouse/Keyboard
+   ============================================================================ */
+
+const vr = new VREngine({
+  id: "12-alchemy-simulator",
+  title: "Alchemy Simulator",
+  icon: "⚗️",
+  subtitle: "Grab enchanted reagents, tilt your wrist over the bubbling cauldron to pour glowing streams, and swirl to brew 10 secret elixirs & fulfill Royal Orders!",
+  accent: "#d580ff",
+  eyeHeight: 1.56,
+  fov: 76,
+  far: 220,
+  numHands: 2,
+  ambientPreset: "magic",
+  instructions: [
+    ["👌 Pinch / Click / Gaze", "Grab any of the 6 enchanted reagent flasks"],
+    ["🔄 Tilt Wrist / Q·E / Hold", "Tilt flask over cauldron (or hold 0.6s) to pour"],
+    ["🌀 Swirl Hand / Ladle", "Swirl over cauldron or tap Stir Ladle to brew"],
+    ["💧 Cleanse & Grimoire", "Check 3D Grimoire hints & flush wrong mixes"]
+  ]
+});
+
+/* -------------------------- REAGENTS & 10 RECIPES -------------------------- */
+const REAGENTS = [
+  {
+    id: "R",
+    idx: 0,
+    name: "Dragon Ruby Essence",
+    short: "🔴 Fire",
+    badge: "🔴 RUBY",
+    sym: "🔴",
+    hex: 0xff2a4b,
+    css: "#ff3355",
+    shape: "ruby",
+    pos: new THREE.Vector3(-0.68, 1.22, -0.78)
+  },
+  {
+    id: "B",
+    idx: 1,
+    name: "Moonlight Dew",
+    short: "🔵 Moon",
+    badge: "🔵 MOON",
+    sym: "🔵",
+    hex: 0x2ea8ff,
+    css: "#38b2ff",
+    shape: "moon",
+    pos: new THREE.Vector3(-0.46, 1.32, -0.96)
+  },
+  {
+    id: "G",
+    idx: 2,
+    name: "Venomous Mandrake Sap",
+    short: "🟢 Sap",
+    badge: "🟢 SAP",
+    sym: "🟢",
+    hex: 0x28e070,
+    css: "#2ce676",
+    shape: "sap",
+    pos: new THREE.Vector3(-0.21, 1.40, -1.08)
+  },
+  {
+    id: "Y",
+    idx: 3,
+    name: "Solar Phoenix Gold",
+    short: "🟡 Sun",
+    badge: "🟡 SUN",
+    sym: "🟡",
+    hex: 0xffc425,
+    css: "#ffca2c",
+    shape: "sun",
+    pos: new THREE.Vector3(0.21, 1.40, -1.08)
+  },
+  {
+    id: "P",
+    idx: 4,
+    name: "Void Shadow Ink",
+    short: "🟣 Void",
+    badge: "🟣 VOID",
+    sym: "🟣",
+    hex: 0xb24dff,
+    css: "#bc62ff",
+    shape: "void",
+    pos: new THREE.Vector3(0.46, 1.32, -0.96)
+  },
+  {
+    id: "C",
+    idx: 5,
+    name: "Frostbite Crystal",
+    short: "❄️ Frost",
+    badge: "❄️ FROST",
+    sym: "❄️",
+    hex: 0x55f2ff,
+    css: "#5ef4ff",
+    shape: "frost",
+    pos: new THREE.Vector3(0.68, 1.22, -0.78)
+  }
+];
+
+const REAGENT_BY_ID = Object.fromEntries(REAGENTS.map((r) => [r.id, r]));
+
+const RECIPES = [
+  {
+    num: 1,
+    name: "Dragonbreath Elixir",
+    ings: ["R", "Y"],
+    tier: 1,
+    gold: 220,
+    hex: 0xff6e1a,
+    css: "#ff7b29",
+    patron: "Ironclad Knight",
+    lore: "Roaring golden dragonflame in a bottle!",
+    codexClue: "🔴 Fire + ❓"
+  },
+  {
+    num: 2,
+    name: "Starlight Invisibility",
+    ings: ["B", "P"],
+    tier: 1,
+    gold: 230,
+    hex: 0x7a74ff,
+    css: "#8b85ff",
+    patron: "Velvet Rogue",
+    lore: "Cloaks the drinker in shimmering night!",
+    codexClue: "🔵 Moon + ❓"
+  },
+  {
+    num: 3,
+    name: "Frostfire Bomb",
+    ings: ["R", "C"],
+    tier: 1,
+    gold: 250,
+    hex: 0xff66cc,
+    css: "#ff75d4",
+    patron: "Court Jester",
+    lore: "Volatile sparkler fireworks eruption!",
+    codexClue: "🔴 Fire + ❓"
+  },
+  {
+    num: 4,
+    name: "Forest Vitality",
+    ings: ["G", "B"],
+    tier: 1,
+    gold: 220,
+    hex: 0x24e2b0,
+    css: "#2cf0be",
+    patron: "Sylvan Druid",
+    lore: "Blooms with ancient emerald lifeforce!",
+    codexClue: "🟢 Sap + ❓"
+  },
+  {
+    num: 5,
+    name: "Liquid Sunshine",
+    ings: ["Y", "C"],
+    tier: 1,
+    gold: 240,
+    hex: 0xffe46b,
+    css: "#ffea80",
+    patron: "Sun-Temple Cleric",
+    lore: "Pure prism-refracted morning dawn!",
+    codexClue: "🟡 Sun + ❓"
+  },
+  {
+    num: 6,
+    name: "Shadow Venom",
+    ings: ["G", "P"],
+    tier: 1,
+    gold: 250,
+    hex: 0x7cf542,
+    css: "#8aff4f",
+    patron: "Nightblade Envoy",
+    lore: "Crackles with toxic umbral lightning!",
+    codexClue: "🟢 Sap + ❓"
+  },
+  {
+    num: 7,
+    name: "Phoenix Resurrection",
+    ings: ["R", "Y", "P"],
+    tier: 2,
+    gold: 380,
+    hex: 0xff4d79,
+    css: "#ff5e86",
+    patron: "Archmage Aurelius",
+    lore: "Summons an immortal firebird crest!",
+    codexClue: "🔴 + 🟡 + ❓"
+  },
+  {
+    num: 8,
+    name: "Glacier Armor",
+    ings: ["B", "C", "G"],
+    tier: 2,
+    gold: 380,
+    hex: 0x45f0ff,
+    css: "#5df3ff",
+    patron: "Frostguard Captain",
+    lore: "Raises impenetrable glacial spires!",
+    codexClue: "🔵 + ❄️ + ❓"
+  },
+  {
+    num: 9,
+    name: "Astral Levitation",
+    ings: ["B", "Y", "P"],
+    tier: 2,
+    gold: 420,
+    hex: 0xc58aff,
+    css: "#d19eff",
+    patron: "Star-Tower Savant",
+    lore: "Lifts nearby workshop relics weightlessly!",
+    codexClue: "🔵 + 🟡 + ❓"
+  },
+  {
+    num: 10,
+    name: "Philosopher's Panacea",
+    ings: ["R", "B", "Y", "G"],
+    tier: 3,
+    gold: 650,
+    hex: 0xffdf66,
+    css: "#ffe680",
+    patron: "Queen Lyra's Crown",
+    lore: "Supreme 4-element magnum opus!",
+    codexClue: "🔴 + 🔵 + 🟡 + ❓"
+  }
+];
+
+for (const rec of RECIPES) {
+  rec.key = [...rec.ings].sort().join("");
+}
+const RECIPE_BY_KEY = Object.fromEntries(RECIPES.map((r) => [r.key, r]));
+
+const RANKS = [
+  { minGold: 0, title: "Novice Brewer", maxTier: 1 },
+  { minGold: 400, title: "Apprentice Alchemist", maxTier: 2 },
+  { minGold: 1000, title: "Journeyman Mystic", maxTier: 2 },
+  { minGold: 1900, title: "Royal Court Adept", maxTier: 3 },
+  { minGold: 3200, title: "Grand Alchemist", maxTier: 3 },
+  { minGold: 5000, title: "Archmage Philosopher", maxTier: 3 }
+];
+
+/* -------------------------- PERSISTENCE & STATE ---------------------------- */
+const CODEX_STORAGE_KEY = "vrArcade_12_alchemy_codex";
+const discoveredSet = new Set();
+try {
+  const saved = JSON.parse(localStorage.getItem(CODEX_STORAGE_KEY) || "[]");
+  if (Array.isArray(saved)) {
+    for (const n of saved) {
+      if (Number.isInteger(n) && n >= 1 && n <= 10) discoveredSet.add(n);
+    }
+  }
+} catch (_) {}
+
+function saveCodex() {
+  try {
+    localStorage.setItem(CODEX_STORAGE_KEY, JSON.stringify([...discoveredSet].sort((a, b) => a - b)));
+  } catch (_) {}
+}
+
+let gold = 0;
+let bestGold = Math.round(vr.getBest() || 0);
+let ordersFulfilled = 0;
+let streak = 0;
+let activeOrder = null;
+let lastOrderNum = 0;
+
+function getRankInfo() {
+  if (discoveredSet.size >= 10 && gold >= 3500) return RANKS[RANKS.length - 1];
+  let cur = RANKS[0];
+  for (const r of RANKS) {
+    if (gold >= r.minGold) cur = r;
+  }
+  return cur;
+}
+
+function updateHighScore() {
+  if (gold > bestGold) bestGold = gold;
+  vr.saveBest(gold);
+  try {
+    const prev = parseFloat(localStorage.getItem("vrArcade_best_alchemy-simulator") || "0");
+    if (gold > prev) localStorage.setItem("vrArcade_best_alchemy-simulator", String(gold));
+  } catch (_) {}
+}
+
+/* ------------------------ CANVAS DRAWING HELPERS --------------------------- */
+function roundRectPath(g, x, y, w, h, r) {
+  const rr = Math.min(r, w * 0.5, h * 0.5);
+  g.beginPath();
+  g.moveTo(x + rr, y);
+  g.arcTo(x + w, y, x + w, y + h, rr);
+  g.arcTo(x + w, y + h, x, y + h, rr);
+  g.arcTo(x, y + h, x, y, rr);
+  g.arcTo(x, y, x + w, y, rr);
+  g.closePath();
+}
+
+function makeBadgeTexture(text, borderCol = "#d580ff", bgCol = "rgba(14, 9, 26, 0.88)", textCol = "#ffffff") {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 76;
+  const g = c.getContext("2d");
+  roundRectPath(g, 6, 6, 244, 64, 18);
+  g.fillStyle = bgCol;
+  g.fill();
+  g.lineWidth = 4;
+  g.strokeStyle = borderCol;
+  g.stroke();
+  g.font = "900 28px 'Segoe UI', system-ui, sans-serif";
+  g.fillStyle = textCol;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(text, 128, 39);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeRuneCircleTexture(primary = "#ffcf66", secondary = "#b85cff") {
+  const c = document.createElement("canvas");
+  c.width = c.height = 512;
+  const g = c.getContext("2d");
+  g.clearRect(0, 0, 512, 512);
+  const cx = 256, cy = 256;
+
+  const grd = g.createRadialGradient(cx, cy, 16, cx, cy, 248);
+  grd.addColorStop(0, "rgba(213,128,255,0.22)");
+  grd.addColorStop(0.65, "rgba(255,196,60,0.08)");
+  grd.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 512, 512);
+
+  g.strokeStyle = primary;
+  g.lineWidth = 5;
+  g.beginPath(); g.arc(cx, cy, 232, 0, Math.PI * 2); g.stroke();
+  g.lineWidth = 2.5;
+  g.beginPath(); g.arc(cx, cy, 204, 0, Math.PI * 2); g.stroke();
+
+  g.strokeStyle = secondary;
+  g.lineWidth = 3;
+  g.beginPath(); g.arc(cx, cy, 146, 0, Math.PI * 2); g.stroke();
+
+  // Hexagram star lines
+  for (let s = 0; s < 2; s++) {
+    g.beginPath();
+    for (let i = 0; i <= 3; i++) {
+      const a = s * (Math.PI / 3) + (i * Math.PI * 2) / 3;
+      const x = cx + Math.cos(a) * 202;
+      const y = cy + Math.sin(a) * 202;
+      if (i === 0) g.moveTo(x, y);
+      else g.lineTo(x, y);
+    }
+    g.strokeStyle = s === 0 ? primary : secondary;
+    g.lineWidth = 3;
+    g.stroke();
+  }
+
+  // Arcane glyphs around ring
+  const glyphs = ["☉", "☽", "🜂", "🜄", "🜁", "🜃", "✦", "⚗", "✧", "⚚", "✴", "❖"];
+  g.font = "700 24px 'Segoe UI Symbol', serif";
+  g.fillStyle = primary;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    g.fillText(glyphs[i], cx + Math.cos(a) * 218, cy + Math.sin(a) * 218);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeVortexTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d");
+  const cx = 128, cy = 128;
+  g.clearRect(0, 0, 256, 256);
+
+  for (let arm = 0; arm < 4; arm++) {
+    g.beginPath();
+    for (let t = 0; t < 100; t++) {
+      const f = t / 100;
+      const ang = arm * (Math.PI * 0.5) + f * Math.PI * 3.1;
+      const r = f * 116;
+      const x = cx + Math.cos(ang) * r;
+      const y = cy + Math.sin(ang) * r;
+      if (t === 0) g.moveTo(x, y);
+      else g.lineTo(x, y);
+    }
+    g.strokeStyle = "rgba(255,255,255,0.48)";
+    g.lineWidth = 5;
+    g.stroke();
+  }
+  const grd = g.createRadialGradient(cx, cy, 4, cx, cy, 124);
+  grd.addColorStop(0, "rgba(255,255,255,0.75)");
+  grd.addColorStop(0.55, "rgba(255,255,255,0.22)");
+  grd.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = grd;
+  g.beginPath();
+  g.arc(cx, cy, 124, 0, Math.PI * 2);
+  g.fill();
+
+  const tex = new THREE.CanvasTexture(c);
+  return tex;
+}
+
+/* --------------------- ENVIRONMENT, SKY & LIGHTING ------------------------- */
+vr.scene.environment = vr.gfx.makeEnvMap(0x6c46a8, 0x2a183f, 0x130b1c);
+vr.scene.background = new THREE.Color(0x070817);
+
+const sky = vr.gfx.skyDome(0x060a22, 0x1a133d, 0x05040c, 420, 130);
+vr.scene.add(sky);
+
+// Full Arcane Moon visible through the arched stained-glass window
+const moonGroup = new THREE.Group();
+moonGroup.position.set(-1.6, 8.6, -28);
+const moonMesh = new THREE.Mesh(
+  new THREE.SphereGeometry(1.75, 20, 16),
+  new THREE.MeshBasicMaterial({ color: 0xfff5d6 })
+);
+const moonHalo = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: vr.gfx.glowTexture("#9ec5ff"),
+    transparent: true,
+    opacity: 0.75,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+moonHalo.scale.set(11, 11, 1);
+moonGroup.add(moonMesh, moonHalo);
+vr.scene.add(moonGroup);
+
+const hemiLight = new THREE.HemisphereLight(0x8368b8, 0x2c1910, 0.92);
+vr.scene.add(hemiLight);
+
+const moonDirLight = new THREE.DirectionalLight(0x9bbdff, 0.85);
+moonDirLight.position.set(-1.4, 4.6, -6.0);
+vr.scene.add(moonDirLight);
+
+const candleRoomLight = new THREE.PointLight(0xffaa4c, 1.55, 9.5, 1.4);
+candleRoomLight.position.set(0, 2.55, -0.5);
+vr.scene.add(candleRoomLight);
+
+// Dynamic Colored Cauldron Light illuminating the room in current potion hue!
+const CAULDRON_POS = new THREE.Vector3(0, 1.02, -0.90);
+const cauldronLight = new THREE.PointLight(0x4fc3ff, 2.8, 7.2, 1.45);
+cauldronLight.position.set(0, 1.36, -0.90);
+vr.scene.add(cauldronLight);
+
+/* ------------------- WIZARD'S STONE CHAMBER & ARCHITECTURE ----------------- */
+const stoneTex = vr.gfx.noiseTexture("#332b42", "#201a2c", 700);
+stoneTex.repeat.set(6, 3);
+const darkWoodTex = vr.gfx.noiseTexture("#4d301d", "#2f1b0f", 540);
+darkWoodTex.repeat.set(3, 2);
+const warmWoodTex = vr.gfx.noiseTexture("#6a4227", "#432714", 460);
+warmWoodTex.repeat.set(2, 2);
+
+const stoneMat = new THREE.MeshStandardMaterial({
+  map: stoneTex,
+  roughness: 0.88,
+  metalness: 0.08
+});
+const pillarMat = new THREE.MeshStandardMaterial({
+  map: vr.gfx.noiseTexture("#3f3652", "#262035", 500),
+  roughness: 0.8,
+  metalness: 0.14
+});
+const darkWoodMat = new THREE.MeshStandardMaterial({
+  map: darkWoodTex,
+  roughness: 0.68,
+  metalness: 0.08
+});
+const warmWoodMat = new THREE.MeshStandardMaterial({
+  map: warmWoodTex,
+  roughness: 0.56,
+  metalness: 0.1
+});
+const ironMat = new THREE.MeshStandardMaterial({
+  color: 0x23252e,
+  roughness: 0.4,
+  metalness: 0.82
+});
+const goldMat = new THREE.MeshStandardMaterial({
+  color: 0xf4be44,
+  emissive: 0x452b04,
+  emissiveIntensity: 0.35,
+  roughness: 0.24,
+  metalness: 0.88
+});
+
+const workshopGroup = new THREE.Group();
+vr.scene.add(workshopGroup);
+
+// Stone Floor + Glowing Arcane Mandala
+const floorMesh = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.8, 0.12, 32), stoneMat);
+floorMesh.position.y = -0.06;
+workshopGroup.add(floorMesh);
+
+const floorRuneMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(3.7, 3.7),
+  new THREE.MeshBasicMaterial({
+    map: makeRuneCircleTexture("#ffca58", "#c26bff"),
+    transparent: true,
+    opacity: 0.56,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+floorRuneMesh.rotation.x = -Math.PI / 2;
+floorRuneMesh.position.set(0, 0.006, -0.55);
+workshopGroup.add(floorRuneMesh);
+
+// Circular Stone Chamber Walls with open window gap directly ahead (-Z)
+const ROOM_R = 4.55;
+// Left & back & right sweep leaving ~36 deg window opening centered at -Z (angle = -PI/2 in Three.js Cylinder thetaStart? Let's place 10 faceted wall panels around a 12-gon skipping the front -Z panel!)
+const WALL_SIDES = 12;
+for (let i = 0; i < WALL_SIDES; i++) {
+  // Angle 0 is -Z (straight ahead)
+  const ang = (i / WALL_SIDES) * Math.PI * 2;
+  const wx = Math.sin(ang) * ROOM_R;
+  const wz = -Math.cos(ang) * ROOM_R;
+  const segW = 2 * ROOM_R * Math.tan(Math.PI / WALL_SIDES) + 0.06;
+
+  // Pillar at every vertex
+  const pAng = ((i + 0.5) / WALL_SIDES) * Math.PI * 2;
+  const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 4.9, 10), pillarMat);
+  pillar.position.set(Math.sin(pAng) * (ROOM_R - 0.08), 2.45, -Math.cos(pAng) * (ROOM_R - 0.08));
+  workshopGroup.add(pillar);
+
+  // Rafter beam from pillar to apex
+  const rafter = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.18, ROOM_R + 0.5), darkWoodMat);
+  rafter.position.set(Math.sin(pAng) * (ROOM_R * 0.5), 5.35, -Math.cos(pAng) * (ROOM_R * 0.5));
+  rafter.rotation.y = -pAng;
+  rafter.rotation.x = 0.28;
+  workshopGroup.add(rafter);
+
+  if (i === 0) {
+    // Front (-Z) panel has the Arched Stained-Glass Window cutout!
+    const lowerWall = new THREE.Mesh(new THREE.BoxGeometry(segW, 1.35, 0.28), stoneMat);
+    lowerWall.position.set(wx, 0.675, wz);
+    workshopGroup.add(lowerWall);
+
+    const topHeader = new THREE.Mesh(new THREE.BoxGeometry(segW, 0.95, 0.28), stoneMat);
+    topHeader.position.set(wx, 4.42, wz);
+    workshopGroup.add(topHeader);
+
+    for (const sx of [-0.94, 0.94]) {
+      const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.58, 2.65, 0.30), stoneMat);
+      jamb.position.set(sx, 2.66, wz);
+      workshopGroup.add(jamb);
+    }
+  } else {
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(segW, 4.9, 0.26), stoneMat);
+    wall.position.set(wx, 2.45, wz);
+    wall.rotation.y = -ang;
+    workshopGroup.add(wall);
+  }
+}
+
+// Conical Wizard Tower Roof
+const roofMesh = new THREE.Mesh(
+  new THREE.ConeGeometry(ROOM_R + 0.45, 2.3, WALL_SIDES, 1, true),
+  new THREE.MeshStandardMaterial({ map: darkWoodTex, roughness: 0.8, side: THREE.BackSide })
+);
+roofMesh.position.y = 5.95;
+workshopGroup.add(roofMesh);
+
+// Arched Stained-Glass Window (at z = -4.52) with starry night visible through clear center + jewel mosaic border!
+const windowGroup = new THREE.Group();
+windowGroup.position.set(0, 2.62, -4.48);
+workshopGroup.add(windowGroup);
+
+// Stone Gothic Arch Frame
+const archTorus = new THREE.Mesh(
+  new THREE.TorusGeometry(0.68, 0.09, 10, 24, Math.PI),
+  pillarMat
+);
+archTorus.position.y = 0.62;
+windowGroup.add(archTorus);
+
+const sillMesh = new THREE.Mesh(new THREE.BoxGeometry(1.58, 0.12, 0.38), pillarMat);
+sillMesh.position.y = -1.26;
+windowGroup.add(sillMesh);
+
+// Translucent Stained-Glass Panes (leaves starry sky & moon glowing right through!)
+const glassColors = [0xff2a55, 0x3b82f6, 0xffbe0b, 0x9b5de5, 0x00f5d4, 0xff5400];
+for (let row = 0; row < 3; row++) {
+  for (let col = -1; col <= 1; col++) {
+    // Keep center-top pane ultra-clear sapphire so the Moon & stars shine vividly through!
+    const isMoonWindow = (row === 2 && col <= 0) || (row === 1 && col === 0);
+    const colHex = isMoonWindow ? 0x5ea8ff : glassColors[(row * 3 + col + 4) % glassColors.length];
+    const pane = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.38, 0.56),
+      new THREE.MeshBasicMaterial({
+        color: colHex,
+        transparent: true,
+        opacity: isMoonWindow ? 0.16 : 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      })
+    );
+    pane.position.set(col * 0.42, -0.82 + row * 0.62, 0);
+    windowGroup.add(pane);
+  }
+}
+
+// Iron mullions & rose tracery wheel in arch
+for (const mx of [-0.21, 0.21]) {
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(0.035, 1.95, 0.04), ironMat);
+  bar.position.set(mx, -0.26, 0.01);
+  windowGroup.add(bar);
+}
+for (const my of [-0.52, 0.10, 0.64]) {
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.035, 0.04), ironMat);
+  bar.position.set(0, my, 0.01);
+  windowGroup.add(bar);
+}
+const roseRing = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.025, 8, 20), goldMat);
+roseRing.position.set(0, 0.88, 0.02);
+windowGroup.add(roseRing);
+
+const rosePetalCols = [0xff2a4b, 0xffc425, 0x2ea8ff, 0xb24dff, 0x28e070, 0x55f2ff];
+for (let k = 0; k < 6; k++) {
+  const a = (k / 6) * Math.PI * 2;
+  const gem = new THREE.Mesh(
+    new THREE.CircleGeometry(0.11, 12),
+    new THREE.MeshBasicMaterial({
+      color: rosePetalCols[k],
+      transparent: true,
+      opacity: 0.58,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  gem.position.set(Math.cos(a) * 0.22, 0.88 + Math.sin(a) * 0.22, 0.015);
+  windowGroup.add(gem);
+}
+
+// Soft Volumetric Moonbeam slanting into chamber
+const moonBeam = new THREE.Mesh(
+  new THREE.ConeGeometry(1.45, 4.6, 18, 1, true),
+  new THREE.MeshBasicMaterial({
+    color: 0x8db6ff,
+    transparent: true,
+    opacity: 0.055,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  })
+);
+moonBeam.position.set(0.15, 2.05, -2.65);
+moonBeam.rotation.x = Math.PI * 0.34;
+workshopGroup.add(moonBeam);
+
+// Overhead Wrought-Iron Candle Chandelier
+const chandelier = new THREE.Group();
+chandelier.position.set(0, 3.72, -1.05);
+workshopGroup.add(chandelier);
+const chandChain = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.5, 6), ironMat);
+chandChain.position.y = 0.78;
+chandelier.add(chandChain);
+const chandWheel = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.035, 8, 24), ironMat);
+chandWheel.rotation.x = Math.PI / 2;
+chandelier.add(chandWheel);
+
+/* -------------------- CANDLES & LEVITATING LAB PROPS ----------------------- */
+const candleFlames = [];
+const levitatingProps = []; // Props that float in mid-air during #9 Astral Levitation!
+
+function createCandle(x, y, z, h = 0.16, scale = 1, canFloat = false) {
+  const grp = new THREE.Group();
+  grp.position.set(x, y, z);
+
+  const saucer = new THREE.Mesh(new THREE.CylinderGeometry(0.048 * scale, 0.038 * scale, 0.018 * scale, 12), goldMat);
+  saucer.position.y = 0.009 * scale;
+  grp.add(saucer);
+
+  const waxMat = new THREE.MeshStandardMaterial({
+    color: 0xf7ebd2,
+    emissive: 0x552e08,
+    emissiveIntensity: 0.25,
+    roughness: 0.55
+  });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.025 * scale, 0.029 * scale, h * scale, 10), waxMat);
+  body.position.y = (0.018 + h * 0.5) * scale;
+  grp.add(body);
+
+  const flame = new THREE.Mesh(
+    new THREE.ConeGeometry(0.014 * scale, 0.048 * scale, 8),
+    new THREE.MeshBasicMaterial({ color: 0xffe680 })
+  );
+  flame.position.y = (0.018 + h + 0.026) * scale;
+  grp.add(flame);
+
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture("#ff9d2e"),
+      transparent: true,
+      opacity: 0.75,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  halo.scale.set(0.22 * scale, 0.22 * scale, 1);
+  halo.position.copy(flame.position);
+  grp.add(halo);
+
+  candleFlames.push({ flame, halo, baseY: flame.position.y, phase: Math.random() * 10, scale });
+  workshopGroup.add(grp);
+
+  if (canFloat) {
+    registerLevitatingProp(grp, 0.34 + Math.random() * 0.25);
+  }
+  return grp;
+}
+
+function registerLevitatingProp(obj, liftHeight = 0.45) {
+  const aura = new THREE.Mesh(
+    new THREE.RingGeometry(0.06, 0.11, 18),
+    new THREE.MeshBasicMaterial({
+      color: 0xc58aff,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  aura.rotation.x = -Math.PI / 2;
+  aura.position.y = 0.01;
+  obj.add(aura);
+
+  levitatingProps.push({
+    obj,
+    aura,
+    basePos: obj.position.clone(),
+    baseRot: obj.rotation.clone(),
+    liftHeight,
+    phase: Math.random() * Math.PI * 2,
+    spinRate: (Math.random() - 0.5) * 1.6
+  });
+}
+
+// Chandelier candles
+for (let i = 0; i < 6; i++) {
+  const a = (i / 6) * Math.PI * 2;
+  createCandle(
+    Math.cos(a) * 0.68,
+    3.73,
+    -1.05 + Math.sin(a) * 0.68,
+    0.15,
+    1.1,
+    false
+  );
+}
+
+/* --------------------- MAIN WOODEN ALCHEMY WORKBENCH ----------------------- */
+const TABLE_Y = 0.84;
+const tableGroup = new THREE.Group();
+workshopGroup.add(tableGroup);
+
+const tableTop = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.09, 1.02), warmWoodMat);
+tableTop.position.set(0, TABLE_Y - 0.045, -0.88);
+tableGroup.add(tableTop);
+
+// Brass edge trim & legs
+const tableTrim = new THREE.Mesh(new THREE.BoxGeometry(2.20, 0.028, 1.06), darkWoodMat);
+tableTrim.position.set(0, TABLE_Y - 0.08, -0.88);
+tableGroup.add(tableTrim);
+
+for (const lx of [-0.96, 0.96]) {
+  for (const lz of [-0.46, -1.30]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.11, TABLE_Y - 0.08, 0.11), darkWoodMat);
+    leg.position.set(lx, (TABLE_Y - 0.08) * 0.5, lz);
+    tableGroup.add(leg);
+  }
+}
+const lowerShelf = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.04, 0.76), darkWoodMat);
+lowerShelf.position.set(0, 0.24, -0.88);
+tableGroup.add(lowerShelf);
+
+// Background Side Bookcases & Wizard Artifacts (for 360° VR look-around + Astral Levitation!)
+function buildSideBookcase(x, z, rotY) {
+  const bc = new THREE.Group();
+  bc.position.set(x, 0, z);
+  bc.rotation.y = rotY;
+  workshopGroup.add(bc);
+
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.35, 0.38), darkWoodMat);
+  frame.position.y = 1.175;
+  bc.add(frame);
+
+  const bookCols = [0x8b1e3f, 0x1e4d8b, 0x2a6f4e, 0x6b2d8b, 0x9c6b1e];
+  for (let s = 0; s < 3; s++) {
+    const sy = 0.58 + s * 0.62;
+    for (let b = 0; b < 5; b++) {
+      const bh = 0.22 + (b % 3) * 0.04;
+      const book = new THREE.Mesh(
+        new THREE.BoxGeometry(0.065, bh, 0.24),
+        new THREE.MeshStandardMaterial({ color: bookCols[(s * 5 + b) % bookCols.length], roughness: 0.65 })
+      );
+      book.position.set(-0.48 + b * 0.085, sy + bh * 0.5, 0.10);
+      book.rotation.z = b === 4 ? 0.18 : 0;
+      bc.add(book);
+    }
+    // Glowing Deco Jar on shelf right side
+    const jarCol = REAGENTS[(s * 2 + (x > 0 ? 1 : 0)) % REAGENTS.length].hex;
+    const jar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.06, 0.075, 0.18, 10),
+      new THREE.MeshStandardMaterial({
+        color: jarCol,
+        emissive: jarCol,
+        emissiveIntensity: 0.65,
+        roughness: 0.2
+      })
+    );
+    jar.position.set(0.36, sy + 0.09, 0.10);
+    bc.add(jar);
+  }
+}
+buildSideBookcase(-3.2, -1.65, Math.PI * 0.36);
+buildSideBookcase(3.2, -1.65, -Math.PI * 0.36);
+
+// Levitating Workbench Props (Spellbook stack, Mortar & Pestle, Brass Astrolabe, Candles)
+createCandle(-0.94, TABLE_Y, -1.16, 0.18, 1.0, true);
+createCandle(-0.86, TABLE_Y, -1.24, 0.12, 0.9, true);
+createCandle(0.92, TABLE_Y, -1.18, 0.17, 1.0, true);
+createCandle(0.76, TABLE_Y, -0.52, 0.12, 0.85, false); // Grimoire reading candle
+
+// Stack of Enchanted Tomes (left corner of table)
+const bookStack = new THREE.Group();
+bookStack.position.set(-0.86, TABLE_Y, -0.88);
+workshopGroup.add(bookStack);
+[
+  { c: 0x6b1d3a, y: 0.025, r: 0.12 },
+  { c: 0x1d3f6b, y: 0.075, r: -0.22 },
+  { c: 0x4b2475, y: 0.122, r: 0.05 }
+].forEach((b) => {
+  const m = new THREE.Mesh(
+    new THREE.BoxGeometry(0.22, 0.046, 0.16),
+    new THREE.MeshStandardMaterial({ color: b.c, roughness: 0.6 })
+  );
+  m.position.y = b.y;
+  m.rotation.y = b.r;
+  bookStack.add(m);
+});
+registerLevitatingProp(bookStack, 0.52);
+
+// Stone Mortar & Pestle (left-back)
+const mortarGroup = new THREE.Group();
+mortarGroup.position.set(-0.78, TABLE_Y, -0.60);
+workshopGroup.add(mortarGroup);
+const mortarBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.055, 0.09, 14), pillarMat);
+mortarBowl.position.y = 0.045;
+const pestle = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, 0.10, 6, 8), warmWoodMat);
+pestle.position.set(0.02, 0.09, 0);
+pestle.rotation.z = -0.45;
+mortarGroup.add(mortarBowl, pestle);
+registerLevitatingProp(mortarGroup, 0.42);
+
+// Brass Arcane Astrolabe (right corner of table)
+const astrolabe = new THREE.Group();
+astrolabe.position.set(0.88, TABLE_Y, -0.88);
+workshopGroup.add(astrolabe);
+const astroBase = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.03, 12), goldMat);
+astroBase.position.y = 0.015;
+const astroRing1 = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.008, 8, 20), goldMat);
+astroRing1.position.y = 0.14;
+const astroRing2 = new THREE.Mesh(new THREE.TorusGeometry(0.072, 0.007, 8, 18), goldMat);
+astroRing2.position.y = 0.14;
+astroRing2.rotation.y = Math.PI * 0.4;
+const astroCore = new THREE.Mesh(
+  new THREE.OctahedronGeometry(0.028, 0),
+  new THREE.MeshStandardMaterial({ color: 0x6bf0ff, emissive: 0x38b6ff, emissiveIntensity: 0.9 })
+);
+astroCore.position.y = 0.14;
+astrolabe.add(astroBase, astroRing1, astroRing2, astroCore);
+registerLevitatingProp(astrolabe, 0.58);
+
+/* ------------- CENTRAL BUBBLING IRON CAULDRON & HEARTH EMBERS -------------- */
+const cauldronGroup = new THREE.Group();
+cauldronGroup.position.set(CAULDRON_POS.x, TABLE_Y, CAULDRON_POS.z);
+workshopGroup.add(cauldronGroup);
+
+// Stone Hearth Basin + Glowing Pulsing Embers
+const hearthRing = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.045, 10, 24), pillarMat);
+hearthRing.rotation.x = Math.PI / 2;
+hearthRing.position.y = 0.035;
+cauldronGroup.add(hearthRing);
+
+const emberMat = new THREE.MeshStandardMaterial({
+  color: 0xff4500,
+  emissive: 0xff3b00,
+  emissiveIntensity: 1.4,
+  roughness: 0.7
+});
+const emberBed = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.26, 0.035, 16), emberMat);
+emberBed.position.y = 0.02;
+cauldronGroup.add(emberBed);
+
+for (let i = 0; i < 12; i++) {
+  const a = (i / 12) * Math.PI * 2 + (i % 2) * 0.2;
+  const r = 0.07 + (i % 3) * 0.065;
+  const coal = new THREE.Mesh(new THREE.DodecahedronGeometry(0.034, 0), emberMat);
+  coal.position.set(Math.cos(a) * r, 0.04, Math.sin(a) * r);
+  coal.rotation.set(i, i * 0.7, 0);
+  cauldronGroup.add(coal);
+}
+
+// Sculpted Iron Cauldron Pot via LatheGeometry
+const potProfile = [
+  new THREE.Vector2(0.001, 0.06),
+  new THREE.Vector2(0.16, 0.065),
+  new THREE.Vector2(0.265, 0.13),
+  new THREE.Vector2(0.285, 0.21),
+  new THREE.Vector2(0.255, 0.285),
+  new THREE.Vector2(0.285, 0.315),
+  new THREE.Vector2(0.255, 0.318),
+  new THREE.Vector2(0.238, 0.275),
+  new THREE.Vector2(0.242, 0.16)
+];
+const cauldronPot = new THREE.Mesh(
+  new THREE.LatheGeometry(potProfile, 28),
+  new THREE.MeshStandardMaterial({
+    color: 0x1e2029,
+    roughness: 0.36,
+    metalness: 0.82
+  })
+);
+cauldronGroup.add(cauldronPot);
+
+// Cauldron Legs & Brass Ring Handles
+for (let i = 0; i < 3; i++) {
+  const a = (i / 3) * Math.PI * 2 + 0.5;
+  const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.018, 0.10, 8), ironMat);
+  leg.position.set(Math.cos(a) * 0.19, 0.048, Math.sin(a) * 0.19);
+  leg.rotation.z = -Math.cos(a) * 0.22;
+  leg.rotation.x = Math.sin(a) * 0.22;
+  cauldronGroup.add(leg);
+}
+for (const sx of [-1, 1]) {
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.01, 8, 16), goldMat);
+  handle.position.set(sx * 0.285, 0.22, 0);
+  handle.rotation.y = Math.PI * 0.5;
+  handle.rotation.x = 0.35;
+  cauldronGroup.add(handle);
+}
+
+// Animated Glowing Liquid Surface inside Cauldron
+const LIQUID_BASE_LOCAL_Y = 0.255; // world Y = 0.84 + 0.255 = 1.095
+const liquidMat = new THREE.MeshStandardMaterial({
+  color: 0x3578a8,
+  emissive: 0x1d527a,
+  emissiveIntensity: 1.05,
+  roughness: 0.14,
+  metalness: 0.2
+});
+const liquidDisc = new THREE.Mesh(new THREE.CircleGeometry(0.244, 32), liquidMat);
+liquidDisc.rotation.x = -Math.PI / 2;
+liquidDisc.position.y = LIQUID_BASE_LOCAL_Y;
+cauldronGroup.add(liquidDisc);
+
+const vortexMat = new THREE.MeshBasicMaterial({
+  map: makeVortexTexture(),
+  color: 0x8be0ff,
+  transparent: true,
+  opacity: 0.58,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false
+});
+const vortexDisc = new THREE.Mesh(new THREE.CircleGeometry(0.235, 28), vortexMat);
+vortexDisc.rotation.x = -Math.PI / 2;
+vortexDisc.position.y = LIQUID_BASE_LOCAL_Y + 0.003;
+cauldronGroup.add(vortexDisc);
+
+// Stir Progress Ring floating around Cauldron Rim
+const stirRingMat = new THREE.MeshBasicMaterial({
+  color: 0xffe066,
+  transparent: true,
+  opacity: 0.92,
+  side: THREE.DoubleSide,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false
+});
+const stirRingMesh = new THREE.Mesh(new THREE.RingGeometry(0.285, 0.315, 32, 1, 0, 0.01), stirRingMat);
+stirRingMesh.rotation.x = -Math.PI / 2;
+stirRingMesh.position.y = 0.328;
+stirRingMesh.visible = false;
+cauldronGroup.add(stirRingMesh);
+let lastStirRingStep = -1;
+
+// Rising Magical Steam / Vapor Wisps above Cauldron
+const cauldronSteam = [];
+const steamTex = vr.gfx.glowTexture("#ffffff");
+for (let i = 0; i < 8; i++) {
+  const sm = new THREE.SpriteMaterial({
+    map: steamTex,
+    color: 0x8be0ff,
+    transparent: true,
+    opacity: 0.18,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const sp = new THREE.Sprite(sm);
+  cauldronGroup.add(sp);
+  cauldronSteam.push({
+    sprite: sp,
+    mat: sm,
+    life: i / 8,
+    speed: 0.28 + (i % 3) * 0.08,
+    rx: (Math.random() - 0.5) * 0.16,
+    rz: (Math.random() - 0.5) * 0.16,
+    phase: i * 1.3
+  });
+}
+
+// 3D Rising Bubbles Pool above Cauldron Liquid
+const cauldronBubbles = [];
+const bubbleGeo = new THREE.SphereGeometry(0.018, 10, 8);
+const bubbleMat = new THREE.MeshStandardMaterial({
+  color: 0xffffff,
+  emissive: 0x66ccff,
+  emissiveIntensity: 0.95,
+  transparent: true,
+  opacity: 0.72,
+  roughness: 0.08
+});
+for (let i = 0; i < 16; i++) {
+  const b = new THREE.Mesh(bubbleGeo, bubbleMat);
+  const r = Math.sqrt(Math.random()) * 0.19;
+  const a = Math.random() * Math.PI * 2;
+  b.position.set(Math.cos(a) * r, LIQUID_BASE_LOCAL_Y + Math.random() * 0.14, Math.sin(a) * r);
+  cauldronGroup.add(b);
+  cauldronBubbles.push({
+    mesh: b,
+    rx: Math.cos(a) * r,
+    rz: Math.sin(a) * r,
+    y: Math.random(),
+    speed: 0.45 + Math.random() * 0.55,
+    phase: Math.random() * Math.PI * 2,
+    size: 0.55 + Math.random() * 0.85
+  });
+}
+
+// Surface Splash Ripple Rings Pool
+const surfaceRipples = [];
+for (let i = 0; i < 6; i++) {
+  const rm = new THREE.Mesh(
+    new THREE.RingGeometry(0.02, 0.034, 20),
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  rm.rotation.x = -Math.PI / 2;
+  rm.position.y = LIQUID_BASE_LOCAL_Y + 0.005;
+  rm.visible = false;
+  cauldronGroup.add(rm);
+  surfaceRipples.push({ mesh: rm, life: 0 });
+}
+
+function spawnCauldronRipple(localX = 0, localZ = 0, hex = 0xffffff) {
+  const slot = surfaceRipples.find((r) => r.life <= 0) || surfaceRipples[0];
+  slot.life = 1.0;
+  slot.mesh.visible = true;
+  slot.mesh.position.set(
+    THREE.MathUtils.clamp(localX, -0.14, 0.14),
+    liquidDisc.position.y + 0.005,
+    THREE.MathUtils.clamp(localZ, -0.14, 0.14)
+  );
+  slot.mesh.scale.setScalar(0.35);
+  slot.mesh.material.color.setHex(hex);
+  slot.mesh.material.opacity = 0.85;
+}
+
+// Floating 3D Ingredient Chips showing current reagents inside the Cauldron!
+const potChipsGroup = new THREE.Group();
+potChipsGroup.position.set(0, TABLE_Y + 0.42, CAULDRON_POS.z + 0.18);
+workshopGroup.add(potChipsGroup);
+const potChipSprites = [];
+const chipTexByReagent = {};
+for (const r of REAGENTS) {
+  chipTexByReagent[r.id] = makeBadgeTexture(r.badge, r.css, "rgba(12, 8, 22, 0.92)");
+}
+for (let i = 0; i < 4; i++) {
+  const sp = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: chipTexByReagent.R,
+      transparent: true,
+      depthWrite: false
+    })
+  );
+  sp.scale.set(0.145, 0.044, 1);
+  sp.visible = false;
+  potChipsGroup.add(sp);
+  potChipSprites.push(sp);
+}
+
+function refreshPotChips() {
+  const n = cauldronState.ingredients.length;
+  for (let i = 0; i < 4; i++) {
+    const sp = potChipSprites[i];
+    if (i < n) {
+      const id = cauldronState.ingredients[i];
+      sp.material.map = chipTexByReagent[id];
+      sp.material.needsUpdate = true;
+      sp.position.set((i - (n - 1) * 0.5) * 0.152, 0, 0);
+      sp.visible = true;
+    } else {
+      sp.visible = false;
+    }
+  }
+}
+
+/* ----------- 3D WOODEN STIRRING LADLE & CLEANSE CAULDRON CRYSTAL ----------- */
+const ladlePivot = new THREE.Group();
+ladlePivot.position.set(0, LIQUID_BASE_LOCAL_Y + 0.01, 0);
+cauldronGroup.add(ladlePivot);
+
+const ladleGroup = new THREE.Group();
+// Rest position: leaning comfortably out toward front-right rim (0.20, ..., 0.13)
+ladleGroup.position.set(0.11, 0, 0.08);
+ladleGroup.rotation.set(0.24, 0, -0.36);
+ladlePivot.add(ladleGroup);
+
+const ladleShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.016, 0.34, 10), warmWoodMat);
+ladleShaft.position.y = 0.13;
+ladleGroup.add(ladleShaft);
+
+const ladleKnob = new THREE.Mesh(
+  new THREE.SphereGeometry(0.026, 12, 10),
+  new THREE.MeshStandardMaterial({ color: 0xffca3a, emissive: 0x995800, emissiveIntensity: 0.7, metalness: 0.6, roughness: 0.25 })
+);
+ladleKnob.position.y = 0.305;
+ladleGroup.add(ladleKnob);
+
+const ladleBowl = new THREE.Mesh(
+  new THREE.SphereGeometry(0.04, 12, 10, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55),
+  new THREE.MeshStandardMaterial({ map: warmWoodTex, roughness: 0.55, side: THREE.DoubleSide })
+);
+ladleBowl.position.set(-0.02, -0.03, 0);
+ladleGroup.add(ladleBowl);
+
+const ladleBadge = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: makeBadgeTexture("🌀 STIR / BREW", "#ffd24d"),
+    transparent: true,
+    depthWrite: false
+  })
+);
+ladleBadge.scale.set(0.19, 0.056, 1);
+ladleBadge.position.set(0.02, 0.37, 0);
+ladleGroup.add(ladleBadge);
+
+// Invisible generous hit sphere on the top of the Ladle for easy Gaze-Dwell / Pinch / Click
+const ladleHitSphere = new THREE.Mesh(
+  new THREE.SphereGeometry(0.095, 8, 6),
+  new THREE.MeshBasicMaterial({ visible: false })
+);
+ladleHitSphere.position.set(0, 0.28, 0);
+ladleGroup.add(ladleHitSphere);
+
+// Dump / Cleanse Cauldron Valve Crystal (front-left of hearth)
+const cleanseGroup = new THREE.Group();
+cleanseGroup.position.set(-0.39, TABLE_Y, -0.64);
+workshopGroup.add(cleanseGroup);
+
+const valvePipe = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.22, 8), goldMat);
+valvePipe.rotation.z = Math.PI * 0.5;
+valvePipe.rotation.y = -0.58;
+valvePipe.position.set(0.10, 0.035, -0.07);
+cleanseGroup.add(valvePipe);
+
+const valveBase = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.082, 0.045, 12), ironMat);
+valveBase.position.y = 0.0225;
+cleanseGroup.add(valveBase);
+
+const cleanseCrystal = new THREE.Mesh(
+  new THREE.OctahedronGeometry(0.056, 0),
+  new THREE.MeshStandardMaterial({
+    color: 0x45f3ff,
+    emissive: 0x00b4d8,
+    emissiveIntensity: 1.0,
+    roughness: 0.12,
+    metalness: 0.25
+  })
+);
+cleanseCrystal.scale.set(0.85, 1.35, 0.85);
+cleanseCrystal.position.y = 0.115;
+cleanseGroup.add(cleanseCrystal);
+
+const cleanseHalo = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: vr.gfx.glowTexture("#45f3ff"),
+    transparent: true,
+    opacity: 0.65,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+cleanseHalo.scale.set(0.22, 0.22, 1);
+cleanseHalo.position.y = 0.115;
+cleanseGroup.add(cleanseHalo);
+
+const cleanseLabel = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: makeBadgeTexture("💧 CLEANSE", "#45f3ff"),
+    transparent: true,
+    depthWrite: false
+  })
+);
+cleanseLabel.scale.set(0.18, 0.054, 1);
+cleanseLabel.position.set(0, 0.215, 0);
+cleanseGroup.add(cleanseLabel);
+
+/* -------- CURVED CRYSTAL SHELVES & 6 ENCHANTED REAGENT FLASKS -------------- */
+const flasks = [];
+
+function buildFlaskGeometry(group, reagent) {
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: reagent.hex,
+    emissiveIntensity: 0.18,
+    transparent: true,
+    opacity: 0.40,
+    roughness: 0.08,
+    metalness: 0.25
+  });
+  const liqMat = new THREE.MeshStandardMaterial({
+    color: reagent.hex,
+    emissive: reagent.hex,
+    emissiveIntensity: 1.05,
+    roughness: 0.16,
+    metalness: 0.1
+  });
+
+  if (reagent.shape === "ruby") {
+    // Crimson round-bellied dragon decanter
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.068, 16, 14), glassMat);
+    const liq = new THREE.Mesh(new THREE.SphereGeometry(0.056, 14, 12), liqMat);
+    const core = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.026, 0),
+      new THREE.MeshBasicMaterial({ color: 0xffd6dd })
+    );
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.007, 8, 16), goldMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.y = 0.068;
+    group.add(body, liq, core, collar);
+  } else if (reagent.shape === "moon") {
+    // Azure amphora teardrop flask with silver moon ring
+    const silverMat = new THREE.MeshStandardMaterial({ color: 0xdbe9ff, metalness: 0.88, roughness: 0.2 });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.064, 0.125, 16), glassMat);
+    const liq = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.053, 0.105, 14), liqMat);
+    liq.position.y = -0.006;
+    const crescent = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.005, 8, 18, Math.PI * 1.35), silverMat);
+    crescent.position.y = 0.01;
+    group.add(body, liq, crescent);
+  } else if (reagent.shape === "sap") {
+    // Emerald bulbous mandrake flask wrapped in twisted bronze vine
+    const vineMat = new THREE.MeshStandardMaterial({ color: 0x5c7a32, roughness: 0.5, metalness: 0.4 });
+    const body = new THREE.Mesh(new THREE.DodecahedronGeometry(0.068, 1), glassMat);
+    const liq = new THREE.Mesh(new THREE.DodecahedronGeometry(0.055, 1), liqMat);
+    const vine1 = new THREE.Mesh(new THREE.TorusGeometry(0.066, 0.006, 6, 16), vineMat);
+    vine1.rotation.set(0.7, 0.3, 0);
+    const vine2 = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.005, 6, 16), vineMat);
+    vine2.rotation.set(-0.6, 0.5, 0.4);
+    group.add(body, liq, vine1, vine2);
+  } else if (reagent.shape === "sun") {
+    // Amber solar phoenix chalice flask with golden sun-fins
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.064, 16, 12), glassMat);
+    body.scale.set(1.05, 0.92, 1.05);
+    const liq = new THREE.Mesh(new THREE.SphereGeometry(0.053, 14, 10), liqMat);
+    liq.scale.set(1.05, 0.9, 1.05);
+    const haloRing = new THREE.Mesh(new THREE.TorusGeometry(0.072, 0.0055, 8, 20), goldMat);
+    group.add(body, liq, haloRing);
+  } else if (reagent.shape === "void") {
+    // Violet faceted obsidian-amethyst octahedral bottle
+    const body = new THREE.Mesh(new THREE.OctahedronGeometry(0.074, 0), glassMat);
+    const liq = new THREE.Mesh(new THREE.OctahedronGeometry(0.058, 0), liqMat);
+    const innerCore = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.025, 0),
+      new THREE.MeshBasicMaterial({ color: 0x16002b })
+    );
+    group.add(body, liq, innerCore);
+  } else {
+    // Icy cyan Frostbite Crystal prism encrusted with shards
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.056, 0.125, 6), glassMat);
+    const liq = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.046, 0.108, 6), liqMat);
+    for (let s = 0; s < 4; s++) {
+      const a = (s / 4) * Math.PI * 2;
+      const shard = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.075, 5), liqMat);
+      shard.position.set(Math.cos(a) * 0.048, -0.01, Math.sin(a) * 0.048);
+      shard.rotation.z = -Math.cos(a) * 0.45;
+      shard.rotation.x = Math.sin(a) * 0.45;
+      group.add(shard);
+    }
+    group.add(body, liq);
+  }
+
+  // Shared Neck, Flared Pouring Lip & Glowing Aura Sprite
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.025, 0.068, 12), glassMat);
+  neck.position.y = 0.088;
+  const lip = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.0045, 8, 16), goldMat);
+  lip.rotation.x = Math.PI / 2;
+  lip.position.y = 0.122;
+
+  const baseFoot = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.050, 0.016, 14), goldMat);
+  baseFoot.position.y = -0.066;
+
+  const glow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture(reagent.css),
+      transparent: true,
+      opacity: 0.62,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  glow.scale.set(0.26, 0.26, 1);
+
+  group.add(neck, lip, baseFoot, glow);
+  return { liqMat, glow };
+}
+
+for (const reagent of REAGENTS) {
+  // Tiered Wooden Pedestal + Crystal Rune Socket attached to table
+  const standH = reagent.pos.y - 0.085 - TABLE_Y;
+  const standGroup = new THREE.Group();
+  standGroup.position.set(reagent.pos.x, TABLE_Y, reagent.pos.z);
+  workshopGroup.add(standGroup);
+
+  const colPillar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.042, 0.058, Math.max(0.05, standH), 10),
+    darkWoodMat
+  );
+  colPillar.position.y = standH * 0.5;
+  standGroup.add(colPillar);
+
+  const shelfDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.086, 0.024, 16), warmWoodMat);
+  shelfDisc.position.y = standH;
+  standGroup.add(shelfDisc);
+
+  const socketRingMat = new THREE.MeshBasicMaterial({
+    color: reagent.hex,
+    transparent: true,
+    opacity: 0.72
+  });
+  const socketRing = new THREE.Mesh(new THREE.TorusGeometry(0.076, 0.005, 8, 22), socketRingMat);
+  socketRing.rotation.x = Math.PI / 2;
+  socketRing.position.y = standH + 0.014;
+  standGroup.add(socketRing);
+
+  // Readable 3D Label Badge right below the Crystal Socket facing the player
+  const badgeSprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: makeBadgeTexture(reagent.badge, reagent.css),
+      transparent: true,
+      depthWrite: false
+    })
+  );
+  badgeSprite.scale.set(0.195, 0.058, 1);
+  badgeSprite.position.set(0, standH - 0.048, 0.095);
+  standGroup.add(badgeSprite);
+
+  // Grabbable 3D Flask Group
+  const flaskGroup = new THREE.Group();
+  flaskGroup.position.copy(reagent.pos);
+  workshopGroup.add(flaskGroup);
+
+  const { liqMat, glow } = buildFlaskGeometry(flaskGroup, reagent);
+
+  const flaskObj = {
+    reagent,
+    group: flaskGroup,
+    liqMat,
+    glow,
+    socketRingMat,
+    homePos: reagent.pos.clone(),
+    spoutLocal: new THREE.Vector3(0, 0.132, 0),
+    heldBy: null,
+    grabMode: "hold", // "hold" | "toggle"
+    grabAge: 0,
+    releaseGrace: 0,
+    tiltAngle: 0,
+    hoverCauldronTime: 0,
+    pourAccum: 0,
+    addedThisVisit: false,
+    forceAutoPour: 0,
+    hoverFlash: 0
+  };
+  flasks.push(flaskObj);
+
+  vr.registerInteractive(flaskGroup, {
+    label: reagent.name,
+    radius: 0.22,
+    dwell: true,
+    dwellTime: 0.80,
+    onHover: () => {
+      flaskObj.hoverFlash = 0.15;
+    },
+    onActivate: (hand) => {
+      activateFlask(flaskObj, hand || vr.primaryHand);
+    }
+  });
+}
+
+// Curved brass apothecary rails connecting the left 3 and right 3 crystal pedestals
+for (const indices of [[0, 1, 2], [3, 4, 5]]) {
+  const pts = indices.map((idx) => {
+    const p = REAGENTS[idx].pos;
+    return new THREE.Vector3(p.x, p.y - 0.09, p.z);
+  });
+  const curve = new THREE.CatmullRomCurve3(pts);
+  const rail = new THREE.Mesh(new THREE.TubeGeometry(curve, 18, 0.011, 8, false), goldMat);
+  workshopGroup.add(rail);
+}
+
+/* ----------- MASTER DISCOVERY TROPHY ARCH (10 POTION PEDESTALS) ------------ */
+const trophyArchGroup = new THREE.Group();
+trophyArchGroup.position.set(0, 1.66, -1.28);
+workshopGroup.add(trophyArchGroup);
+
+const trophyBottles = [];
+for (let i = 0; i < 10; i++) {
+  const rec = RECIPES[i];
+  const frac = (i / 9) * 2 - 1; // -1..1
+  const tx = frac * 0.78;
+  const ty = Math.cos(frac * Math.PI * 0.46) * 0.24;
+  const tz = -Math.cos(frac * Math.PI * 0.4) * 0.08;
+
+  const slot = new THREE.Group();
+  slot.position.set(tx, ty, tz);
+  trophyArchGroup.add(slot);
+
+  const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.032, 0.014, 12), goldMat);
+  slot.add(pad);
+
+  const bottleMat = new THREE.MeshStandardMaterial({
+    color: discoveredSet.has(rec.num) ? rec.hex : 0x221d33,
+    emissive: discoveredSet.has(rec.num) ? rec.hex : 0x090712,
+    emissiveIntensity: discoveredSet.has(rec.num) ? 1.15 : 0.15,
+    transparent: true,
+    opacity: discoveredSet.has(rec.num) ? 0.95 : 0.26,
+    roughness: 0.18
+  });
+  const bottle = new THREE.Mesh(new THREE.SphereGeometry(0.030, 12, 10), bottleMat);
+  bottle.position.y = 0.036;
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.013, 0.024, 8), bottleMat);
+  neck.position.y = 0.066;
+  const cork = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.010, 0.012, 8), warmWoodMat);
+  cork.position.y = 0.082;
+  cork.visible = discoveredSet.has(rec.num);
+
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture(rec.css),
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  halo.scale.set(0.15, 0.15, 1);
+  halo.position.y = 0.04;
+  halo.visible = discoveredSet.has(rec.num);
+
+  slot.add(bottle, neck, cork, halo);
+  trophyBottles.push({ rec, slot, bottleMat, cork, halo, popAnim: 0 });
+}
+
+const archCurve = new THREE.CatmullRomCurve3(
+  trophyBottles.map((t) => new THREE.Vector3(t.slot.position.x, t.slot.position.y - 0.01, t.slot.position.z))
+);
+trophyArchGroup.add(new THREE.Mesh(new THREE.TubeGeometry(archCurve, 28, 0.010, 8, false), goldMat));
+
+function unlockTrophyBottle(recNum) {
+  const tb = trophyBottles[recNum - 1];
+  if (!tb) return;
+  tb.bottleMat.color.setHex(tb.rec.hex);
+  tb.bottleMat.emissive.setHex(tb.rec.hex);
+  tb.bottleMat.emissiveIntensity = 1.25;
+  tb.bottleMat.opacity = 0.96;
+  tb.cork.visible = true;
+  tb.halo.visible = true;
+  tb.popAnim = 1.0;
+}
+
+/* ------------------ OPEN 3D RECIPE GRIMOIRE & LECTERN ---------------------- */
+const grimoireLectern = new THREE.Group();
+// Angled right-front of workbench with generous vertical clearance under all flasks
+grimoireLectern.position.set(0.50, 0.935, -0.57);
+grimoireLectern.lookAt(0.05, 1.50, 0.0);
+workshopGroup.add(grimoireLectern);
+
+const lecternPost = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.052, 0.13, 10), darkWoodMat);
+lecternPost.position.set(0, -0.06, -0.05);
+lecternPost.rotation.x = 0.55;
+grimoireLectern.add(lecternPost);
+
+const bookCover = new THREE.Mesh(
+  new THREE.BoxGeometry(0.48, 0.31, 0.022),
+  new THREE.MeshStandardMaterial({ color: 0x3a182e, roughness: 0.65, metalness: 0.15 })
+);
+bookCover.position.z = -0.013;
+grimoireLectern.add(bookCover);
+
+const bookSpine = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.315, 10), goldMat);
+bookSpine.position.z = -0.002;
+grimoireLectern.add(bookSpine);
+
+// Corner gold clasps on Grimoire
+for (const cx of [-0.23, 0.23]) {
+  for (const cy of [-0.145, 0.145]) {
+    const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.028, 0.028), goldMat);
+    clasp.position.set(cx, cy, -0.01);
+    grimoireLectern.add(clasp);
+  }
+}
+
+const grimoireCanvas = document.createElement("canvas");
+grimoireCanvas.width = 1024;
+grimoireCanvas.height = 660;
+const grimoireCtx = grimoireCanvas.getContext("2d");
+const grimoireTex = new THREE.CanvasTexture(grimoireCanvas);
+grimoireTex.colorSpace = THREE.SRGBColorSpace;
+grimoireTex.anisotropy = 4;
+
+const grimoirePages = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.455, 0.292),
+  new THREE.MeshBasicMaterial({ map: grimoireTex, toneMapped: false })
+);
+grimoirePages.position.z = 0.002;
+grimoireLectern.add(grimoirePages);
+
+// Wax-Seal "NEW ORDER" Button below Grimoire
+const rerollSealGroup = new THREE.Group();
+rerollSealGroup.position.set(0, -0.182, 0.02);
+grimoireLectern.add(rerollSealGroup);
+
+const waxSealMesh = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.034, 0.038, 0.014, 16),
+  new THREE.MeshStandardMaterial({ color: 0xd92648, emissive: 0x6b0b1e, emissiveIntensity: 0.55, roughness: 0.35 })
+);
+waxSealMesh.rotation.x = Math.PI / 2;
+rerollSealGroup.add(waxSealMesh);
+
+const rerollBadge = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: makeBadgeTexture("📜 NEXT ORDER", "#ff8fa3"),
+    transparent: true,
+    depthWrite: false
+  })
+);
+rerollBadge.scale.set(0.175, 0.050, 1);
+rerollBadge.position.set(0.125, 0, 0.01);
+rerollSealGroup.add(rerollBadge);
+
+function redrawGrimoire() {
+  const g = grimoireCtx;
+  const W = 1024, H = 660;
+  g.clearRect(0, 0, W, H);
+
+  // Parchment double-page spread
+  const grdL = g.createLinearGradient(0, 0, W * 0.5, 0);
+  grdL.addColorStop(0, "#f5e4c3");
+  grdL.addColorStop(0.92, "#ebd4aa");
+  grdL.addColorStop(1, "#c8aa78");
+  g.fillStyle = grdL;
+  roundRectPath(g, 8, 8, W * 0.5 - 10, H - 16, 14);
+  g.fill();
+
+  const grdR = g.createLinearGradient(W * 0.5, 0, W, 0);
+  grdR.addColorStop(0, "#c8aa78");
+  grdR.addColorStop(0.08, "#ebd4aa");
+  grdR.addColorStop(1, "#f5e4c3");
+  g.fillStyle = grdR;
+  roundRectPath(g, W * 0.5 + 2, 8, W * 0.5 - 10, H - 16, 14);
+  g.fill();
+
+  // Ornate inner borders
+  g.strokeStyle = "#8a5a2b";
+  g.lineWidth = 3;
+  roundRectPath(g, 22, 22, W * 0.5 - 38, H - 44, 10);
+  g.stroke();
+  roundRectPath(g, W * 0.5 + 16, 22, W * 0.5 - 38, H - 44, 10);
+  g.stroke();
+
+  // ---------------- LEFT PAGE: ACTIVE ROYAL ORDER ----------------
+  const cxL = W * 0.25;
+  const rank = getRankInfo();
+
+  g.fillStyle = "#5c2244";
+  g.font = "900 24px Georgia, 'Segoe UI', serif";
+  g.textAlign = "center";
+  g.fillText(`👑 ROYAL ORDER #${ordersFulfilled + 1}`, cxL, 62);
+
+  if (activeOrder) {
+    g.fillStyle = "#7a4921";
+    g.font = "700 19px 'Segoe UI', sans-serif";
+    g.fillText(`Patron: ${activeOrder.patron}`, cxL, 92);
+
+    // Potion Title Banner
+    roundRectPath(g, 38, 110, W * 0.5 - 70, 68, 14);
+    g.fillStyle = "#24112e";
+    g.fill();
+    g.strokeStyle = activeOrder.css;
+    g.lineWidth = 3.5;
+    g.stroke();
+
+    g.fillStyle = activeOrder.css;
+    g.font = "900 28px Georgia, 'Segoe UI', serif";
+    g.fillText(activeOrder.name, cxL, 153);
+
+    g.fillStyle = "#4d2f18";
+    g.font = "italic 600 18px Georgia, serif";
+    g.fillText(`"${activeOrder.lore}"`, cxL, 206);
+
+    // Symbolic Ingredient Formula Pills!
+    g.fillStyle = "#3b1728";
+    g.font = "900 21px 'Segoe UI', sans-serif";
+    g.fillText("BREW FORMULA (POUR + STIR):", cxL, 246);
+
+    const nIng = activeOrder.ings.length;
+    const pillW = nIng >= 4 ? 102 : nIng === 3 ? 126 : 158;
+    const gap = nIng >= 4 ? 8 : 14;
+    const totalW = nIng * pillW + (nIng - 1) * gap;
+    let startX = cxL - totalW * 0.5;
+
+    for (let i = 0; i < nIng; i++) {
+      const rg = REAGENT_BY_ID[activeOrder.ings[i]];
+      const inPot = cauldronState.ingredients.includes(rg.id);
+      const px = startX + i * (pillW + gap);
+      roundRectPath(g, px, 264, pillW, 64, 14);
+      g.fillStyle = inPot ? "#193824" : "#261530";
+      g.fill();
+      g.lineWidth = 3.5;
+      g.strokeStyle = inPot ? "#38ef7d" : rg.css;
+      g.stroke();
+
+      g.fillStyle = "#ffffff";
+      g.font = nIng >= 4 ? "800 19px 'Segoe UI', sans-serif" : "800 22px 'Segoe UI', sans-serif";
+      g.fillText(rg.short, px + pillW * 0.5, 293);
+
+      g.fillStyle = inPot ? "#4cff9a" : "#ffd980";
+      g.font = "700 14px 'Segoe UI', sans-serif";
+      g.fillText(inPot ? "✓ IN POT" : "POUR IN", px + pillW * 0.5, 316);
+    }
+
+    // Current Cauldron Status Box
+    roundRectPath(g, 38, 352, W * 0.5 - 70, 122, 14);
+    g.fillStyle = "rgba(38, 20, 48, 0.12)";
+    g.fill();
+    g.strokeStyle = "#9b6b3e";
+    g.lineWidth = 2;
+    g.stroke();
+
+    g.fillStyle = "#3a1d12";
+    g.font = "800 20px 'Segoe UI', sans-serif";
+    g.fillText("CURRENT CAULDRON BREW:", cxL, 382);
+
+    if (cauldronState.ingredients.length === 0) {
+      g.fillStyle = "#7a5330";
+      g.font = "600 20px 'Segoe UI', sans-serif";
+      g.fillText("Empty Spring Water — Pour Reagents!", cxL, 420);
+    } else {
+      const brewStr = cauldronState.ingredients.map((id) => REAGENT_BY_ID[id].short).join("  +  ");
+      g.fillStyle = "#1f0e29";
+      g.font = "900 23px 'Segoe UI', sans-serif";
+      g.fillText(brewStr, cxL, 418);
+
+      g.fillStyle = cauldronState.ingredients.length >= 2 ? "#70179c" : "#8c4a19";
+      g.font = "800 18px 'Segoe UI', sans-serif";
+      g.fillText(
+        cauldronState.ingredients.length >= 2
+          ? "🌀 Ready! Swirl Hand or Tap Ladle to Stir!"
+          : "Add at least 1 more reagent...",
+        cxL,
+        452
+      );
+    }
+
+    // Reward & Rank Footer
+    const streakBonus = streak * 35;
+    roundRectPath(g, 38, 494, W * 0.5 - 70, 126, 14);
+    g.fillStyle = "#25142d";
+    g.fill();
+
+    g.fillStyle = "#ffd659";
+    g.font = "900 24px 'Segoe UI', sans-serif";
+    g.fillText(
+      `Reward: 💰 +${activeOrder.gold + streakBonus} Gold` + (streak > 0 ? ` (🔥x${streak + 1})` : ""),
+      cxL,
+      532
+    );
+    g.fillStyle = "#e3b8ff";
+    g.font = "800 20px 'Segoe UI', sans-serif";
+    g.fillText(`Rank: ${rank.title}`, cxL, 568);
+    g.fillStyle = "#b5d8ff";
+    g.font = "700 18px 'Segoe UI', sans-serif";
+    g.fillText(`Treasury: ${gold}G  •  Best: ${bestGold}G`, cxL, 599);
+  }
+
+  // ---------------- RIGHT PAGE: 10 SECRET RECIPES CODEX ----------------
+  const cxR = W * 0.75;
+  g.fillStyle = "#4b193d";
+  g.font = "900 24px Georgia, 'Segoe UI', serif";
+  g.textAlign = "center";
+  g.fillText(`📖 ARCANE CODEX (${discoveredSet.size} / 10)`, cxR, 60);
+
+  g.fillStyle = "#6e421e";
+  g.font = "700 17px 'Segoe UI', sans-serif";
+  g.fillText("Experiment freely or fulfill orders to unlock all 10!", cxR, 88);
+
+  const rowStartY = 112;
+  const rowH = 51;
+  for (let i = 0; i < 10; i++) {
+    const rec = RECIPES[i];
+    const known = discoveredSet.has(rec.num);
+    const ry = rowStartY + i * rowH;
+    const isTarget = activeOrder && activeOrder.num === rec.num;
+
+    roundRectPath(g, W * 0.5 + 30, ry, W * 0.5 - 66, 44, 10);
+    g.fillStyle = known ? "#261630" : isTarget ? "rgba(115, 42, 140, 0.18)" : "rgba(70, 42, 20, 0.10)";
+    g.fill();
+    if (isTarget) {
+      g.strokeStyle = "#b53dff";
+      g.lineWidth = 2.5;
+      g.stroke();
+    }
+
+    g.textAlign = "left";
+    if (known) {
+      g.fillStyle = rec.css;
+      g.font = "800 20px 'Segoe UI', sans-serif";
+      g.fillText(`${rec.num}. ${rec.name}`, W * 0.5 + 44, ry + 29);
+
+      g.textAlign = "right";
+      const syms = rec.ings.map((id) => REAGENT_BY_ID[id].sym).join(" ");
+      g.fillStyle = "#fff3cc";
+      g.font = "800 20px 'Segoe UI', sans-serif";
+      g.fillText(`${syms} ✓`, W - 48, ry + 29);
+    } else {
+      g.fillStyle = "#5b3a20";
+      g.font = "800 19px 'Segoe UI', sans-serif";
+      const mysteryTitle = `${rec.num}. ??? (${rec.ings.length} Reagents)`;
+      g.fillText(mysteryTitle, W * 0.5 + 44, ry + 29);
+
+      g.textAlign = "right";
+      g.fillStyle = "#7d2960";
+      g.font = "800 18px 'Segoe UI', sans-serif";
+      g.fillText(rec.codexClue, W - 48, ry + 29);
+    }
+  }
+
+  grimoireTex.needsUpdate = true;
+}
+
+/* --------------------- POURING STREAM & DROPLETS POOL ---------------------- */
+const droplets = [];
+const dropGeo = new THREE.SphereGeometry(0.015, 8, 6);
+for (let i = 0; i < 38; i++) {
+  const dm = new THREE.Mesh(
+    dropGeo,
+    new THREE.MeshBasicMaterial({ color: 0xffffff })
+  );
+  dm.visible = false;
+  dm.scale.set(0.9, 1.7, 0.9);
+  workshopGroup.add(dm);
+  droplets.push({
+    mesh: dm,
+    vel: new THREE.Vector3(),
+    active: false,
+    hex: 0xffffff
+  });
+}
+let dropCursor = 0;
+
+function spawnPourDroplet(worldPos, hex) {
+  const d = droplets[dropCursor];
+  dropCursor = (dropCursor + 1) % droplets.length;
+  d.active = true;
+  d.hex = hex;
+  d.mesh.visible = true;
+  d.mesh.material.color.setHex(hex);
+  d.mesh.position.set(
+    worldPos.x + (Math.random() - 0.5) * 0.018,
+    worldPos.y,
+    worldPos.z + (Math.random() - 0.5) * 0.018
+  );
+  d.vel.set((Math.random() - 0.5) * 0.14, -0.45 - Math.random() * 0.35, (Math.random() - 0.5) * 0.14);
+}
+
+// Translucent continuous glowing liquid ribbon connecting tilted spout to cauldron
+const streamRibbonMat = new THREE.MeshBasicMaterial({
+  color: 0xffffff,
+  transparent: true,
+  opacity: 0.72,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false
+});
+const streamRibbon = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.015, 1, 10), streamRibbonMat);
+streamRibbon.visible = false;
+workshopGroup.add(streamRibbon);
+
+/* ------------------------ CAULDRON & BREWING STATE ------------------------- */
+const cauldronState = {
+  ingredients: [], // array of unique reagent IDs e.g. ["R", "Y"]
+  currentColor: new THREE.Color(0x3578a8),
+  targetColor: new THREE.Color(0x3578a8),
+  stirProgress: 0,
+  autoStirTimer: 0,
+  vortexSpeed: 0.7,
+  lastSwirlAngle: null,
+  lastPourSfx: 0,
+  lastBubbleSfx: 0,
+  brewingLock: 0
+};
+
+function computeBrewColor(extraReagent = null, extraWeight = 0) {
+  const ids = cauldronState.ingredients;
+  if (ids.length === 0 && (!extraReagent || extraWeight <= 0.02)) {
+    return new THREE.Color(0x3578a8);
+  }
+  let r = 0, g = 0, b = 0, total = 0;
+  const tmp = new THREE.Color();
+  for (const id of ids) {
+    tmp.setHex(REAGENT_BY_ID[id].hex);
+    r += tmp.r;
+    g += tmp.g;
+    b += tmp.b;
+    total += 1;
+  }
+  if (extraReagent && extraWeight > 0.02) {
+    tmp.setHex(extraReagent.hex);
+    r += tmp.r * extraWeight;
+    g += tmp.g * extraWeight;
+    b += tmp.b * extraWeight;
+    total += extraWeight;
+  }
+  r /= Math.max(0.01, total);
+  g /= Math.max(0.01, total);
+  b /= Math.max(0.01, total);
+
+  // Boost jewel vibrancy so mixed potions never look muddy
+  const maxC = Math.max(r, g, b, 0.05);
+  const boost = Math.min(1.35, 1.0 / maxC);
+  return new THREE.Color(
+    Math.min(1, r * boost),
+    Math.min(1, g * boost),
+    Math.min(1, b * boost)
+  );
+}
+
+function pickNextOrder(avoidCurrent = false) {
+  const rank = getRankInfo();
+  const maxTier = Math.max(rank.maxTier, discoveredSet.size >= 6 ? 2 : 1, discoveredSet.size >= 9 ? 3 : 1);
+  let pool = RECIPES.filter((r) => r.tier <= maxTier);
+  if (avoidCurrent && activeOrder && pool.length > 1) {
+    pool = pool.filter((r) => r.num !== activeOrder.num);
+  } else if (lastOrderNum && pool.length > 1) {
+    pool = pool.filter((r) => r.num !== lastOrderNum);
+  }
+
+  // Prioritize undiscovered recipes 70% of the time so Royal Orders guide full 10/10 discovery!
+  const undiscovered = pool.filter((r) => !discoveredSet.has(r.num));
+  if (undiscovered.length > 0 && Math.random() < 0.72) {
+    activeOrder = undiscovered[Math.floor(Math.random() * undiscovered.length)];
+  } else {
+    activeOrder = pool[Math.floor(Math.random() * pool.length)];
+  }
+  lastOrderNum = activeOrder.num;
+  redrawGrimoire();
+}
+
+/* --------------------- INTERACTIVE CAULDRON, LADLE, VALVE ------------------ */
+function getActiveHeldFlask() {
+  return flasks.find((f) => f.heldBy !== null) || null;
+}
+
+function releaseFlask(flask, silent = false) {
+  if (!flask) return;
+  if (flask.heldBy && flask.heldBy.held === flask) {
+    flask.heldBy.held = null;
+  }
+  flask.heldBy = null;
+  flask.grabAge = 0;
+  flask.releaseGrace = 0;
+  flask.hoverCauldronTime = 0;
+  flask.pourAccum = 0;
+  flask.addedThisVisit = false;
+  flask.forceAutoPour = 0;
+  if (!silent) vr.sfx.release();
+}
+
+function activateFlask(flask, hand) {
+  if (cauldronState.brewingLock > 0) return;
+
+  // Clicking/activating the same toggle-held flask puts it back on its crystal socket
+  if (flask.heldBy === hand && flask.grabMode === "toggle" && flask.grabAge > 0.25) {
+    releaseFlask(flask);
+    return;
+  }
+
+  // Release any other flask held by this hand
+  for (const other of flasks) {
+    if (other !== flask && other.heldBy === hand) {
+      releaseFlask(other, true);
+    }
+  }
+
+  flask.heldBy = hand;
+  hand.held = flask;
+  // If activated via Gaze-Dwell (!hand.action), use toggle mode so it stays held hands-free!
+  flask.grabMode = hand.action ? "hold" : "toggle";
+  flask.grabAge = 0;
+  flask.releaseGrace = 0;
+  flask.hoverCauldronTime = 0;
+  flask.pourAccum = 0;
+  flask.addedThisVisit = false;
+  flask.forceAutoPour = 0;
+
+  vr.sfx.grab();
+  vr.vibrate(25);
+  vr.toast(`${flask.reagent.sym} ${flask.reagent.name.toUpperCase()}`, flask.reagent.css, 1.25);
+}
+
+function cleanseCauldron(isManual = true) {
+  if (cauldronState.ingredients.length === 0 && isManual) {
+    vr.sfx.click();
+    vr.toast("CAULDRON IS ALREADY PURE 💧", "#55f2ff", 1.1);
+    return;
+  }
+  cauldronState.ingredients = [];
+  cauldronState.stirProgress = 0;
+  cauldronState.autoStirTimer = 0;
+  cauldronState.targetColor.setHex(0x3578a8);
+  for (const f of flasks) {
+    f.pourAccum = 0;
+    f.addedThisVisit = false;
+  }
+  refreshPotChips();
+  redrawGrimoire();
+
+  const splashPos = new THREE.Vector3(CAULDRON_POS.x, TABLE_Y + 0.30, CAULDRON_POS.z);
+  vr.particles.emit({
+    pos: splashPos,
+    count: 28,
+    color: 0x55f2ff,
+    speed: 2.6,
+    spread: 0.9,
+    life: 0.65,
+    gravity: 2.2
+  });
+  spawnCauldronRipple(0, 0, 0x55f2ff);
+  if (isManual) {
+    vr.sfx.swim();
+    vr.vibrate(30);
+    vr.toast("CAULDRON CLEANSED! 💧", "#55f2ff", 1.3);
+  }
+}
+
+function triggerAutoStir() {
+  if (cauldronState.brewingLock > 0) return;
+  if (cauldronState.ingredients.length < 2) {
+    vr.sfx.error();
+    vr.toast(
+      cauldronState.ingredients.length === 0
+        ? "POUR AT LEAST 2 REAGENTS FIRST!"
+        : "ADD 1 MORE REAGENT BEFORE STIRRING!",
+      "#ffd166",
+      1.4
+    );
+    return;
+  }
+  cauldronState.autoStirTimer = 1.08;
+  vr.sfx.bubble();
+  vr.vibrate(25);
+}
+
+// Register Cleanse Valve Crystal
+vr.registerInteractive(cleanseGroup, {
+  label: "Cleanse Cauldron",
+  radius: 0.20,
+  dwell: true,
+  dwellTime: 0.85,
+  onActivate: () => cleanseCauldron(true)
+});
+
+// Register Wooden Stirring Ladle
+vr.registerInteractive(ladleGroup, {
+  label: "Stir Cauldron",
+  radius: 0.21,
+  dwell: true,
+  dwellTime: 0.80,
+  onActivate: () => {
+    const held = getActiveHeldFlask();
+    if (held) {
+      // Pour held flask first if user tapped ladle while holding a reagent
+      held.forceAutoPour = 1.05;
+      vr.sfx.pour();
+    } else {
+      triggerAutoStir();
+    }
+  }
+});
+
+// Register Cauldron Rim for effortless Gaze-VR Pouring & Stirring
+const cauldronHitTarget = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.25, 0.25, 0.22, 16),
+  new THREE.MeshBasicMaterial({ visible: false })
+);
+cauldronHitTarget.position.y = 0.24;
+cauldronGroup.add(cauldronHitTarget);
+
+vr.registerInteractive(cauldronHitTarget, {
+  label: "Cauldron",
+  radius: 0.24,
+  dwell: true,
+  dwellTime: 0.78,
+  onActivate: () => {
+    const held = getActiveHeldFlask();
+    if (held) {
+      held.forceAutoPour = 1.05;
+    } else if (cauldronState.ingredients.length >= 2) {
+      triggerAutoStir();
+    } else {
+      vr.toast("GRAB A REAGENT FLASK TO POUR!", "#d580ff", 1.3);
+    }
+  }
+});
+
+// Register Reroll Order Wax Seal
+vr.registerInteractive(rerollSealGroup, {
+  label: "Next Royal Order",
+  radius: 0.12,
+  dwell: true,
+  dwellTime: 0.95,
+  onActivate: () => {
+    vr.sfx.click();
+    streak = 0;
+    pickNextOrder(true);
+    vr.toast(`NEW ORDER: ${activeOrder.name.toUpperCase()}`, activeOrder.css, 1.5);
+  }
+});
+
+/* ---------------- 10 CUSTOM MAGICAL REACTION VISUAL EFFECTS ---------------- */
+const activeEffects = [];
+let levitationTimer = 0;
+let invisibilityTimer = 0;
+let sunshineTimer = 0;
+
+function spawnMagicalReaction(recipe) {
+  const origin = new THREE.Vector3(CAULDRON_POS.x, TABLE_Y + 0.30, CAULDRON_POS.z);
+
+  // Flying Delivered / Bottled Elixir Orb ascending from Cauldron!
+  const bottleFly = new THREE.Group();
+  bottleFly.position.copy(origin);
+  const bBody = new THREE.Mesh(
+    new THREE.SphereGeometry(0.062, 14, 12),
+    new THREE.MeshStandardMaterial({
+      color: recipe.hex,
+      emissive: recipe.hex,
+      emissiveIntensity: 1.3,
+      roughness: 0.12
+    })
+  );
+  const bRing = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.008, 8, 20), goldMat);
+  const bGlow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture(recipe.css),
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  bGlow.scale.set(0.38, 0.38, 1);
+  bottleFly.add(bBody, bRing, bGlow);
+  workshopGroup.add(bottleFly);
+
+  activeEffects.push({
+    life: 2.0,
+    maxLife: 2.0,
+    update(dt, elapsed) {
+      bottleFly.position.y = origin.y + 0.16 + Math.sin(Math.min(1, elapsed * 0.7) * Math.PI * 0.5) * 0.65;
+      bottleFly.rotation.y += dt * 4.2;
+      bRing.rotation.x += dt * 3.5;
+      if (elapsed > 1.5) {
+        const s = Math.max(0.01, (2.0 - elapsed) * 2.0);
+        bottleFly.scale.setScalar(s);
+      }
+    },
+    dispose() {
+      workshopGroup.remove(bottleFly);
+    }
+  });
+
+  // Recipe-specific signature 3D spectacle!
+  switch (recipe.num) {
+    case 1: {
+      // 1. Dragonbreath Elixir: Swirling Dragonflame Pillar
+      vr.sfx.fireball();
+      activeEffects.push({
+        life: 2.1,
+        maxLife: 2.1,
+        acc: 0,
+        update(dt, elapsed) {
+          this.acc += dt;
+          if (this.acc > 0.045) {
+            this.acc = 0;
+            const a = elapsed * 12;
+            const p = new THREE.Vector3(
+              origin.x + Math.cos(a) * 0.16,
+              origin.y + (elapsed % 0.7) * 1.6,
+              origin.z + Math.sin(a) * 0.16
+            );
+            vr.particles.emit({
+              pos: p,
+              count: 8,
+              color: Math.random() < 0.5 ? 0xff3b1d : 0xffbe0b,
+              speed: 2.8,
+              spread: 0.55,
+              life: 0.55,
+              gravity: -1.8
+            });
+          }
+        },
+        dispose() {}
+      });
+      break;
+    }
+
+    case 2: {
+      // 2. Starlight Invisibility: Phantom Glass Shimmer + Orbiting Silver Stars
+      vr.sfx.spooky();
+      invisibilityTimer = 3.4;
+      const starGroup = new THREE.Group();
+      starGroup.position.copy(origin);
+      workshopGroup.add(starGroup);
+      const stars = [];
+      for (let i = 0; i < 10; i++) {
+        const st = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.028, 0),
+          new THREE.MeshBasicMaterial({ color: i % 2 ? 0xd8b4ff : 0xa8e0ff })
+        );
+        starGroup.add(st);
+        stars.push(st);
+      }
+      activeEffects.push({
+        life: 2.8,
+        maxLife: 2.8,
+        update(dt, elapsed) {
+          stars.forEach((st, idx) => {
+            const a = elapsed * 3.2 + (idx / 10) * Math.PI * 2;
+            const r = 0.24 + Math.sin(elapsed * 2 + idx) * 0.14;
+            st.position.set(Math.cos(a) * r, 0.12 + (idx % 4) * 0.18 + elapsed * 0.18, Math.sin(a) * r);
+            st.rotation.y += dt * 5;
+          });
+        },
+        dispose() {
+          workshopGroup.remove(starGroup);
+        }
+      });
+      break;
+    }
+
+    case 3: {
+      // 3. Frostfire Bomb: Funny Mini Fireworks Burst! (6 whistling & popping rockets!)
+      const rockets = [];
+      const rocketGroup = new THREE.Group();
+      workshopGroup.add(rocketGroup);
+      for (let i = 0; i < 6; i++) {
+        const col = i % 2 === 0 ? 0xff2a55 : 0x55f2ff;
+        const rk = new THREE.Mesh(
+          new THREE.ConeGeometry(0.02, 0.065, 6),
+          new THREE.MeshBasicMaterial({ color: col })
+        );
+        rk.visible = false;
+        rocketGroup.add(rk);
+        rockets.push({
+          mesh: rk,
+          col,
+          delay: i * 0.18,
+          launched: false,
+          exploded: false,
+          pos: origin.clone(),
+          vel: new THREE.Vector3((Math.random() - 0.5) * 0.9, 2.2 + Math.random() * 0.7, (Math.random() - 0.5) * 0.8),
+          fuse: 0.42 + Math.random() * 0.18
+        });
+      }
+      activeEffects.push({
+        life: 2.4,
+        maxLife: 2.4,
+        update(dt, elapsed) {
+          for (const r of rockets) {
+            if (elapsed < r.delay || r.exploded) continue;
+            if (!r.launched) {
+              r.launched = true;
+              r.mesh.visible = true;
+              vr.sfx.tone(540 + Math.random() * 180, 0.18, "sine", 0.08, 2.1);
+            }
+            r.pos.addScaledVector(r.vel, dt);
+            r.mesh.position.copy(r.pos);
+            vr.particles.emit({ pos: r.pos, count: 2, color: r.col, speed: 0.6, spread: 0.3, life: 0.22, gravity: 1.5 });
+            r.fuse -= dt;
+            if (r.fuse <= 0) {
+              r.exploded = true;
+              r.mesh.visible = false;
+              vr.sfx.explosion();
+              vr.sfx.tone(1120 + Math.random() * 400, 0.12, "triangle", 0.09, 1.4);
+              vr.particles.emit({
+                pos: r.pos,
+                count: 28,
+                color: r.col,
+                speed: 3.8,
+                spread: 1.2,
+                life: 0.75,
+                gravity: 2.4
+              });
+              vr.particles.emit({
+                pos: r.pos,
+                count: 14,
+                color: r.col === 0xff2a55 ? 0x55f2ff : 0xffbe0b,
+                speed: 2.6,
+                spread: 1.0,
+                life: 0.6,
+                gravity: 2.0
+              });
+            }
+          }
+        },
+        dispose() {
+          workshopGroup.remove(rocketGroup);
+        }
+      });
+      break;
+    }
+
+    case 4: {
+      // 4. Forest Vitality: Spiraling Emerald Healing Leaves & Blossoms
+      vr.sfx.powerup();
+      const vineGrp = new THREE.Group();
+      vineGrp.position.copy(origin);
+      workshopGroup.add(vineGrp);
+      const leaves = [];
+      for (let i = 0; i < 12; i++) {
+        const lf = new THREE.Mesh(
+          new THREE.SphereGeometry(0.032, 8, 6),
+          new THREE.MeshBasicMaterial({ color: i % 3 === 0 ? 0x55f2ff : 0x2ce676 })
+        );
+        lf.scale.set(1.6, 0.35, 0.8);
+        vineGrp.add(lf);
+        leaves.push(lf);
+      }
+      activeEffects.push({
+        life: 2.3,
+        maxLife: 2.3,
+        update(dt, elapsed) {
+          leaves.forEach((lf, i) => {
+            const f = i / 12;
+            const a = elapsed * 4.0 + f * Math.PI * 4;
+            const rad = 0.24 + Math.sin(elapsed * 3 + i) * 0.06;
+            lf.position.set(Math.cos(a) * rad, f * 0.9 * Math.min(1, elapsed * 1.4), Math.sin(a) * rad);
+            lf.rotation.y = -a;
+          });
+          if (Math.random() < 0.45) {
+            vr.particles.emit({ pos: origin, count: 4, color: 0x28e070, speed: 2.0, spread: 0.9, life: 0.7, gravity: -0.8 });
+          }
+        },
+        dispose() {
+          workshopGroup.remove(vineGrp);
+        }
+      });
+      break;
+    }
+
+    case 5: {
+      // 5. Liquid Sunshine: Radiant Golden Sun Orb + Rotating Sunbeams
+      vr.sfx.shield();
+      sunshineTimer = 2.8;
+      const sunGrp = new THREE.Group();
+      sunGrp.position.set(origin.x, origin.y + 0.55, origin.z);
+      workshopGroup.add(sunGrp);
+
+      const sunCore = new THREE.Mesh(
+        new THREE.SphereGeometry(0.11, 16, 12),
+        new THREE.MeshBasicMaterial({ color: 0xfff3a1 })
+      );
+      sunGrp.add(sunCore);
+
+      for (let i = 0; i < 8; i++) {
+        const ray = new THREE.Mesh(
+          new THREE.ConeGeometry(0.06, 0.85, 8, 1, true),
+          new THREE.MeshBasicMaterial({
+            color: 0xffd24d,
+            transparent: true,
+            opacity: 0.28,
+            blending: THREE.AdditiveBlending,
+            side: THREE.DoubleSide,
+            depthWrite: false
+          })
+        );
+        const a = (i / 8) * Math.PI * 2;
+        ray.rotation.z = a + Math.PI * 0.5;
+        ray.position.set(Math.cos(a) * 0.42, Math.sin(a) * 0.42, 0);
+        sunGrp.add(ray);
+      }
+
+      activeEffects.push({
+        life: 2.6,
+        maxLife: 2.6,
+        update(dt, elapsed) {
+          sunGrp.rotation.z += dt * 1.4;
+          sunGrp.rotation.y += dt * 0.9;
+          const s = elapsed < 0.35 ? elapsed / 0.35 : elapsed > 2.1 ? (2.6 - elapsed) / 0.5 : 1;
+          sunGrp.scale.setScalar(Math.max(0.01, s));
+        },
+        dispose() {
+          workshopGroup.remove(sunGrp);
+        }
+      });
+      break;
+    }
+
+    case 6: {
+      // 6. Shadow Venom: Crackling Neon-Green & Violet Arcane Lightning Arcs
+      vr.sfx.lightning();
+      const boltGrp = new THREE.Group();
+      boltGrp.position.copy(origin);
+      workshopGroup.add(boltGrp);
+      const bolts = [];
+      for (let b = 0; b < 5; b++) {
+        const pts = new Float32Array(7 * 3);
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(pts, 3));
+        const line = new THREE.Line(
+          geo,
+          new THREE.LineBasicMaterial({ color: b % 2 === 0 ? 0x39ff14 : 0xc76bff })
+        );
+        boltGrp.add(line);
+        bolts.push({ line, pts });
+      }
+      activeEffects.push({
+        life: 2.0,
+        maxLife: 2.0,
+        sfxAcc: 0,
+        update(dt) {
+          this.sfxAcc += dt;
+          if (this.sfxAcc > 0.45) {
+            this.sfxAcc = 0;
+            vr.sfx.lightning();
+          }
+          bolts.forEach((b, idx) => {
+            const ang = (idx / 5) * Math.PI * 2 + Math.random() * 0.6;
+            for (let s = 0; s < 7; s++) {
+              const f = s / 6;
+              b.pts[s * 3] = Math.cos(ang) * f * 0.48 + (s > 0 ? (Math.random() - 0.5) * 0.11 : 0);
+              b.pts[s * 3 + 1] = f * 0.75 + (s > 0 ? (Math.random() - 0.5) * 0.09 : 0);
+              b.pts[s * 3 + 2] = Math.sin(ang) * f * 0.48 + (s > 0 ? (Math.random() - 0.5) * 0.11 : 0);
+            }
+            b.line.geometry.attributes.position.needsUpdate = true;
+          });
+        },
+        dispose() {
+          workshopGroup.remove(boltGrp);
+        }
+      });
+      break;
+    }
+
+    case 7: {
+      // 7. Phoenix Resurrection: Rising 3D Flapping Firebird Crest!
+      vr.sfx.fireball();
+      vr.sfx.powerup();
+      const bird = new THREE.Group();
+      bird.position.copy(origin);
+      workshopGroup.add(bird);
+
+      const fireMat = new THREE.MeshBasicMaterial({ color: 0xffae19 });
+      const wingMat = new THREE.MeshBasicMaterial({
+        color: 0xff3366,
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide
+      });
+      const body = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.24, 8), fireMat);
+      body.rotation.x = Math.PI * 0.12;
+      bird.add(body);
+
+      const wings = [];
+      for (const side of [-1, 1]) {
+        const wPivot = new THREE.Group();
+        const wMesh = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.46, 5), wingMat);
+        wMesh.rotation.z = -side * Math.PI * 0.44;
+        wMesh.scale.set(1, 1, 0.22);
+        wMesh.position.x = side * 0.20;
+        wPivot.add(wMesh);
+        bird.add(wPivot);
+        wings.push({ wPivot, side });
+      }
+
+      activeEffects.push({
+        life: 2.6,
+        maxLife: 2.6,
+        update(dt, elapsed) {
+          bird.position.y = origin.y + 0.18 + elapsed * 0.62;
+          bird.rotation.y = Math.sin(elapsed * 2.2) * 0.35;
+          const flap = Math.sin(elapsed * 11) * 0.55;
+          for (const w of wings) w.wPivot.rotation.z = w.side * flap;
+          if (Math.random() < 0.7) {
+            vr.particles.emit({
+              pos: bird.position,
+              count: 5,
+              color: Math.random() < 0.5 ? 0xffbe0b : 0xd04cff,
+              speed: 2.1,
+              spread: 0.9,
+              life: 0.65,
+              gravity: 1.2
+            });
+          }
+        },
+        dispose() {
+          workshopGroup.remove(bird);
+        }
+      });
+      break;
+    }
+
+    case 8: {
+      // 8. Glacier Armor: Ring of 8 Translucent 3D Ice Crystal Spires that erupt & shatter!
+      vr.sfx.shield();
+      const iceGrp = new THREE.Group();
+      iceGrp.position.set(CAULDRON_POS.x, TABLE_Y + 0.05, CAULDRON_POS.z);
+      workshopGroup.add(iceGrp);
+      const iceMat = new THREE.MeshStandardMaterial({
+        color: 0x70f5ff,
+        emissive: 0x1bb8e0,
+        emissiveIntensity: 0.9,
+        transparent: true,
+        opacity: 0.78,
+        roughness: 0.08
+      });
+      const spires = [];
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const sp = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.42, 6), iceMat);
+        sp.position.set(Math.cos(a) * 0.34, 0.16, Math.sin(a) * 0.34);
+        sp.rotation.z = -Math.cos(a) * 0.28;
+        sp.rotation.x = Math.sin(a) * 0.28;
+        iceGrp.add(sp);
+        spires.push(sp);
+      }
+      activeEffects.push({
+        life: 2.4,
+        maxLife: 2.4,
+        shattered: false,
+        update(dt, elapsed) {
+          const grow = Math.min(1, elapsed / 0.28);
+          iceGrp.scale.set(1, grow, 1);
+          if (elapsed > 2.1 && !this.shattered) {
+            this.shattered = true;
+            vr.sfx.tone(1380, 0.16, "triangle", 0.1, 1.5);
+            for (const sp of spires) {
+              const wp = new THREE.Vector3();
+              sp.getWorldPosition(wp);
+              vr.particles.emit({ pos: wp, count: 10, color: 0x75f7ff, speed: 2.6, spread: 0.9, life: 0.6, gravity: 3.0 });
+            }
+            iceGrp.visible = false;
+          }
+        },
+        dispose() {
+          workshopGroup.remove(iceGrp);
+        }
+      });
+      break;
+    }
+
+    case 9: {
+      // 9. Astral Levitation: Anti-gravity wave lifts workshop props into mid-air!
+      vr.sfx.jump();
+      vr.sfx.spooky();
+      levitationTimer = 5.4;
+
+      const wave = new THREE.Mesh(
+        new THREE.RingGeometry(0.18, 0.28, 32),
+        new THREE.MeshBasicMaterial({
+          color: 0xd580ff,
+          transparent: true,
+          opacity: 0.85,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })
+      );
+      wave.rotation.x = -Math.PI / 2;
+      wave.position.copy(origin);
+      workshopGroup.add(wave);
+
+      activeEffects.push({
+        life: 1.4,
+        maxLife: 1.4,
+        update(dt, elapsed) {
+          const f = elapsed / 1.4;
+          wave.scale.setScalar(1 + f * 7.5);
+          wave.material.opacity = (1 - f) * 0.85;
+        },
+        dispose() {
+          workshopGroup.remove(wave);
+        }
+      });
+      break;
+    }
+
+    case 10: {
+      // 10. Philosopher's Panacea: Rotating Golden Philosopher's Stone & Rainbow Fountains!
+      vr.sfx.powerup();
+      const opus = new THREE.Group();
+      opus.position.set(origin.x, origin.y + 0.54, origin.z);
+      workshopGroup.add(opus);
+
+      const stone = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.10, 0),
+        new THREE.MeshStandardMaterial({
+          color: 0xff2a55,
+          emissive: 0xffae00,
+          emissiveIntensity: 1.35,
+          metalness: 0.5,
+          roughness: 0.1
+        })
+      );
+      const r1 = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.009, 8, 28), goldMat);
+      const r2 = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.008, 8, 28), goldMat);
+      opus.add(stone, r1, r2);
+
+      const rainbowCols = [0xff2a4b, 0x2ea8ff, 0xffc425, 0x28e070];
+      activeEffects.push({
+        life: 3.4,
+        maxLife: 3.4,
+        pAcc: 0,
+        update(dt, elapsed) {
+          stone.rotation.y += dt * 3.0;
+          stone.rotation.x += dt * 1.8;
+          r1.rotation.x += dt * 2.6;
+          r1.rotation.y += dt * 1.4;
+          r2.rotation.y -= dt * 2.4;
+          r2.rotation.z += dt * 1.7;
+          this.pAcc += dt;
+          if (this.pAcc > 0.06) {
+            this.pAcc = 0;
+            const c = rainbowCols[Math.floor(Math.random() * rainbowCols.length)];
+            vr.particles.emit({
+              pos: opus.position,
+              count: 10,
+              color: c,
+              speed: 3.4,
+              spread: 1.2,
+              life: 0.85,
+              gravity: 1.6
+            });
+          }
+        },
+        dispose() {
+          workshopGroup.remove(opus);
+        }
+      });
+      break;
+    }
+  }
+}
+
+/* ------------------------- COMPLETE BREW RESOLUTION ------------------------ */
+function completeBrew() {
+  const key = [...cauldronState.ingredients].sort().join("");
+  const recipe = RECIPE_BY_KEY[key];
+
+  cauldronState.stirProgress = 0;
+  cauldronState.autoStirTimer = 0;
+  cauldronState.brewingLock = 0.65;
+
+  const burstOrigin = new THREE.Vector3(CAULDRON_POS.x, TABLE_Y + 0.30, CAULDRON_POS.z);
+
+  if (!recipe) {
+    // Funny Alchemical Sludge Puff!
+    streak = 0;
+    vr.sfx.explosion();
+    vr.sfx.error();
+    vr.vibrate([40, 30, 50]);
+    vr.particles.emit({
+      pos: burstOrigin,
+      count: 38,
+      color: 0x7c688a,
+      speed: 2.9,
+      spread: 1.15,
+      life: 0.85,
+      gravity: 0.9
+    });
+    vr.particles.emit({
+      pos: burstOrigin,
+      count: 18,
+      color: 0x9b5de5,
+      speed: 2.2,
+      spread: 0.9,
+      life: 0.6,
+      gravity: 1.8
+    });
+    cauldronState.ingredients = [];
+    cauldronState.targetColor.setHex(0x3578a8);
+    refreshPotChips();
+    redrawGrimoire();
+    vr.toast("💨 SLUDGE PUFF! Unstable mix — Cauldron Cleansed!", "#ff8fa3", 2.0);
+    return;
+  }
+
+  // Valid Magical Elixir Brewed!
+  const isNewDiscovery = !discoveredSet.has(recipe.num);
+  if (isNewDiscovery) {
+    discoveredSet.add(recipe.num);
+    saveCodex();
+    unlockTrophyBottle(recipe.num);
+  }
+
+  const matchesOrder = activeOrder && activeOrder.num === recipe.num;
+  let earned = 0;
+
+  if (matchesOrder) {
+    const streakBonus = streak * 35;
+    const discoveryBonus = isNewDiscovery ? 150 : 0;
+    earned = recipe.gold + streakBonus + discoveryBonus;
+    gold += earned;
+    ordersFulfilled++;
+    streak++;
+    updateHighScore();
+    vr.sfx.success();
+    vr.sfx.coin();
+    vr.vibrate([30, 25, 60]);
+
+    vr.toast(
+      isNewDiscovery
+        ? `✨ NEW CODEX #${recipe.num}: ${recipe.name.toUpperCase()}! +${earned}G`
+        : `👑 ORDER FULFILLED: ${recipe.name.toUpperCase()}! +${earned}G`,
+      recipe.css,
+      2.4
+    );
+  } else {
+    // Free-Brew Discovery or Extra Potion Sale!
+    earned = isNewDiscovery ? 180 : 75;
+    gold += earned;
+    updateHighScore();
+    vr.sfx.success();
+    vr.vibrate([25, 25, 45]);
+    vr.toast(
+      isNewDiscovery
+        ? `📖 SECRET DISCOVERED (#${recipe.num}/10): ${recipe.name.toUpperCase()}! +${earned}G`
+        : `⚗️ BREWED ${recipe.name.toUpperCase()}! +${earned}G (Check Order!)`,
+      recipe.css,
+      2.3
+    );
+  }
+
+  vr.particles.emit({
+    pos: burstOrigin,
+    count: 42,
+    color: recipe.hex,
+    speed: 3.6,
+    spread: 1.1,
+    life: 0.9,
+    gravity: 2.0
+  });
+  spawnMagicalReaction(recipe);
+
+  // Empty cauldron cleanly for next potion & advance Royal Order if matched
+  cauldronState.ingredients = [];
+  cauldronState.targetColor.setHex(0x3578a8);
+  refreshPotChips();
+
+  if (matchesOrder) {
+    pickNextOrder(true);
+  } else {
+    redrawGrimoire();
+  }
+}
+
+/* ------------------ INITIALIZE FIRST ORDER & MAIN LOOP --------------------- */
+pickNextOrder(false);
+
+const _tmpVec = new THREE.Vector3();
+const _spoutWorld = new THREE.Vector3();
+const _camDir = new THREE.Vector3();
+const _camPos = new THREE.Vector3();
+const _workTarget = new THREE.Vector3();
+
+function computeHandWorkPos(hand, out) {
+  // Project hand aim ray onto the workbench manipulation plane (z ~ -0.88)
+  // so held flasks & swirling align in true Stereo 3D depth right over the cauldron!
+  const ray = hand.raycaster.ray;
+  let t = 0.88;
+  if (ray.direction.z < -0.18) {
+    t = (-0.88 - ray.origin.z) / ray.direction.z;
+    t = THREE.MathUtils.clamp(t, 0.58, 1.18);
+  }
+  out.copy(ray.origin).addScaledVector(ray.direction, t);
+
+  // If real camera hand is tracked closely, blend slight depth nuance while preserving cauldron alignment
+  if (hand.tracked) {
+    const zBlend = THREE.MathUtils.clamp(hand.worldPos.z - 0.24, -1.14, -0.66);
+    out.z = THREE.MathUtils.lerp(out.z, zBlend, 0.35);
+  }
+  out.x = THREE.MathUtils.clamp(out.x, -0.92, 0.92);
+  out.y = THREE.MathUtils.clamp(out.y, 0.94, 1.72);
+  out.z = THREE.MathUtils.clamp(out.z, -1.16, -0.62);
+  return out;
+}
+
+vr.start((dt, time) => {
+  // Keyboard accessibility shortcuts: C/Backspace = Cleanse, S/Enter = Stir
+  if (vr.keys.KeyC || vr.keys.Backspace) {
+    vr.keys.KeyC = false;
+    vr.keys.Backspace = false;
+    cleanseCauldron(true);
+  }
+  if (vr.keys.KeyS || vr.keys.Enter) {
+    vr.keys.KeyS = false;
+    vr.keys.Enter = false;
+    triggerAutoStir();
+  }
+
+  if (cauldronState.brewingLock > 0) {
+    cauldronState.brewingLock = Math.max(0, cauldronState.brewingLock - dt);
+  }
+
+  // 1. Flickering Candles & Hearth Embers
+  candleRoomLight.intensity = 1.48 + Math.sin(time * 9.3) * 0.10 + Math.cos(time * 15.7) * 0.06;
+  emberMat.emissiveIntensity = 1.25 + Math.sin(time * 5.2) * 0.28;
+  floorRuneMesh.rotation.z = time * 0.06;
+  cleanseCrystal.rotation.y = time * 1.4;
+  cleanseCrystal.position.y = 0.115 + Math.sin(time * 2.8) * 0.012;
+
+  for (const cf of candleFlames) {
+    const flick = Math.sin(time * 13 + cf.phase) * 0.12 + Math.cos(time * 21 + cf.phase) * 0.08;
+    cf.flame.scale.set(1 + flick * 0.5, 1 + flick, 1 + flick * 0.5);
+    cf.flame.position.y = cf.baseY + flick * 0.005 * cf.scale;
+    cf.halo.material.opacity = 0.68 + flick * 0.35;
+  }
+
+  // 2. Astral Levitation (#9), Starlight Invisibility (#2) & Liquid Sunshine (#5) Room Timers
+  if (levitationTimer > 0) levitationTimer = Math.max(0, levitationTimer - dt);
+  const levBlend = THREE.MathUtils.clamp(levitationTimer > 0.8 ? 1 : levitationTimer / 0.8, 0, 1);
+  for (const lp of levitatingProps) {
+    const targetY = lp.basePos.y + levBlend * (lp.liftHeight + Math.sin(time * 2.6 + lp.phase) * 0.08);
+    lp.obj.position.y = THREE.MathUtils.lerp(lp.obj.position.y, targetY, Math.min(1, dt * 4.5));
+    if (levBlend > 0.01) {
+      lp.obj.rotation.y += lp.spinRate * levBlend * dt;
+      lp.obj.rotation.z = Math.sin(time * 2.1 + lp.phase) * 0.16 * levBlend;
+      lp.aura.material.opacity = 0.65 * levBlend;
+    } else {
+      lp.obj.rotation.y = THREE.MathUtils.lerp(lp.obj.rotation.y, lp.baseRot.y, Math.min(1, dt * 6));
+      lp.obj.rotation.z = THREE.MathUtils.lerp(lp.obj.rotation.z, lp.baseRot.z, Math.min(1, dt * 6));
+      lp.aura.material.opacity = 0;
+    }
+  }
+
+  if (invisibilityTimer > 0) invisibilityTimer = Math.max(0, invisibilityTimer - dt);
+  liquidMat.transparent = invisibilityTimer > 0;
+  liquidMat.opacity = invisibilityTimer > 0 ? 0.32 + Math.sin(time * 10) * 0.15 : 1.0;
+
+  if (sunshineTimer > 0) {
+    sunshineTimer = Math.max(0, sunshineTimer - dt);
+    hemiLight.intensity = 0.92 + Math.min(1, sunshineTimer) * 0.85;
+  } else {
+    hemiLight.intensity = 0.92;
+  }
+
+  // Trophy Bottle Pop Animations
+  for (const tb of trophyBottles) {
+    if (tb.popAnim > 0) {
+      tb.popAnim = Math.max(0, tb.popAnim - dt * 1.4);
+      const s = 1 + Math.sin(tb.popAnim * Math.PI) * 0.65;
+      tb.slot.scale.setScalar(s);
+    }
+  }
+
+  // 3. Reagent Flasks: Physical Grabbing, Hovering over Cauldron & Wrist-Tilt Pouring
+  let activelyPouringFlask = null;
+  streamRibbon.visible = false;
+
+  _camPos.setFromMatrixPosition(vr.camera.matrixWorld);
+  _camDir.set(0, 0, -1).transformDirection(vr.camera.matrixWorld);
+
+  for (const flask of flasks) {
+    if (flask.hoverFlash > 0) flask.hoverFlash = Math.max(0, flask.hoverFlash - dt);
+
+    if (!flask.heldBy) {
+      // Smoothly glide back to its glowing crystal shelf pedestal
+      const idleBob = Math.sin(time * 2.2 + flask.reagent.idx * 1.1) * 0.007;
+      _tmpVec.set(flask.homePos.x, flask.homePos.y + idleBob, flask.homePos.z);
+      flask.group.position.lerp(_tmpVec, Math.min(1, dt * 11));
+      flask.tiltAngle = THREE.MathUtils.lerp(flask.tiltAngle, 0, Math.min(1, dt * 12));
+      flask.group.rotation.set(0, Math.sin(time * 0.8 + flask.reagent.idx) * 0.12, 0);
+      const highlight = flask.hoverFlash > 0 ? 1.0 : 0.0;
+      flask.glow.scale.setScalar(0.25 + highlight * 0.08);
+      flask.socketRingMat.opacity = 0.68 + Math.sin(time * 3 + flask.reagent.idx) * 0.16;
+      continue;
+    }
+
+    // Held by a 3D Hand!
+    const h = flask.heldBy;
+    flask.grabAge += dt;
+    flask.socketRingMat.opacity = 0.28 + Math.sin(time * 8) * 0.22;
+
+    // Smart Hold vs Click-Toggle release handling:
+    // - If user holds pinch/mouse button > 0.24s, releasing drops/returns flask (with 0.18s grace for camera tracking).
+    // - If user did a quick click (< 0.24s) or Gaze-Dwell, it upgrades to "toggle" so they can move freely!
+    if (flask.grabMode === "hold") {
+      if (!h.action) {
+        if (flask.grabAge < 0.24) {
+          flask.grabMode = "toggle";
+        } else {
+          flask.releaseGrace += dt;
+          if (flask.releaseGrace > (h.tracked ? 0.18 : 0.04)) {
+            releaseFlask(flask);
+            continue;
+          }
+        }
+      } else {
+        flask.releaseGrace = 0;
+      }
+    }
+
+    // Position held flask in 3D workbench space
+    computeHandWorkPos(h, _workTarget);
+
+    // Also check if Gaze center is looking right at the Cauldron (for hands-free Gaze VR headsets)
+    const gazeT = _camDir.z < -0.15 ? (-0.90 - _camPos.z) / _camDir.z : 0.9;
+    const gazeAtCauldron =
+      gazeT > 0.4 &&
+      Math.hypot(_camPos.x + _camDir.x * gazeT - CAULDRON_POS.x, _camPos.y + _camDir.y * gazeT - (TABLE_Y + 0.28)) < 0.32;
+
+    if ((vr.stereo && !h.tracked && gazeAtCauldron) || flask.forceAutoPour > 0) {
+      _workTarget.set(CAULDRON_POS.x + 0.09, TABLE_Y + 0.50, CAULDRON_POS.z);
+    }
+
+    const horizDist = Math.hypot(_workTarget.x - CAULDRON_POS.x, _workTarget.z - CAULDRON_POS.z);
+    const overCauldron = horizDist < 0.34 && _workTarget.y > TABLE_Y + 0.04;
+
+    if (overCauldron) {
+      // Gently lift above cauldron rim so flask never clips through the iron pot
+      _workTarget.x = THREE.MathUtils.lerp(_workTarget.x, CAULDRON_POS.x + (_workTarget.x >= 0 ? 0.08 : -0.08), 0.45);
+      _workTarget.z = THREE.MathUtils.lerp(_workTarget.z, CAULDRON_POS.z, 0.55);
+      _workTarget.y = Math.max(_workTarget.y, TABLE_Y + 0.47);
+      flask.hoverCauldronTime += dt;
+    } else {
+      flask.hoverCauldronTime = Math.max(0, flask.hoverCauldronTime - dt * 2.5);
+      flask.addedThisVisit = false;
+      if (flask.pourAccum < 0) flask.pourAccum = 0;
+
+      // In toggle-grab mode, clicking empty air away from cauldron puts flask back on shelf
+      if (flask.grabMode === "toggle" && flask.grabAge > 0.30 && (h.justAction || vr.keys.Escape)) {
+        vr.keys.Escape = false;
+        releaseFlask(flask);
+        continue;
+      }
+    }
+
+    flask.group.position.lerp(_workTarget, Math.min(1, dt * 16));
+
+    // Determine Pouring Condition:
+    // 1. Wrist rotation (`Math.abs(h.roll) > 0.45` — real hand twist, mouse wheel, or Q/E keys!)
+    // 2. Manual pour gesture over cauldron (Space / OpenPalm / Right-click Fist / KeyP)
+    // 3. Auto-tilt after holding right above cauldron rim for > 0.58s (or Gaze/Click Cauldron `forceAutoPour`)
+    if (flask.forceAutoPour > 0) flask.forceAutoPour = Math.max(0, flask.forceAutoPour - dt);
+
+    const wristTiltMag = Math.abs(h.roll);
+    const manualPourKey = !!(vr.keys.KeyP || vr.keys.Space || h.openPalm || (flask.grabMode === "toggle" && h.action && flask.grabAge > 0.3));
+    const autoTiltActive = overCauldron && (flask.hoverCauldronTime > 0.58 || flask.forceAutoPour > 0);
+    const wantsPour = overCauldron && (wristTiltMag > 0.45 || manualPourKey || autoTiltActive);
+
+    const tiltDir = flask.group.position.x >= CAULDRON_POS.x ? 1 : -1;
+    let targetTilt = 0;
+    if (wantsPour) {
+      targetTilt = tiltDir * 2.02; // ~116 deg tipping spout right into cauldron
+    } else if (wristTiltMag > 0.12) {
+      targetTilt = THREE.MathUtils.clamp(-h.roll * 1.4, -2.05, 2.05);
+    }
+
+    flask.tiltAngle = THREE.MathUtils.lerp(flask.tiltAngle, targetTilt, Math.min(1, dt * 11));
+    flask.group.rotation.set(0, 0, flask.tiltAngle);
+
+    // Emit 3D Stream of Glowing Liquid Droplets when tilted!
+    if (Math.abs(flask.tiltAngle) > 1.15 && overCauldron) {
+      activelyPouringFlask = flask;
+      _spoutWorld.copy(flask.spoutLocal).applyMatrix4(flask.group.matrixWorld);
+
+      spawnPourDroplet(_spoutWorld, flask.reagent.hex);
+      if (Math.random() < 0.65) spawnPourDroplet(_spoutWorld, flask.reagent.hex);
+
+      // Update glowing liquid stream cylinder from spout to cauldron surface
+      const surfWorldY = TABLE_Y + liquidDisc.position.y;
+      const len = Math.max(0.05, _spoutWorld.y - surfWorldY);
+      streamRibbon.visible = true;
+      streamRibbonMat.color.setHex(flask.reagent.hex);
+      streamRibbon.scale.set(1, len, 1);
+      streamRibbon.position.set(_spoutWorld.x, surfWorldY + len * 0.5, _spoutWorld.z);
+
+      if (time - cauldronState.lastPourSfx > 0.14) {
+        cauldronState.lastPourSfx = time;
+        vr.sfx.pour();
+      }
+
+      const alreadyInPot = cauldronState.ingredients.includes(flask.reagent.id);
+      if (!alreadyInPot && cauldronState.ingredients.length < 4) {
+        flask.pourAccum += dt * 1.45; // ~0.69s of pouring adds full reagent dose
+        cauldronState.targetColor.copy(computeBrewColor(flask.reagent, Math.min(1, flask.pourAccum)));
+
+        if (flask.pourAccum >= 1.0) {
+          flask.pourAccum = 0;
+          flask.addedThisVisit = true;
+          cauldronState.ingredients.push(flask.reagent.id);
+          cauldronState.targetColor.copy(computeBrewColor());
+          refreshPotChips();
+          redrawGrimoire();
+
+          vr.sfx.bubble();
+          vr.sfx.tone(560 + cauldronState.ingredients.length * 110, 0.14, "triangle", 0.11, 1.3);
+          vr.vibrate(30);
+          spawnCauldronRipple(0, 0, flask.reagent.hex);
+          vr.toast(
+            `ADDED ${flask.reagent.sym} ${flask.reagent.name.toUpperCase()} (${cauldronState.ingredients.length}/4)`,
+            flask.reagent.css,
+            1.4
+          );
+
+          // If held in hands-free toggle/gaze mode without button held, gracefully return flask to shelf!
+          if (flask.grabMode === "toggle" && !h.action) {
+            releaseFlask(flask, true);
+          }
+        }
+      } else if (alreadyInPot && !flask.addedThisVisit && flask.pourAccum === 0) {
+        flask.pourAccum = -1; // prevent repeated toast spam
+        vr.toast(`${flask.reagent.sym} ALREADY IN CAULDRON!`, flask.reagent.css, 1.1);
+        if (flask.grabMode === "toggle" && !h.action) {
+          releaseFlask(flask, true);
+        }
+      }
+    }
+  }
+
+  // 4. Update Falling Pour Droplets & Splash Particles
+  const liquidWorldY = TABLE_Y + liquidDisc.position.y;
+  for (const d of droplets) {
+    if (!d.active) continue;
+    d.vel.y -= 5.8 * dt;
+    d.mesh.position.addScaledVector(d.vel, dt);
+    if (d.mesh.position.y <= liquidWorldY) {
+      d.active = false;
+      d.mesh.visible = false;
+      if (Math.hypot(d.mesh.position.x - CAULDRON_POS.x, d.mesh.position.z - CAULDRON_POS.z) < 0.28) {
+        vr.particles.emit({
+          pos: new THREE.Vector3(d.mesh.position.x, liquidWorldY + 0.01, d.mesh.position.z),
+          count: 2,
+          color: d.hex,
+          speed: 0.95,
+          spread: 0.7,
+          life: 0.28,
+          gravity: 3.2
+        });
+        if (Math.random() < 0.28) {
+          spawnCauldronRipple(d.mesh.position.x - CAULDRON_POS.x, d.mesh.position.z - CAULDRON_POS.z, d.hex);
+        }
+      }
+    }
+  }
+
+  // 5. Hand Swirling over Cauldron & Wooden Ladle Stirring Physics
+  let swirlingNow = false;
+  let swirlAngleTarget = null;
+
+  if (!activelyPouringFlask && cauldronState.brewingLock <= 0) {
+    // Auto-stir timer (triggered by tapping/gaze-dwelling the Stirring Ladle or pressing S)
+    if (cauldronState.autoStirTimer > 0) {
+      cauldronState.autoStirTimer = Math.max(0, cauldronState.autoStirTimer - dt);
+      swirlingNow = true;
+      swirlAngleTarget = time * 8.5;
+      cauldronState.stirProgress += dt * 1.02;
+    } else {
+      // Natural 3D Hand Swirl detection over the Cauldron!
+      for (const h of vr.hands) {
+        if (!h.active || h.held) continue;
+        computeHandWorkPos(h, _tmpVec);
+        const dx = _tmpVec.x - CAULDRON_POS.x;
+        const dz = _tmpVec.z - CAULDRON_POS.z;
+        const distXZ = Math.hypot(dx, dz);
+
+        if (distXZ < 0.36 && distXZ > 0.025 && _tmpVec.y < TABLE_Y + 0.72) {
+          const ang = Math.atan2(dz, dx);
+          if (cauldronState.lastSwirlAngle !== null) {
+            let dAng = ang - cauldronState.lastSwirlAngle;
+            while (dAng > Math.PI) dAng -= Math.PI * 2;
+            while (dAng < -Math.PI) dAng += Math.PI * 2;
+            const moveRate = Math.abs(dAng) / Math.max(0.004, dt);
+            if (Math.abs(dAng) > 0.012 && moveRate > 0.85 && h.speed > 0.14) {
+              swirlingNow = true;
+              swirlAngleTarget = ang;
+              if (cauldronState.ingredients.length >= 2) {
+                // ~1.15 full circles (~7.2 radians) completes the brew!
+                cauldronState.stirProgress += Math.abs(dAng) / 6.8;
+              } else if (Math.abs(dAng) > 0.18 && time - cauldronState.lastBubbleSfx > 0.55) {
+                cauldronState.lastBubbleSfx = time;
+                vr.sfx.bubble();
+              }
+            }
+          }
+          cauldronState.lastSwirlAngle = ang;
+          break;
+        }
+      }
+      if (!swirlingNow) cauldronState.lastSwirlAngle = null;
+    }
+  }
+
+  if (swirlingNow) {
+    cauldronState.vortexSpeed = THREE.MathUtils.lerp(cauldronState.vortexSpeed, 7.5, Math.min(1, dt * 8));
+    if (swirlAngleTarget !== null) {
+      const lx = Math.cos(swirlAngleTarget) * 0.125;
+      const lz = Math.sin(swirlAngleTarget) * 0.125;
+      ladleGroup.position.lerp(_tmpVec.set(lx, 0, lz), Math.min(1, dt * 16));
+      ladleGroup.rotation.x = THREE.MathUtils.lerp(ladleGroup.rotation.x, -lz * 1.4, Math.min(1, dt * 12));
+      ladleGroup.rotation.z = THREE.MathUtils.lerp(ladleGroup.rotation.z, lx * 1.4, Math.min(1, dt * 12));
+    }
+    if (time - cauldronState.lastBubbleSfx > 0.13) {
+      cauldronState.lastBubbleSfx = time;
+      vr.sfx.bubble();
+      vr.particles.emit({
+        pos: new THREE.Vector3(
+          CAULDRON_POS.x + (Math.random() - 0.5) * 0.24,
+          liquidWorldY + 0.02,
+          CAULDRON_POS.z + (Math.random() - 0.5) * 0.24
+        ),
+        count: 3,
+        color: cauldronState.currentColor.getHex(),
+        speed: 1.4,
+        spread: 0.7,
+        life: 0.45,
+        gravity: 0.8
+      });
+    }
+    if (cauldronState.stirProgress >= 1.0 && cauldronState.ingredients.length >= 2) {
+      completeBrew();
+    }
+  } else {
+    cauldronState.vortexSpeed = THREE.MathUtils.lerp(cauldronState.vortexSpeed, 0.65, Math.min(1, dt * 4));
+    cauldronState.stirProgress = Math.max(0, cauldronState.stirProgress - dt * 0.35);
+    // Return ladle gracefully to resting rim spot
+    ladleGroup.position.lerp(_tmpVec.set(0.12, 0, 0.09), Math.min(1, dt * 6));
+    ladleGroup.rotation.x = THREE.MathUtils.lerp(ladleGroup.rotation.x, 0.24, Math.min(1, dt * 6));
+    ladleGroup.rotation.z = THREE.MathUtils.lerp(ladleGroup.rotation.z, -0.36, Math.min(1, dt * 6));
+  }
+
+  // Update Stir Progress Halo Ring around Cauldron (quantized to avoid per-frame geometry churn)
+  if (cauldronState.stirProgress > 0.03) {
+    stirRingMesh.visible = true;
+    const step = Math.max(1, Math.min(40, Math.round(cauldronState.stirProgress * 40)));
+    if (step !== lastStirRingStep) {
+      lastStirRingStep = step;
+      stirRingMesh.geometry.dispose();
+      stirRingMesh.geometry = new THREE.RingGeometry(
+        0.285,
+        0.318,
+        32,
+        1,
+        0,
+        (step / 40) * Math.PI * 2
+      );
+    }
+    stirRingMat.color.copy(cauldronState.currentColor).offsetHSL(0, 0.1, 0.22);
+  } else {
+    stirRingMesh.visible = false;
+    lastStirRingStep = -1;
+  }
+
+  // 6. Cauldron Liquid Level, Dynamic Room Color Illumination, Bubbles & Ripples
+  // Philosopher's 4-reagent prismatic shimmer while all 4 primal elements are in pot!
+  if (cauldronState.ingredients.length === 4) {
+    const hue = (time * 0.25) % 1;
+    cauldronState.targetColor.setHSL(hue, 0.92, 0.58);
+  }
+  cauldronState.currentColor.lerp(cauldronState.targetColor, Math.min(1, dt * 5.5));
+
+  const targetLiquidY = LIQUID_BASE_LOCAL_Y + cauldronState.ingredients.length * 0.011;
+  liquidDisc.position.y = THREE.MathUtils.lerp(liquidDisc.position.y, targetLiquidY, Math.min(1, dt * 6));
+  vortexDisc.position.y = liquidDisc.position.y + 0.003;
+  vortexDisc.rotation.z -= cauldronState.vortexSpeed * dt;
+
+  liquidMat.color.copy(cauldronState.currentColor);
+  liquidMat.emissive.copy(cauldronState.currentColor);
+  vortexMat.color.copy(cauldronState.currentColor).offsetHSL(0, 0, 0.25);
+  bubbleMat.emissive.copy(cauldronState.currentColor);
+  cauldronLight.color.copy(cauldronState.currentColor);
+  cauldronLight.intensity = 2.6 + Math.sin(time * 4.1) * 0.25 + (swirlingNow ? 0.9 : 0);
+
+  for (const b of cauldronBubbles) {
+    b.y += dt * b.speed * (swirlingNow ? 2.1 : 1.0);
+    if (b.y >= 1) {
+      b.y = 0;
+      const rad = Math.sqrt(Math.random()) * 0.19;
+      const ang = Math.random() * Math.PI * 2;
+      b.rx = Math.cos(ang) * rad;
+      b.rz = Math.sin(ang) * rad;
+    }
+    const wob = Math.sin(time * 5 + b.phase) * 0.012;
+    b.mesh.position.set(b.rx + wob, liquidDisc.position.y + b.y * 0.16, b.rz + wob);
+    const sc = b.size * Math.sin(b.y * Math.PI);
+    b.mesh.scale.setScalar(Math.max(0.01, sc));
+  }
+
+  for (const st of cauldronSteam) {
+    st.life += dt * st.speed * (swirlingNow ? 1.7 : 1.0);
+    if (st.life >= 1) {
+      st.life = 0;
+      st.rx = (Math.random() - 0.5) * 0.20;
+      st.rz = (Math.random() - 0.5) * 0.20;
+    }
+    const drift = Math.sin(time * 1.8 + st.phase) * 0.045 * st.life;
+    st.sprite.position.set(st.rx + drift, liquidDisc.position.y + 0.04 + st.life * 0.42, st.rz - drift * 0.5);
+    const s = 0.14 + st.life * 0.26;
+    st.sprite.scale.set(s, s, 1);
+    st.mat.color.copy(cauldronState.currentColor).offsetHSL(0, -0.1, 0.25);
+    st.mat.opacity = Math.sin(st.life * Math.PI) * 0.20;
+  }
+
+  for (const rp of surfaceRipples) {
+    if (rp.life <= 0) continue;
+    rp.life -= dt * 1.8;
+    if (rp.life <= 0) {
+      rp.mesh.visible = false;
+    } else {
+      const prog = 1 - rp.life;
+      rp.mesh.scale.setScalar(0.4 + prog * 4.8);
+      rp.mesh.material.opacity = rp.life * 0.78;
+    }
+  }
+
+  // 7. Update Active Magical Potion Reactions
+  for (let i = activeEffects.length - 1; i >= 0; i--) {
+    const fx = activeEffects[i];
+    fx.life -= dt;
+    const elapsed = fx.maxLife - fx.life;
+    fx.update(dt, elapsed);
+    if (fx.life <= 0) {
+      fx.dispose();
+      activeEffects.splice(i, 1);
+    }
+  }
+
+  // 8. Update Stereo-Safe 3D Holographic Visor HUD
+  const held = getActiveHeldFlask();
+  const rank = getRankInfo();
+  let subMsg = "";
+  let barVal = discoveredSet.size / 10;
+  let barCol = "#d580ff";
+  let barLbl = `ARCANE CODEX ${discoveredSet.size}/10 • ${rank.title.toUpperCase()}`;
+
+  if (activelyPouringFlask) {
+    const pct = Math.min(1, Math.max(0, activelyPouringFlask.pourAccum));
+    subMsg = `Pouring ${activelyPouringFlask.reagent.sym} ${activelyPouringFlask.reagent.name} into Cauldron...`;
+    barVal = Math.round(pct * 25) / 25;
+    barCol = activelyPouringFlask.reagent.css;
+    barLbl = `POURING ${activelyPouringFlask.reagent.badge}`;
+  } else if (cauldronState.stirProgress > 0.04) {
+    subMsg = "Keep swirling the cauldron to trigger the arcane reaction!";
+    barVal = Math.round(Math.min(1, cauldronState.stirProgress) * 25) / 25;
+    barCol = "#ffd24d";
+    barLbl = `STIRRING BREW ${Math.round(barVal * 100)}%`;
+  } else if (held) {
+    subMsg = `Holding ${held.reagent.short} — Move over Cauldron & tilt wrist (or hold 0.6s) to pour!`;
+  } else if (cauldronState.ingredients.length >= 2) {
+    const curMix = cauldronState.ingredients.map((id) => REAGENT_BY_ID[id].sym).join("+");
+    subMsg = `In Pot: ${curMix} — Swirl Hand over Cauldron or Activate 🌀 Ladle to Brew!`;
+  } else if (activeOrder) {
+    const hint = activeOrder.ings.map((id) => REAGENT_BY_ID[id].short).join(" + ");
+    subMsg = `Mix ${hint} → Swirl to Brew!`;
+  }
+
+  vr.setHUD({
+    left: `📖 CODEX ${discoveredSet.size}/10`,
+    center: activeOrder ? `👑 ${activeOrder.name.toUpperCase()}` : "⚗️ ALCHEMY LAB",
+    right: `💰 ${gold}G`,
+    sub: subMsg,
+    bar: barVal,
+    barColor: barCol,
+    barLabel: barLbl,
+    alert: false
+  });
+});
+</script>
+</body>
+</html>

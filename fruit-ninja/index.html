@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Hand Ninja – Camera Fruit Slicer</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #1d0f07; font-family: "Segoe UI", system-ui, sans-serif; color: #fff; user-select: none; }
+  /* Camera feed is shown by the browser (GPU composited) instead of being redrawn on the canvas each frame */
+  #video {
+    position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: cover;
+    transform: scaleX(-1); filter: brightness(0.5) saturate(0.9); display: none;
+  }
+  #bg { position: fixed; inset: 0; background: radial-gradient(circle at center, #5a3418 0%, #1d0f07 75%); }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  #overlay {
+    position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: radial-gradient(circle at center, #3a1f10 0%, #120a06 75%); z-index: 10; text-align: center; padding: 24px;
+  }
+  #overlay h1 { font-size: clamp(42px, 8vw, 96px); letter-spacing: 2px; text-shadow: 0 6px 0 #7a2c00, 0 0 40px #ff7a1a; color: #ffd23f; }
+  #overlay p { margin: 14px 0; font-size: clamp(16px, 2vw, 22px); opacity: .9; max-width: 640px; line-height: 1.5; }
+  #overlay .fruits { font-size: 48px; margin: 10px 0 20px; }
+  #startBtn {
+    margin-top: 18px; font-size: 26px; font-weight: 700; padding: 16px 46px; border: none; border-radius: 50px; cursor: pointer;
+    background: linear-gradient(#ffb02e, #ff6a00); color: #fff; box-shadow: 0 6px 0 #a03c00, 0 0 30px #ff7a1a88; transition: transform .1s;
+  }
+  #startBtn:hover { transform: scale(1.05); }
+  #startBtn:active { transform: translateY(4px); box-shadow: 0 2px 0 #a03c00; }
+  #startBtn:disabled { opacity: .6; cursor: wait; }
+  #status { margin-top: 16px; min-height: 24px; color: #ffcf8a; }
+  #mouseBtn { margin-top: 10px; background: none; border: none; color: #ffcf8a; text-decoration: underline; cursor: pointer; font-size: 15px; }
+  #fps { position: fixed; left: 24px; bottom: 14px; font: 600 13px "Segoe UI"; color: rgba(255,255,255,.55); z-index: 5; }
+</style>
+</head>
+<body>
+<div id="bg"></div>
+<video id="video" playsinline muted></video>
+<canvas id="game"></canvas>
+<div id="fps"></div>
+
+<div id="overlay">
+  <h1>HAND NINJA</h1>
+  <div class="fruits">🍉 🍊 🍎 🍍 🍓 🥝</div>
+  <p>Fruits <b>drop from the sky</b> – slice them with your <b>hands</b>! The camera tracks your <b>index fingertip</b>; swipe through the fruit to cut it.<br/>
+     Each round drops <b>10 fruits</b>. Slice them all for a perfect round!</p>
+  <p style="font-size:15px;opacity:.7">Tip: stand back so your hands are visible, with good lighting. Both hands work.</p>
+  <button id="startBtn">▶ Start Camera</button>
+  <button id="mouseBtn">No camera? Play with mouse</button>
+  <div id="status"></div>
+</div>
+
+<script type="module">
+// Hand-tracking library is bundled locally in ./lib (falls back to CDN if missing)
+const CDN = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+const LOCAL_BUNDLE = new URL("./lib/vision_bundle.mjs", location.href).href;
+const LOCAL_WASM = new URL("./lib/wasm", location.href).href;
+const LOCAL_MODEL = new URL("./lib/hand_landmarker.task", location.href).href;
+
+// ---------- Setup ----------
+const canvas = document.getElementById("game");
+let ctx = canvas.getContext("2d", { alpha: true });
+const video = document.getElementById("video");
+const overlay = document.getElementById("overlay");
+const startBtn = document.getElementById("startBtn");
+const mouseBtn = document.getElementById("mouseBtn");
+const statusEl = document.getElementById("status");
+const fpsEl = document.getElementById("fps");
+
+let W = 0, H = 0, DPR = 1, MIN = 0;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 1.5); // cap resolution for speed
+  W = window.innerWidth; H = window.innerHeight; MIN = Math.min(W, H);
+  canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  spriteCache.clear();
+}
+const spriteCache = new Map();
+window.addEventListener("resize", resize);
+resize();
+
+const FRUITS_PER_ROUND = 10;
+const FRUIT_TYPES = [
+  { e: "🍉", c: "#ff3b4e" }, { e: "🍊", c: "#ff9a1f" }, { e: "🍎", c: "#ff2a2a" },
+  { e: "🍋", c: "#ffe53b" }, { e: "🍑", c: "#ffb27a" }, { e: "🍍", c: "#ffd43b" },
+  { e: "🥝", c: "#8fd14f" }, { e: "🍓", c: "#ff3060" }, { e: "🍇", c: "#9b4dff" },
+  { e: "🥥", c: "#f5f5f5" }, { e: "🍐", c: "#d6f06a" }, { e: "🥭", c: "#ffb300" },
+];
+
+// Pre-rendered sprites (shadow baked in once -> no per-frame shadowBlur cost)
+function sprite(emoji, size, shadow = true) {
+  size = Math.max(8, Math.round(size / 4) * 4);
+  const key = emoji + size + shadow;
+  let c = spriteCache.get(key);
+  if (c) return c;
+  c = document.createElement("canvas");
+  const s = Math.ceil(size * 1.4);
+  c.width = c.height = Math.ceil(s * DPR);
+  const g = c.getContext("2d");
+  g.scale(DPR, DPR);
+  g.textAlign = "center"; g.textBaseline = "middle";
+  g.font = `${size}px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif`;
+  if (shadow) { g.shadowColor = "rgba(0,0,0,0.45)"; g.shadowBlur = 12; g.shadowOffsetY = 5; }
+  g.fillText(emoji, s / 2, s / 2 + size * 0.06);
+  c.logical = s;
+  spriteCache.set(key, c);
+  return c;
+}
+const stainCache = new Map();
+function stainSprite(color) {
+  let c = stainCache.get(color);
+  if (c) return c;
+  c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d");
+  g.fillStyle = color;
+  g.beginPath(); g.arc(64, 64, 30, 0, Math.PI * 2); g.fill();
+  for (let i = 0; i < 9; i++) {
+    const a = Math.random() * Math.PI * 2, d = 20 + Math.random() * 28, r = 5 + Math.random() * 12;
+    g.beginPath(); g.arc(64 + Math.cos(a) * d, 64 + Math.sin(a) * d, r, 0, Math.PI * 2); g.fill();
+  }
+  stainCache.set(color, c);
+  return c;
+}
+
+// ---------- Audio ----------
+let actx = null;
+function initAudio() { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch (e) {} }
+let noiseBuf = null;
+function noiseBurst(dur, freq, q, vol) {
+  if (!actx) return;
+  if (!noiseBuf) {
+    const len = Math.floor(actx.sampleRate * 0.3);
+    noiseBuf = actx.createBuffer(1, len, actx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const src = actx.createBufferSource(); src.buffer = noiseBuf;
+  const f = actx.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = freq; f.Q.value = q;
+  const gn = actx.createGain();
+  gn.gain.setValueAtTime(vol, actx.currentTime);
+  gn.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + dur);
+  src.connect(f).connect(gn).connect(actx.destination); src.start(); src.stop(actx.currentTime + dur);
+}
+function tone(freq, dur, type = "sine", vol = 0.15, slide = 0) {
+  if (!actx) return;
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.value = freq;
+  if (slide) o.frequency.exponentialRampToValueAtTime(freq * slide, actx.currentTime + dur);
+  g.gain.setValueAtTime(vol, actx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + dur);
+  o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + dur);
+}
+const sfx = {
+  slice() { noiseBurst(0.16, 2500 + Math.random() * 1500, 1.2, 0.5); noiseBurst(0.1, 600, 2, 0.35); },
+  drop() { tone(520 + Math.random() * 120, 0.1, "sine", 0.05, 0.6); },
+  miss() { tone(220, 0.3, "triangle", 0.14, 0.5); },
+  combo(n) { for (let i = 0; i < n; i++) setTimeout(() => tone(600 + i * 150, 0.12, "square", 0.06), i * 70); },
+  win() { [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, 0.25, "triangle", 0.15), i * 120)); },
+};
+
+// ---------- One-Euro filter: removes jitter when still, near-zero lag when moving fast ----------
+class OneEuro {
+  constructor(minCutoff = 1.7, beta = 0.006, dCutoff = 1.0) { this.minCutoff = minCutoff; this.beta = beta; this.dCutoff = dCutoff; this.x = null; this.dx = 0; }
+  static alpha(cutoff, dt) { const tau = 1 / (2 * Math.PI * cutoff); return 1 / (1 + tau / dt); }
+  filter(x, dt) {
+    if (this.x === null) { this.x = x; return x; }
+    const dx = (x - this.x) / dt;
+    this.dx += OneEuro.alpha(this.dCutoff, dt) * (dx - this.dx);
+    const cutoff = this.minCutoff + this.beta * Math.abs(this.dx);
+    this.x += OneEuro.alpha(cutoff, dt) * (x - this.x);
+    return this.x;
+  }
+}
+
+// ---------- Hand tracking ----------
+// Preferred: run the AI model in a background Web Worker (render loop never blocks).
+// Fallback: run it on the main thread if workers/OffscreenCanvas aren't supported.
+let worker = null, workerBusy = false, workerSentAt = 0;
+let handLandmarker = null; // main-thread fallback
+let useCamera = false;
+let lastVideoTime = -1;
+let trackerInfo = "";
+
+function setupWorker() {
+  return new Promise((resolve, reject) => {
+    if (!window.Worker || !window.createImageBitmap || !window.OffscreenCanvas) return reject(new Error("no worker support"));
+    const w = new Worker("./hand-worker.js");
+    const timer = setTimeout(() => { w.terminate(); reject(new Error("worker timeout")); }, 20000);
+    w.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === "ready") { clearTimeout(timer); trackerInfo = "worker/" + m.delegate; w.onmessage = onWorkerMessage; resolve(w); }
+      else if (m.type === "error") { clearTimeout(timer); w.terminate(); reject(new Error(m.message)); }
+    };
+    w.onerror = (err) => { clearTimeout(timer); w.terminate(); reject(err); };
+    w.postMessage({ type: "init", bundleUrl: LOCAL_BUNDLE, wasmUrl: LOCAL_WASM, modelUrl: LOCAL_MODEL });
+  });
+}
+
+function onWorkerMessage(e) {
+  const m = e.data;
+  if (m.type !== "result") return;
+  workerBusy = false;
+  applyHands(m.hands, performance.now());
+}
+
+// Send the newest camera frame to the worker (only when it's free – never queue stale frames)
+function pumpWorker() {
+  const now = performance.now();
+  if (workerBusy && now - workerSentAt > 3000) workerBusy = false; // watchdog (never pile up frames)
+  if (workerBusy || video.readyState < 2 || video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime;
+  workerBusy = true; workerSentAt = now;
+  createImageBitmap(video).then(
+    (bmp) => worker.postMessage({ type: "frame", bitmap: bmp, ts: now }, [bmp]),
+    () => { workerBusy = false; }
+  );
+}
+
+async function setupMainThreadHands() {
+  const { FilesetResolver, HandLandmarker } = await import(LOCAL_BUNDLE).catch(() => import(CDN + "/vision_bundle.mjs"));
+  const vision = await FilesetResolver.forVisionTasks(LOCAL_WASM);
+  const opts = (delegate) => ({
+    baseOptions: { modelAssetPath: LOCAL_MODEL, delegate },
+    runningMode: "VIDEO", numHands: 2,
+    minHandDetectionConfidence: 0.35, minHandPresenceConfidence: 0.35, minTrackingConfidence: 0.3,
+  });
+  try { handLandmarker = await HandLandmarker.createFromOptions(vision, opts("GPU")); trackerInfo = "main/GPU"; }
+  catch (e) { handLandmarker = await HandLandmarker.createFromOptions(vision, opts("CPU")); trackerInfo = "main/CPU"; }
+}
+
+async function setupHands() {
+  statusEl.textContent = "Loading hand-tracking model…";
+  try { worker = await setupWorker(); }
+  catch (err) { console.warn("Worker tracking unavailable, using main thread:", err); worker = null; await setupMainThreadHands(); }
+}
+
+async function setupCamera() {
+  statusEl.textContent = "Requesting camera access…";
+  // 640x480 @ 60fps: plenty for hand tracking and much faster to process than HD
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 }, facingMode: "user" }, audio: false,
+  });
+  video.srcObject = stream;
+  await new Promise((r) => (video.onloadedmetadata = r));
+  await video.play();
+  video.style.display = "block";
+  // Send each camera frame to the tracker the moment it arrives (not on the next screen refresh)
+  if (video.requestVideoFrameCallback) {
+    const onFrame = () => { if (worker) pumpWorker(); video.requestVideoFrameCallback(onFrame); };
+    video.requestVideoFrameCallback(onFrame);
+  }
+}
+
+// Matches CSS object-fit: cover (mirrored)
+function videoRect() {
+  const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
+  const s = Math.max(W / vw, H / vh);
+  const dw = vw * s, dh = vh * s;
+  return { x: (W - dw) / 2, y: (H - dh) / 2, w: dw, h: dh };
+}
+
+// ---------- Blades (one per hand + mouse) ----------
+const blades = new Map();
+const TRAIL_MS = 160;
+
+function updateBlade(id, rx, ry, now, color, visible = true) {
+  let b = blades.get(id);
+  const isHand = id !== "mouse";
+  if (!b || now - b.lastSeen > 400) {
+    // hand filter tuned for responsiveness: little smoothing, almost no lag on fast swipes
+    const f = () => (isHand ? new OneEuro(3.0, 0.03, 1.0) : new OneEuro());
+    b = { pts: [], x: rx, y: ry, dispX: rx, dispY: ry, vx: 0, vy: 0, lastSeen: now, color, visible, combo: [], fx: f(), fy: f() };
+    b.fx.filter(rx, 0.016); b.fy.filter(ry, 0.016);
+    blades.set(id, b);
+    if (visible) b.pts.push({ x: rx, y: ry, t: now });
+    return;
+  }
+  const dt = Math.max(0.004, (now - b.lastSeen) / 1000);
+  const prevX = b.x, prevY = b.y;
+  b.x = b.fx.filter(rx, dt);
+  b.y = b.fy.filter(ry, dt);
+  // velocity (lightly smoothed) used to predict the hand between camera frames
+  b.vx = b.vx * 0.3 + ((b.x - prevX) / dt) * 0.7;
+  b.vy = b.vy * 0.3 + ((b.y - prevY) / dt) * 0.7;
+  b.lastSeen = now;
+  // cut along the path from where the blade was last shown to the new real position
+  const sx = b.dispX, sy = b.dispY;
+  b.dispX = b.x; b.dispY = b.y;
+  if (visible) b.pts.push({ x: b.x, y: b.y, t: now });
+  const speed = Math.hypot(b.x - prevX, b.y - prevY) / dt;
+  if (speed > sliceThreshold(id) && Math.hypot(b.x - sx, b.y - sy) > 3) trySlice(sx, sy, b.x, b.y, b, now);
+}
+
+const sliceThreshold = (id) => (id === "mouse" ? 300 : Math.max(140, MIN * 0.18));
+
+// Runs every render frame (60+ fps): moves hand blades forward along their velocity
+// between camera frames (~30 fps), so the blade feels instant and cuts don't skip.
+const PREDICT_MAX = 0.05; // never predict more than 50 ms ahead
+function predictBlades(now) {
+  for (const [id, b] of blades) {
+    if (id === "mouse") continue;
+    const age = (now - b.lastSeen) / 1000;
+    if (age <= 0 || age > PREDICT_MAX) continue;
+    const speed = Math.hypot(b.vx, b.vy);
+    const nx = b.x + b.vx * age, ny = b.y + b.vy * age;
+    const sx = b.dispX, sy = b.dispY;
+    b.dispX = nx; b.dispY = ny;
+    if (b.visible) b.pts.push({ x: nx, y: ny, t: now });
+    if (speed > sliceThreshold(id) && Math.hypot(nx - sx, ny - sy) > 2) trySlice(sx, sy, nx, ny, b, now);
+  }
+}
+
+let handsVisible = 0;
+let handSkeletons = [], skeletonTime = 0;
+const HAND_LINKS = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+
+let detectCount = 0;
+// hands: [{label, pts:[x0,y0,x1,y1,...]}] in normalized video coords
+function applyHands(hands, now) {
+  detectCount++;
+  const r = videoRect();
+  handsVisible = hands.length;
+  handSkeletons = hands.map((h) => {
+    const out = new Array(21);
+    for (let j = 0; j < 21; j++) out[j] = { x: r.x + (1 - h.pts[j * 2]) * r.w, y: r.y + h.pts[j * 2 + 1] * r.h };
+    return out;
+  });
+  skeletonTime = now;
+  hands.forEach((h, i) => {
+    const sk = handSkeletons[i];
+    const color = h.label === "Left" ? "#7df9ff" : "#ffe66d";
+    updateBlade("hand-" + h.label, sk[8].x, sk[8].y, now, color); // index fingertip = visible blade
+    // palm centre is an invisible second blade: a fast swipe with the whole hand also cuts,
+    // even if the fingertip isn't pointing straight
+    updateBlade("palm-" + h.label, (sk[0].x + sk[9].x) / 2, (sk[0].y + sk[9].y) / 2, now, color, false);
+  });
+}
+
+function detectHands(now) {
+  if (worker) return pumpWorker();
+  if (!handLandmarker || video.readyState < 2 || video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime;
+  const res = handLandmarker.detectForVideo(video, now);
+  applyHands((res.landmarks || []).map((lm, i) => ({
+    label: res.handednesses?.[i]?.[0]?.categoryName || "h" + i,
+    pts: lm.flatMap((p) => [p.x, p.y]),
+  })), now);
+}
+
+// Mouse fallback – only when playing without a camera
+canvas.addEventListener("pointermove", (e) => {
+  if (useCamera) return;
+  updateBlade("mouse", e.clientX, e.clientY, performance.now(), "#ffffff");
+});
+
+// ---------- Game state ----------
+let state = "loading"; // loading | menu | playing | roundEnd
+let round = 0, score = 0, best = +localStorage.getItem("handNinjaBest") || 0;
+let fruits = [], halves = [], particles = [], stains = [], popups = [];
+let roundSliced = 0, roundMissed = 0, roundSpawned = 0, spawnQueue = [], roundTime = 0;
+let results = [];
+let startFruit = null;
+let bannerText = "", bannerTime = 0;
+
+// Camera mode is much slower (hand tracking needs more time to react); mouse mode stays fast
+const speedMult = () => useCamera
+  ? Math.min(0.5 + (round - 1) * 0.06, 1.1)
+  : Math.min(1.3 + (round - 1) * 0.15, 2.6);
+const gravity = () => H * 0.55 * speedMult();
+
+function makeStartFruit(label) {
+  startFruit = { x: W / 2, y: H * 0.58, r: MIN * 0.11, type: FRUIT_TYPES[0], rot: 0, label, born: performance.now() };
+}
+
+function startRound() {
+  round++;
+  state = "playing";
+  roundSliced = 0; roundMissed = 0; roundSpawned = 0; roundTime = 0; results = [];
+  fruits = [];
+  // Build drop waves that add up to exactly 10 fruits
+  spawnQueue = [];
+  let remaining = FRUITS_PER_ROUND, t = 0.6;
+  const maxWave = useCamera ? Math.min(1 + Math.floor(round / 2), 3) : Math.min(2 + Math.floor(round / 2), 5);
+  const gap = useCamera ? Math.max(0.9, 1.6 - round * 0.08) : Math.max(0.4, 0.95 - round * 0.08);
+  while (remaining > 0) {
+    const n = Math.min(remaining, 1 + Math.floor(Math.random() * maxWave));
+    // spread fruits of one wave across separate columns
+    const cols = [0, 1, 2, 3, 4].sort(() => Math.random() - 0.5);
+    for (let i = 0; i < n; i++) spawnQueue.push({ t: t + i * 0.1, col: cols[i] });
+    remaining -= n;
+    t += gap + Math.random() * 0.3;
+  }
+  bannerText = "ROUND " + round; bannerTime = performance.now();
+}
+
+function spawnFruit(col) {
+  const type = FRUIT_TYPES[(Math.random() * FRUIT_TYPES.length) | 0];
+  const r = MIN * (0.065 + Math.random() * 0.02);
+  const colW = (W * 0.8) / 5;
+  const x = W * 0.1 + colW * (col + 0.2 + Math.random() * 0.6);
+  const s = speedMult();
+  fruits.push({
+    x, y: -r * 1.3, r, type,
+    vx: (Math.random() - 0.5) * W * 0.06,
+    vy: H * (0.12 + Math.random() * 0.08) * s,
+    rot: Math.random() * 6, vr: (Math.random() - 0.5) * 5, cut: false,
+  });
+  roundSpawned++;
+  sfx.drop();
+}
+
+function segHitsCircle(x1, y1, x2, y2, cx, cy, r) {
+  const dx = x2 - x1, dy = y2 - y1;
+  const l2 = dx * dx + dy * dy || 1;
+  let t = ((cx - x1) * dx + (cy - y1) * dy) / l2;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const px = x1 + t * dx - cx, py = y1 + t * dy - cy;
+  return px * px + py * py <= r * r;
+}
+
+function trySlice(x1, y1, x2, y2, blade, now) {
+  const angle = Math.atan2(y2 - y1, x2 - x1);
+  if (startFruit && (state === "menu" || state === "roundEnd") && now - startFruit.born > 500) {
+    if (segHitsCircle(x1, y1, x2, y2, startFruit.x, startFruit.y, startFruit.r * 1.3)) {
+      cutFruit(startFruit, angle);
+      startFruit = null;
+      setTimeout(startRound, 350);
+      return;
+    }
+  }
+  if (state !== "playing") return;
+  const hitScale = useCamera ? 1.4 : 0.95;
+  for (const f of fruits) {
+    if (f.cut || f.y < 0) continue;
+    if (segHitsCircle(x1, y1, x2, y2, f.x, f.y, f.r * hitScale)) {
+      f.cut = true;
+      cutFruit(f, angle);
+      roundSliced++; results.push("cut");
+      score += 1;
+      popups.push({ x: f.x, y: f.y, text: "+1", color: f.type.c, t: now });
+      blade.combo = blade.combo.filter((t) => now - t < 300);
+      blade.combo.push(now);
+      if (blade.combo.length >= 3) {
+        const bonus = blade.combo.length - 2;
+        score += bonus;
+        popups.push({ x: f.x, y: f.y - 50, text: `${blade.combo.length} FRUIT COMBO! +${bonus}`, color: "#ffd23f", t: now, big: true });
+        sfx.combo(blade.combo.length);
+      }
+    }
+  }
+}
+
+function cutFruit(f, angle) {
+  sfx.slice();
+  const nx = Math.cos(angle + Math.PI / 2), ny = Math.sin(angle + Math.PI / 2);
+  const sp = MIN * 0.18;
+  for (const side of [-1, 1]) {
+    halves.push({
+      x: f.x, y: f.y, vx: (f.vx || 0) * 0.5 + nx * sp * side, vy: Math.min(f.vy || 0, 0) + ny * sp * side - MIN * 0.15,
+      r: f.r, type: f.type, rot: f.rot, rot0: f.rot, cutAngle: angle, side, vr: side * (2 + Math.random() * 3), life: 0,
+    });
+  }
+  for (let i = 0; i < 18; i++) {
+    const a = Math.random() * Math.PI * 2, s = 80 + Math.random() * 360;
+    particles.push({ x: f.x, y: f.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 100, r: 2 + Math.random() * 5, c: f.type.c, life: 0, max: 0.4 + Math.random() * 0.4 });
+  }
+  stains.push({ x: f.x, y: f.y, size: f.r * 2.6, rot: Math.random() * 6.28, c: f.type.c, t: performance.now() });
+  if (stains.length > 15) stains.shift();
+}
+
+function endRound() {
+  state = "roundEnd";
+  if (roundSliced === FRUITS_PER_ROUND) { score += 5; sfx.win(); }
+  if (score > best) { best = score; localStorage.setItem("handNinjaBest", best); }
+  makeStartFruit("NEXT ROUND");
+}
+
+// ---------- Update ----------
+function update(dt, now) {
+  if (state === "playing") {
+    roundTime += dt;
+    while (spawnQueue.length && spawnQueue[0].t <= roundTime) spawnFruit(spawnQueue.shift().col);
+  }
+  const g = gravity();
+  for (const f of fruits) {
+    f.vy += g * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.rot += f.vr * dt;
+    if (f.x < f.r) f.vx = Math.abs(f.vx); else if (f.x > W - f.r) f.vx = -Math.abs(f.vx); // keep on screen
+    if (!f.cut && f.y > H + f.r) {
+      f.cut = true; roundMissed++; results.push("miss"); sfx.miss();
+      popups.push({ x: Math.max(60, Math.min(W - 60, f.x)), y: H - 40, text: "MISS", color: "#ff5050", t: now });
+    }
+  }
+  fruits = fruits.filter((f) => !f.cut);
+  const hg = MIN * 1.6;
+  for (const h of halves) { h.vy += hg * dt; h.x += h.vx * dt; h.y += h.vy * dt; h.rot += h.vr * dt; h.life += dt; }
+  halves = halves.filter((h) => h.y < H + h.r * 2 && h.life < 4);
+  for (const p of particles) { p.vy += hg * 0.6 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life += dt; }
+  particles = particles.filter((p) => p.life < p.max);
+  popups = popups.filter((p) => now - p.t < 900);
+  stains = stains.filter((s) => now - s.t < 3000);
+
+  if (state === "playing" && !spawnQueue.length && !fruits.length && roundSpawned >= FRUITS_PER_ROUND) endRound();
+
+  for (const [id, b] of blades) {
+    while (b.pts.length && now - b.pts[0].t > TRAIL_MS) b.pts.shift();
+    if (now - b.lastSeen > 1500) blades.delete(id);
+  }
+  if (startFruit) startFruit.rot += dt * 0.8;
+}
+
+// ---------- Draw ----------
+function drawStains(now) {
+  for (const s of stains) {
+    ctx.globalAlpha = Math.max(0, 1 - (now - s.t) / 3000) * 0.5;
+    ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(s.rot);
+    ctx.drawImage(stainSprite(s.c), -s.size / 2, -s.size / 2, s.size, s.size);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawFruit(f, y = f.y) {
+  const img = sprite(f.type.e, f.r * 2);
+  const s = img.logical;
+  ctx.save();
+  ctx.translate(f.x, y); ctx.rotate(f.rot);
+  ctx.drawImage(img, -s / 2, -s / 2, s, s);
+  ctx.restore();
+}
+
+function drawHalf(h) {
+  const img = sprite(h.type.e, h.r * 2, false);
+  const s = img.logical;
+  const A = h.cutAngle + (h.rot - h.rot0);
+  ctx.save();
+  ctx.translate(h.x, h.y);
+  ctx.rotate(A);
+  ctx.beginPath();
+  if (h.side > 0) ctx.rect(-h.r * 2, 0, h.r * 4, h.r * 2);
+  else ctx.rect(-h.r * 2, -h.r * 2, h.r * 4, h.r * 2);
+  ctx.clip();
+  ctx.save();
+  ctx.rotate(h.rot0 - h.cutAngle);
+  ctx.drawImage(img, -s / 2, -s / 2, s, s);
+  ctx.restore();
+  ctx.strokeStyle = h.type.c; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.moveTo(-h.r * 0.85, 0); ctx.lineTo(h.r * 0.85, 0); ctx.stroke();
+  ctx.restore();
+}
+
+// Smooth tapered blade trail: quadratic curves through midpoints, glow via wide translucent strokes (no shadowBlur)
+function drawBlades(now) {
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  for (const [, b] of blades) {
+    const p = b.pts;
+    if (p.length > 1) {
+      for (let i = 1; i < p.length; i++) {
+        const k = 1 - (now - p[i].t) / TRAIL_MS;
+        if (k <= 0) continue;
+        const a = p[i - 1], c = p[i];
+        const m0x = i > 1 ? (p[i - 2].x + a.x) / 2 : a.x, m0y = i > 1 ? (p[i - 2].y + a.y) / 2 : a.y;
+        const m1x = (a.x + c.x) / 2, m1y = (a.y + c.y) / 2;
+        const path = () => { ctx.beginPath(); ctx.moveTo(m0x, m0y); ctx.quadraticCurveTo(a.x, a.y, m1x, m1y); if (i === p.length - 1) ctx.lineTo(c.x, c.y); };
+        path(); ctx.strokeStyle = b.color; ctx.globalAlpha = 0.25 * k; ctx.lineWidth = 26 * k + 2; ctx.stroke();
+        ctx.globalAlpha = k; ctx.strokeStyle = "#fff"; ctx.lineWidth = 10 * k + 1; ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+    if (b.visible && now - b.lastSeen < 200) {
+      ctx.fillStyle = b.color; ctx.globalAlpha = 0.35;
+      ctx.beginPath(); ctx.arc(b.dispX, b.dispY, 16, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.beginPath(); ctx.arc(b.dispX, b.dispY, 7, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+}
+
+function drawSkeletons(now) {
+  if (!useCamera || now - skeletonTime > 300 || !handSkeletons.length) return;
+  ctx.strokeStyle = "rgba(125,249,255,0.45)"; ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  for (const pts of handSkeletons) for (const [a, b] of HAND_LINKS) { ctx.moveTo(pts[a].x, pts[a].y); ctx.lineTo(pts[b].x, pts[b].y); }
+  ctx.stroke();
+  ctx.fillStyle = "rgba(255,255,255,0.7)";
+  ctx.beginPath();
+  for (const pts of handSkeletons) for (const p of pts) { ctx.moveTo(p.x + 3, p.y); ctx.arc(p.x, p.y, 3, 0, Math.PI * 2); }
+  ctx.fill();
+}
+
+function drawParticles() {
+  for (const p of particles) {
+    ctx.globalAlpha = 1 - p.life / p.max;
+    ctx.fillStyle = p.c;
+    ctx.fillRect(p.x - p.r, p.y - p.r, p.r * 2, p.r * 2);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function text(str, x, y, size, color = "#fff", align = "center", stroke = true) {
+  ctx.font = `900 ${size}px "Segoe UI", system-ui, sans-serif`;
+  ctx.textAlign = align; ctx.textBaseline = "middle";
+  if (stroke) { ctx.lineWidth = Math.max(3, size / 8); ctx.strokeStyle = "rgba(60,20,0,0.9)"; ctx.strokeText(str, x, y); }
+  ctx.fillStyle = color; ctx.fillText(str, x, y);
+}
+
+function drawPopups(now) {
+  for (const p of popups) {
+    const a = (now - p.t) / 900;
+    ctx.globalAlpha = 1 - a;
+    text(p.text, p.x, p.y - a * 60, p.big ? 34 : 30, p.color);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// HUD is rendered into a cached layer and only redrawn when something on it changes
+const hudCanvas = document.createElement("canvas");
+const hctx = hudCanvas.getContext("2d");
+let hudKey = "";
+function drawHUD(now) {
+  const showDots = state === "playing" || state === "roundEnd";
+  const left = FRUITS_PER_ROUND - roundSpawned + fruits.length;
+  const key = [W, H, score, best, round, useCamera, handsVisible, showDots, results.join(""), left].join("|");
+  if (key !== hudKey) {
+    hudKey = key;
+    hudCanvas.width = canvas.width; hudCanvas.height = 130 * DPR;
+    hctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const main = ctx; ctx = hctx; // reuse text() helper on the HUD layer
+    try {
+      text("🍉 " + score, 24, 40, 40, "#ffd23f", "left");
+      text("BEST " + best, 24, 84, 20, "#ffcf8a", "left");
+      if (round > 0) text("ROUND " + round, W - 24, 40, 30, "#fff", "right");
+      if (useCamera) {
+        ctx.font = "600 15px Segoe UI"; ctx.textAlign = "right"; ctx.fillStyle = handsVisible ? "#8f8" : "#f88";
+        ctx.fillText(handsVisible ? `✋ ${handsVisible} hand${handsVisible > 1 ? "s" : ""} tracked` : "✋ show your hand to the camera", W - 24, 76);
+      }
+      if (showDots) {
+        const size = Math.min(30, W / 18), gap = size * 1.25;
+        const startX = W / 2 - (gap * (FRUITS_PER_ROUND - 1)) / 2;
+        ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255,0.6)";
+        for (let i = 0; i < FRUITS_PER_ROUND; i++) {
+          const x = startX + i * gap, r = results[i];
+          ctx.beginPath(); ctx.arc(x, 34, size / 2, 0, Math.PI * 2);
+          ctx.fillStyle = r === "cut" ? "#4cd964" : r === "miss" ? "#ff3b30" : "rgba(255,255,255,0.18)";
+          ctx.fill(); ctx.stroke();
+        }
+        text(`Fruits left: ${left}`, W / 2, 34 + size, 16);
+      }
+    } finally { ctx = main; }
+  }
+  ctx.drawImage(hudCanvas, 0, 0, W, 130);
+  if (bannerText && now - bannerTime < 1400) {
+    const a = (now - bannerTime) / 1400;
+    ctx.globalAlpha = a < 0.8 ? 1 : (1 - a) * 5;
+    text(bannerText, W / 2, H * 0.42, Math.min(W / 8, 100) * (1 + (1 - Math.min(1, a * 4)) * 0.3), "#ffd23f");
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawStartFruit(now) {
+  if (!startFruit) return;
+  const f = startFruit, bob = Math.sin(now / 400) * 8;
+  ctx.save();
+  ctx.strokeStyle = "rgba(255,210,63,0.8)"; ctx.lineWidth = 6; ctx.setLineDash([16, 12]);
+  ctx.lineDashOffset = -now / 30;
+  ctx.beginPath(); ctx.arc(f.x, f.y + bob, f.r * 1.45, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+  drawFruit(f, f.y + bob);
+  text(f.label, f.x, f.y + f.r * 1.45 + 40 + bob, 32);
+  text("✋ swipe through the fruit", f.x, f.y + f.r * 1.45 + 78 + bob, 18, "#ffcf8a", "center", false);
+}
+
+function drawRoundEnd() {
+  const perfect = roundSliced === FRUITS_PER_ROUND;
+  text(perfect ? "PERFECT ROUND! +5" : "ROUND " + round + " COMPLETE", W / 2, H * 0.17, Math.min(W / 12, 64), perfect ? "#4cd964" : "#ffd23f");
+  text(`Sliced ${roundSliced} / ${FRUITS_PER_ROUND}   •   Missed ${roundMissed}`, W / 2, H * 0.17 + 60, Math.min(W / 28, 30));
+  text(`Total score: ${score}`, W / 2, H * 0.17 + 105, Math.min(W / 30, 26), "#ffcf8a");
+}
+
+function drawMenu() {
+  text("HAND NINJA", W / 2, H * 0.2, Math.min(W / 9, 90), "#ffd23f");
+  text("10 fruits drop each round – slice them all!", W / 2, H * 0.2 + 70, Math.min(W / 30, 26));
+}
+
+// ---------- Loop ----------
+let last = performance.now(), fpsFrames = 0, fpsT = last;
+function loop(now) {
+  const dt = Math.min(0.033, (now - last) / 1000);
+  last = now;
+  if (useCamera) { detectHands(now); predictBlades(now); }
+  update(dt, now);
+
+  ctx.clearRect(0, 0, W, H);
+  drawStains(now);
+  for (const h of halves) drawHalf(h);
+  for (const f of fruits) drawFruit(f);
+  drawParticles();
+  if (state === "menu") drawMenu();
+  if (state === "roundEnd") drawRoundEnd();
+  drawStartFruit(now);
+  drawPopups(now);
+  drawHUD(now);
+  drawSkeletons(now);
+  drawBlades(now);
+
+  fpsFrames++;
+  if (now - fpsT > 1000) {
+    fpsEl.textContent = `${fpsFrames} FPS` + (useCamera ? ` • tracking ${detectCount} Hz (${trackerInfo})` : "");
+    fpsFrames = 0; detectCount = 0; fpsT = now;
+  }
+  requestAnimationFrame(loop);
+}
+
+function begin() {
+  overlay.style.display = "none";
+  state = "menu";
+  makeStartFruit("START");
+  last = performance.now();
+  requestAnimationFrame(loop);
+}
+
+startBtn.addEventListener("click", async () => {
+  initAudio();
+  startBtn.disabled = true; mouseBtn.style.display = "none";
+  try {
+    await setupCamera();
+    await setupHands();
+    useCamera = true;
+    begin();
+  } catch (err) {
+    console.error(err);
+    statusEl.innerHTML = "⚠️ Could not start camera / hand tracking: " + (err.message || err) +
+      "<br>Make sure you allowed camera access and opened the game via <b>start.bat</b> (http://localhost:8000).";
+    startBtn.disabled = false; mouseBtn.style.display = "";
+  }
+});
+mouseBtn.addEventListener("click", () => { initAudio(); begin(); });
+</script>
+</body>
+</html>

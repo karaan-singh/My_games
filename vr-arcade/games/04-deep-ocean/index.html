@@ -1,0 +1,2947 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Deep Ocean Explorer – VR Arcade</title>
+</head>
+<body>
+<script type="module">
+import * as THREE from "../../lib/three.module.min.js";
+import { VREngine } from "../../engine/vr-engine.js";
+
+/* ============================================================================
+   GAME 4: DEEP OCEAN EXPLORER
+   Flagship 3D Smartphone-VR + Hand-Tracking Underwater Adventure
+   Zones: Sunlit Coral Reef -> Bioluminescent Crystal Caverns ->
+          Sunken Galleon Shipwreck -> Deep Hydrothermal Trench
+   ============================================================================ */
+
+const vr = new VREngine({
+  id: "04-deep-ocean",
+  title: "Deep Ocean Explorer",
+  icon: "🤿",
+  subtitle: "Swim through sunlit coral reefs, bioluminescent crystal caverns, a sunken galleon, and the hydrothermal abyss.",
+  accent: "#00e5ff",
+  eyeHeight: 1.5,
+  fov: 76,
+  far: 220,
+  numHands: 2,
+  ambientPreset: "ocean",
+  instructions: [
+    ["🏊 Swim / Waypoints", "Sweep hands back, hold W/Space, gaze Swim Rings, or toggle Cruise"],
+    ["👌 Pinch / Gaze-Dwell", "Open treasure chests, pluck giant pearls & recover Atlantean relics"],
+    ["👉 Bio-Scanner Beam", "Point hand or aim gaze at marine species to catalog & earn bonus"],
+    ["🔊 Sonic Emitter (1/Fist)", "Pulse sonic wave to scare lurking Anglerfish & refill O2 at Vents"]
+  ]
+});
+
+const scene = vr.scene;
+
+/* ---------- Deterministic PRNG for rich procedural placement ---------- */
+let _seed = 4042026;
+function rand() {
+  _seed = (_seed * 1664525 + 1013904223) >>> 0;
+  return _seed / 4294967296;
+}
+function randRange(a, b) {
+  return a + (b - a) * rand();
+}
+
+/* ---------- Environment, Fog, SkyDome & Dynamic Lighting ---------- */
+scene.environment = vr.gfx.makeEnvMap(0x2ad4f5, 0x09526e, 0x021322);
+scene.fog = new THREE.FogExp2(0x074b67, 0.0115);
+
+const skyDome = vr.gfx.skyDome(0x26c6e8, 0x074b67, 0x02101d, 260, 112);
+scene.add(skyDome);
+
+const hemiLight = new THREE.HemisphereLight(0x7af2ff, 0x071e34, 1.2);
+scene.add(hemiLight);
+
+const sunLight = new THREE.DirectionalLight(0xb8faff, 1.9);
+sunLight.position.set(16, 48, 12);
+scene.add(sunLight);
+
+// Diver suit headlamp / bio-lantern attached to camera (brightens in deep zones)
+const diverLight = new THREE.PointLight(0x4deeea, 0.85, 18, 1.4);
+diverLight.position.set(0, 0.1, -0.2);
+vr.camera.add(diverLight);
+
+// Two pooled roaming accent PointLights that move to nearest cavern crystal / hydrothermal vent
+const accentLightA = new THREE.PointLight(0x00f0ff, 2.2, 24, 1.5);
+const accentLightB = new THREE.PointLight(0xff6b35, 2.0, 24, 1.5);
+scene.add(accentLightA, accentLightB);
+
+const glowCyan = vr.gfx.glowTexture("#00f0ff");
+const glowGold = vr.gfx.glowTexture("#ffd54f");
+const glowMagenta = vr.gfx.glowTexture("#ff4dff");
+const glowGreen = vr.gfx.glowTexture("#38ef7d");
+const glowOrange = vr.gfx.glowTexture("#ff7b29");
+const rockTex = vr.gfx.noiseTexture("#2a4a5e", "#172b3a", 650);
+rockTex.repeat.set(14, 22);
+const woodTex = vr.gfx.noiseTexture("#4e3322", "#2d1c11", 520);
+woodTex.repeat.set(4, 4);
+
+/* ---------- Procedural Ocean Topography Functions ---------- */
+// Z spans +20 (start pod) down to -180 (deep trench end)
+function baseDepthAtZ(z) {
+  if (z > -28) {
+    // Zone 1: Sunlit Coral Reef (-3.4 to -5.5)
+    const t = THREE.MathUtils.clamp((20 - z) / 48, 0, 1);
+    return -3.2 - t * 2.4;
+  } else if (z > -74) {
+    // Zone 2: Bioluminescent Crystal Caverns (-5.6 to -13.0)
+    const t = (z - -28) / (-74 - -28);
+    return -5.6 - THREE.MathUtils.smoothstep(t, 0, 1) * 7.6;
+  } else if (z > -120) {
+    // Zone 3: Sunken Galleon Plateau (-13.2 to -21.2)
+    const t = (z - -74) / (-120 - -74);
+    return -13.2 - THREE.MathUtils.smoothstep(t, 0, 1) * 8.0;
+  } else {
+    // Zone 4: Deep Hydrothermal Trench (-21.2 to -33.5)
+    const t = THREE.MathUtils.clamp((z - -120) / (-172 - -120), 0, 1);
+    return -21.2 - THREE.MathUtils.smoothstep(t, 0, 1) * 12.3;
+  }
+}
+
+function corridorHalfWidth(z) {
+  if (z > -28) return 28;
+  if (z > -74) return 17; // Crystal cavern canyon
+  if (z > -120) return 25; // Shipwreck basin
+  return 16; // Deep trench canyon
+}
+
+function seabedHeight(x, z) {
+  let h = baseDepthAtZ(z);
+  // Natural dunes & ridges
+  h += Math.sin(x * 0.16 + z * 0.11) * 0.65 + Math.cos(x * 0.29 - z * 0.19) * 0.38;
+
+  // Flat clearing around Galleon keel (Z -86..-110, X -7..7) & Sanctum Altar (Z -162)
+  const gDist = Math.hypot(x * 1.2, (z + 98) * 0.6);
+  if (gDist < 12) {
+    const f = 1 - gDist / 12;
+    h = THREE.MathUtils.lerp(h, -19.8, f * 0.8);
+  }
+  const sDist = Math.hypot(x, z + 162);
+  if (sDist < 11) {
+    const f = 1 - sDist / 11;
+    h = THREE.MathUtils.lerp(h, -32.6, f * 0.88);
+  }
+
+  // Canyon / Trench walls rising steeply outside navigable corridor
+  const hw = corridorHalfWidth(z);
+  const ax = Math.abs(x);
+  if (ax > hw * 0.68) {
+    const edge = (ax - hw * 0.68) / (hw * 0.55);
+    h += Math.min(24, edge * edge * 11.5);
+  }
+  // Back wall behind start & abyss end wall
+  if (z > 15) h += (z - 15) * (z - 15) * 0.55;
+  if (z < -173) h += (-173 - z) * (-173 - z) * 0.65;
+  return h;
+}
+
+function ceilingHeight(x, z) {
+  // Zone 2 Crystal Cavern has an arched stone ceiling
+  if (z < -33 && z > -73) {
+    const archFactor = Math.sin(((z - -33) / (-73 - -33)) * Math.PI);
+    const roof = baseDepthAtZ(z) + 12.1 - (x * x) * 0.024;
+    return THREE.MathUtils.lerp(10.2, roof, Math.min(1, archFactor * 1.4));
+  }
+  return 10.2;
+}
+
+function getZoneInfo(z) {
+  if (z > -30) return { idx: 0, name: "SUNLIT CORAL REEF", fog: 0x074f6b, dens: 0.011, sun: 1.95, diver: 0.55 };
+  if (z > -75) return { idx: 1, name: "CRYSTAL CAVERNS", fog: 0x082a52, dens: 0.0125, sun: 0.75, diver: 1.15 };
+  if (z > -121) return { idx: 2, name: "SUNKEN GALLEON", fog: 0x05283a, dens: 0.0125, sun: 0.55, diver: 1.25 };
+  return { idx: 3, name: "HYDROTHERMAL TRENCH", fog: 0x031122, dens: 0.0135, sun: 0.22, diver: 1.55 };
+}
+
+function getMetersDepth(rigY, rigZ) {
+  // Visual bathymetric depth gauge: 8m at start -> 265m in trench
+  const progress = THREE.MathUtils.clamp((14 - rigZ) / 184, 0, 1);
+  return Math.max(4, Math.round(8 + progress * 225 + Math.max(0, -rigY) * 1.15));
+}
+
+/* ---------- 1. Build Sculpted Vertex-Colored Seabed Mesh ---------- */
+(function buildSeabed() {
+  const segX = 72, segZ = 128;
+  const width = 120, length = 224;
+  const geo = new THREE.PlaneGeometry(width, length, segX, segZ);
+  geo.rotateX(-Math.PI / 2);
+
+  const pos = geo.attributes.position;
+  const cols = new Float32Array(pos.count * 3);
+  const cReef = new THREE.Color(0x287b8a);
+  const cCavern = new THREE.Color(0x182f54);
+  const cWreck = new THREE.Color(0x17323d);
+  const cTrench = new THREE.Color(0x0c1524);
+  const cMagma = new THREE.Color(0xff5722);
+  const cCyanVein = new THREE.Color(0x00e5ff);
+  const tmp = new THREE.Color();
+
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i) - 82; // shifts [-112..112] -> [-194..+30]
+    const y = seabedHeight(x, z);
+    pos.setY(i, y);
+    pos.setZ(i, z);
+
+    if (z > -28) {
+      tmp.copy(cReef);
+      const sandHighlight = Math.sin(x * 0.4 + z * 0.35) * 0.08;
+      tmp.offsetHSL(0, 0, sandHighlight);
+    } else if (z > -74) {
+      const t = THREE.MathUtils.clamp((-28 - z) / 16, 0, 1);
+      tmp.copy(cReef).lerp(cCavern, t);
+      if (Math.sin(x * 0.9 + z * 0.7) > 0.78) tmp.lerp(cCyanVein, 0.32);
+    } else if (z > -120) {
+      const t = THREE.MathUtils.clamp((-74 - z) / 16, 0, 1);
+      tmp.copy(cCavern).lerp(cWreck, t);
+    } else {
+      const t = THREE.MathUtils.clamp((-120 - z) / 16, 0, 1);
+      tmp.copy(cWreck).lerp(cTrench, t);
+      // Glowing hydrothermal magma fissures along trench floor
+      const crack = Math.sin(x * 0.75 + Math.sin(z * 0.22) * 2.2) * Math.cos(z * 0.45);
+      if (Math.abs(x) < 11 && crack > 0.76) {
+        tmp.lerp(cMagma, (crack - 0.76) * 3.5);
+      }
+    }
+    cols[i * 3] = tmp.r;
+    cols[i * 3 + 1] = tmp.g;
+    cols[i * 3 + 2] = tmp.b;
+  }
+  geo.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+  geo.computeVertexNormals();
+
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    map: rockTex,
+    roughness: 0.86,
+    metalness: 0.08
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  scene.add(mesh);
+})();
+
+/* ---------- 2. Shimmering Ocean Surface & Animated Caustic Light Rays ---------- */
+const waterSurface = new THREE.Mesh(
+  new THREE.PlaneGeometry(170, 160, 8, 8),
+  new THREE.MeshStandardMaterial({
+    color: 0x3be8ff,
+    emissive: 0x0e6b88,
+    emissiveIntensity: 0.55,
+    roughness: 0.14,
+    metalness: 0.1,
+    transparent: true,
+    opacity: 0.42,
+    side: THREE.DoubleSide
+  })
+);
+waterSurface.rotation.x = Math.PI / 2;
+waterSurface.position.set(0, 13.2, -32);
+scene.add(waterSurface);
+
+// Volumetric Caustic Sunbeams (InstancedMesh)
+const CAUSTIC_COUNT = 8;
+const causticGeo = new THREE.CylinderGeometry(0.85, 4.4, 21, 12, 1, true);
+const causticMat = new THREE.MeshBasicMaterial({
+  color: 0x7ef9ff,
+  transparent: true,
+  opacity: 0.075,
+  blending: THREE.AdditiveBlending,
+  side: THREE.DoubleSide,
+  depthWrite: false
+});
+const causticInst = new THREE.InstancedMesh(causticGeo, causticMat, CAUSTIC_COUNT);
+const causticData = [];
+{
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < CAUSTIC_COUNT; i++) {
+    const x = randRange(-24, 24);
+    const z = i < 14 ? randRange(-32, 14) : randRange(-108, -74); // mostly sunlit reef + faint shafts over wreck
+    const y = i < 14 ? 4.2 : -3.5;
+    const tiltX = -0.18 + randRange(-0.08, 0.08);
+    const tiltZ = 0.14 + randRange(-0.08, 0.08);
+    const phase = randRange(0, Math.PI * 2);
+    const scale = i < 14 ? randRange(0.8, 1.35) : randRange(0.55, 0.85);
+    causticData.push({ x, y, z, tiltX, tiltZ, phase, scale });
+    dummy.position.set(x, y, z);
+    dummy.rotation.set(tiltX, 0, tiltZ);
+    dummy.scale.set(scale, scale, scale);
+    dummy.updateMatrix();
+    causticInst.setMatrixAt(i, dummy.matrix);
+  }
+  causticInst.instanceMatrix.needsUpdate = true;
+}
+scene.add(causticInst);
+
+/* ---------- 3. Swaying Kelp Stalks & Glowing Coral Clusters (InstancedMesh) ---------- */
+const KELP_COUNT = 135;
+const kelpGeo = new THREE.CylinderGeometry(0.06, 0.13, 4.8, 6, 4);
+kelpGeo.translate(0, 2.4, 0);
+const kelpMat = new THREE.MeshStandardMaterial({
+  color: 0x18a87c,
+  emissive: 0x063d2e,
+  emissiveIntensity: 0.4,
+  roughness: 0.55
+});
+const kelpInst = new THREE.InstancedMesh(kelpGeo, kelpMat, KELP_COUNT);
+kelpInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+const kelpData = [];
+{
+  const c = new THREE.Color();
+  for (let i = 0; i < KELP_COUNT; i++) {
+    const inWreck = i >= 95;
+    const z = inWreck ? randRange(-118, -76) : randRange(-34, 15);
+    const hw = corridorHalfWidth(z) * 0.82;
+    let x = randRange(-hw, hw);
+    if (Math.abs(x) < 3.2 && rand() < 0.65) x += (x >= 0 ? 4.2 : -4.2); // keep main swim channel clear
+    const y = seabedHeight(x, z) - 0.15;
+    const hScale = randRange(0.7, 1.65);
+    const phase = randRange(0, Math.PI * 2);
+    kelpData.push({ x, y, z, hScale, phase });
+    c.setHSL(0.42 + randRange(-0.05, 0.05), 0.72, inWreck ? 0.26 : 0.38);
+    kelpInst.setColorAt(i, c);
+  }
+  kelpInst.instanceColor.needsUpdate = true;
+}
+scene.add(kelpInst);
+
+// Brain / Dome Corals + Branching Staghorn Corals (InstancedMesh)
+(function buildCorals() {
+  const palette = [0xff5c8a, 0xff9e3d, 0x00f5d4, 0xb388ff, 0xffd166, 0x38ef7d, 0xff477e];
+  const domeCount = 130;
+  const domeGeo = new THREE.DodecahedronGeometry(0.68, 1);
+  const domeMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0x225566,
+    emissiveIntensity: 0.38,
+    roughness: 0.48,
+    metalness: 0.1
+  });
+  const domeInst = new THREE.InstancedMesh(domeGeo, domeMat, domeCount);
+
+  const branchCount = 160;
+  const branchGeo = new THREE.ConeGeometry(0.24, 1.65, 6);
+  branchGeo.translate(0, 0.75, 0);
+  const branchMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0x1b4d5c,
+    emissiveIntensity: 0.45,
+    roughness: 0.4,
+    metalness: 0.15
+  });
+  const branchInst = new THREE.InstancedMesh(branchGeo, branchMat, branchCount);
+
+  const dummy = new THREE.Object3D();
+  const col = new THREE.Color();
+
+  for (let i = 0; i < domeCount; i++) {
+    const z = i < 95 ? randRange(-33, 16) : randRange(-74, -33);
+    const hw = corridorHalfWidth(z) * 0.85;
+    const x = randRange(-hw, hw);
+    const y = seabedHeight(x, z);
+    const s = randRange(0.55, 1.55);
+    dummy.position.set(x, y + s * 0.28, z);
+    dummy.rotation.set(randRange(-0.2, 0.2), randRange(0, Math.PI * 2), randRange(-0.2, 0.2));
+    dummy.scale.set(s * 1.2, s * 0.82, s * 1.15);
+    dummy.updateMatrix();
+    domeInst.setMatrixAt(i, dummy.matrix);
+    col.setHex(palette[i % palette.length]);
+    domeInst.setColorAt(i, col);
+  }
+
+  for (let i = 0; i < branchCount; i++) {
+    const z = i < 120 ? randRange(-34, 15) : randRange(-115, -75);
+    const hw = corridorHalfWidth(z) * 0.84;
+    const x = randRange(-hw, hw);
+    const y = seabedHeight(x, z);
+    const s = randRange(0.6, 1.45);
+    dummy.position.set(x, y - 0.1, z);
+    dummy.rotation.set(randRange(-0.32, 0.32), randRange(0, Math.PI * 2), randRange(-0.32, 0.32));
+    dummy.scale.set(s, s * randRange(0.8, 1.4), s);
+    dummy.updateMatrix();
+    branchInst.setMatrixAt(i, dummy.matrix);
+    col.setHex(palette[(i * 3) % palette.length]);
+    branchInst.setColorAt(i, col);
+  }
+
+  domeInst.instanceMatrix.needsUpdate = true;
+  domeInst.instanceColor.needsUpdate = true;
+  branchInst.instanceMatrix.needsUpdate = true;
+  branchInst.instanceColor.needsUpdate = true;
+  scene.add(domeInst, branchInst);
+})();
+
+/* ---------- 4. Zone 2: Bioluminescent Crystal Caverns ---------- */
+const crystalClusterPositions = [];
+(function buildCrystalCaverns() {
+  // Sweeping stone cavern arches framing Zone 2 (Z: -34 to -73)
+  const archMat = new THREE.MeshStandardMaterial({
+    color: 0x1c3252,
+    map: rockTex,
+    roughness: 0.88,
+    metalness: 0.12
+  });
+  for (let i = 0; i < 8; i++) {
+    const z = -35 - i * 5.3;
+    const floorY = baseDepthAtZ(z);
+    const arch = new THREE.Mesh(new THREE.TorusGeometry(14.5, 2.1, 8, 22, Math.PI), archMat);
+    arch.position.set((i % 2 === 0 ? 1 : -1) * 0.8, floorY + 0.5, z);
+    arch.rotation.z = (i % 2 === 0 ? 0.04 : -0.04);
+    scene.add(arch);
+  }
+
+  // Giant Bioluminescent Hexagonal Crystals (InstancedMesh)
+  const CRYSTAL_COUNT = 108;
+  const cryGeo = new THREE.CylinderGeometry(0.12, 0.48, 2.9, 6);
+  cryGeo.translate(0, 1.35, 0);
+  const cryMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0x44ccff,
+    emissiveIntensity: 0.92,
+    roughness: 0.14,
+    metalness: 0.35
+  });
+  const cryInst = new THREE.InstancedMesh(cryGeo, cryMat, CRYSTAL_COUNT);
+  const cryColors = [0x00f5ff, 0xd55cff, 0x38ef7d, 0xff4da6, 0x5ce1e6];
+  const dummy = new THREE.Object3D();
+  const col = new THREE.Color();
+
+  for (let i = 0; i < CRYSTAL_COUNT; i++) {
+    const inTrench = i >= 84;
+    const z = inTrench ? randRange(-170, -124) : randRange(-73, -33);
+    const side = i % 3 === 0 ? 0 : (i % 2 === 0 ? 1 : -1);
+    let x, y, tiltX, tiltZ;
+    if (side === 0) {
+      x = randRange(-12, 12);
+      if (Math.abs(x) < 3.5) x += x >= 0 ? 4.0 : -4.0;
+      y = seabedHeight(x, z) - 0.2;
+      tiltX = randRange(-0.42, 0.42);
+      tiltZ = randRange(-0.42, 0.42);
+    } else {
+      x = side * randRange(9.5, 14.5);
+      const onRoof = !inTrench && i % 4 === 0;
+      y = onRoof ? ceilingHeight(x * 0.5, z) + 0.3 : seabedHeight(x, z) + randRange(0, 2.4);
+      tiltX = randRange(-0.35, 0.35);
+      tiltZ = onRoof ? Math.PI + side * 0.35 : -side * randRange(0.35, 0.75);
+    }
+    const s = randRange(0.7, 1.75);
+    dummy.position.set(x, y, z);
+    dummy.rotation.set(tiltX, randRange(0, Math.PI * 2), tiltZ);
+    dummy.scale.set(s, s * randRange(0.85, 1.5), s);
+    dummy.updateMatrix();
+    cryInst.setMatrixAt(i, dummy.matrix);
+
+    const hex = cryColors[i % cryColors.length];
+    col.setHex(hex);
+    cryInst.setColorAt(i, col);
+
+    if (i % 9 === 0) {
+      crystalClusterPositions.push({ pos: new THREE.Vector3(x, y + 1.2, z), color: hex });
+      const sp = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: hex === 0xd55cff || hex === 0xff4da6 ? glowMagenta : glowCyan,
+          blending: THREE.AdditiveBlending,
+          transparent: true,
+          opacity: 0.55,
+          depthWrite: false
+        })
+      );
+      sp.position.set(x, y + (tiltZ > 2 ? -1.4 : 1.5), z);
+      sp.scale.set(4.5, 4.5, 1);
+      scene.add(sp);
+    }
+  }
+  cryInst.instanceMatrix.needsUpdate = true;
+  cryInst.instanceColor.needsUpdate = true;
+  scene.add(cryInst);
+})();
+
+/* ---------- 5. Zone 3: Sunken Wooden Galleon Shipwreck (Z = -98) ---------- */
+const galleonSails = [];
+(function buildSunkenGalleon() {
+  const wreck = new THREE.Group();
+  wreck.position.set(0, -19.8, -98);
+  wreck.rotation.set(0.03, 0.16, 0.19); // dramatic sunken list on seabed
+
+  const timberMat = new THREE.MeshStandardMaterial({
+    color: 0x5c3d28,
+    map: woodTex,
+    roughness: 0.85,
+    metalness: 0.08
+  });
+  const darkWoodMat = new THREE.MeshStandardMaterial({
+    color: 0x3b2516,
+    map: woodTex,
+    roughness: 0.9,
+    metalness: 0.1
+  });
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: 0xd4a843,
+    emissive: 0x3b2a08,
+    emissiveIntensity: 0.3,
+    roughness: 0.3,
+    metalness: 0.85
+  });
+
+  // Main Keel Spine
+  const keel = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.9, 28), darkWoodMat);
+  keel.position.set(0, 0.45, 0);
+  wreck.add(keel);
+
+  // Lower hull planking deck (open above so diver can swim right between the ribs!)
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.35, 23), timberMat);
+  deck.position.set(0, 1.3, 0);
+  wreck.add(deck);
+
+  // 13 Massive Curved Wooden Hull Ribs
+  const ribGeo = new THREE.TorusGeometry(4.9, 0.28, 7, 18, Math.PI * 1.08);
+  for (let i = 0; i < 13; i++) {
+    const z = -12 + i * 2.0;
+    const taper = 1 - Math.pow(Math.abs(z) / 14.5, 2.1) * 0.42;
+    const rib = new THREE.Mesh(ribGeo, i % 2 === 0 ? timberMat : darkWoodMat);
+    rib.position.set(0, 4.3, z);
+    rib.rotation.z = Math.PI * 0.96;
+    rib.scale.set(taper, 1.0, 1.0);
+    wreck.add(rib);
+  }
+
+  // Stern Castle & Captain's Balcony (at aft Z = +11)
+  const stern = new THREE.Mesh(new THREE.BoxGeometry(6.8, 3.6, 5.4), darkWoodMat);
+  stern.position.set(0, 3.3, 10.5);
+  wreck.add(stern);
+
+  const sternRail = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.9, 0.35), timberMat);
+  sternRail.position.set(0, 5.5, 8.0);
+  wreck.add(sternRail);
+
+  // Captain's Helm Wheel
+  const helmWheel = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.08, 8, 16), brassMat);
+  helmWheel.position.set(0, 6.1, 8.7);
+  wreck.add(helmWheel);
+  const helmPost = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 1.2, 8), darkWoodMat);
+  helmPost.position.set(0, 5.5, 8.85);
+  wreck.add(helmPost);
+
+  // Glowing Brass Stern Lanterns
+  for (const sx of [-2.9, 2.9]) {
+    const lantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 0), brassMat);
+    lantern.position.set(sx, 5.6, 13.3);
+    wreck.add(lantern);
+    const lGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowGold,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false
+      })
+    );
+    lGlow.position.set(sx, 5.6, 13.3);
+    lGlow.scale.set(3.2, 3.2, 1);
+    wreck.add(lGlow);
+  }
+
+  // Bowsprit jutting forward into the deep (-Z = -15.5)
+  const bowsprit = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.36, 9.5, 8), timberMat);
+  bowsprit.rotation.x = -Math.PI * 0.36;
+  bowsprit.position.set(0, 4.4, -15.8);
+  wreck.add(bowsprit);
+
+  // Two Towering Broken Masts + Cross-Yards + Tattered Ghostly Sails
+  const sailMat = new THREE.MeshStandardMaterial({
+    color: 0x99d6dc,
+    emissive: 0x164c5a,
+    emissiveIntensity: 0.35,
+    transparent: true,
+    opacity: 0.52,
+    side: THREE.DoubleSide,
+    roughness: 0.7
+  });
+
+  const mastConfigs = [
+    { z: -4.2, h: 14.5, yardY: 10.8, yardW: 9.2 },
+    { z: 3.6, h: 12.0, yardY: 8.8, yardW: 7.8 }
+  ];
+  for (const mc of mastConfigs) {
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.42, mc.h, 9), darkWoodMat);
+    mast.position.set(0, 1.3 + mc.h * 0.5, mc.z);
+    wreck.add(mast);
+
+    const yard = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, mc.yardW, 8), timberMat);
+    yard.rotation.z = Math.PI / 2;
+    yard.position.set(0, mc.yardY, mc.z);
+    wreck.add(yard);
+
+    const sailGeo = new THREE.PlaneGeometry(mc.yardW * 0.86, 4.8, 10, 6);
+    const sail = new THREE.Mesh(sailGeo, sailMat);
+    sail.position.set(0, mc.yardY - 2.4, mc.z - 0.15);
+    wreck.add(sail);
+    galleonSails.push({ mesh: sail, basePos: sailGeo.attributes.position.array.slice() });
+  }
+
+  // Giant Rusted Iron Anchor beside bow
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x3b444b, roughness: 0.7, metalness: 0.65 });
+  const anchorShank = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 3.2, 8), ironMat);
+  anchorShank.position.set(-5.8, 1.8, -11.5);
+  anchorShank.rotation.z = 0.35;
+  const anchorFluke = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.16, 7, 14, Math.PI), ironMat);
+  anchorFluke.position.set(-5.5, 1.1, -11.5);
+  anchorFluke.rotation.z = Math.PI + 0.35;
+  wreck.add(anchorShank, anchorFluke);
+
+  scene.add(wreck);
+})();
+
+/* ---------- 6. Zone 4: Grand Atlantean Sanctum in the Hydrothermal Trench ---------- */
+(function buildAtlanteanSanctum() {
+  const sanctum = new THREE.Group();
+  sanctum.position.set(0, -32.6, -162);
+
+  const marbleMat = new THREE.MeshStandardMaterial({
+    color: 0x1d4e68,
+    emissive: 0x072638,
+    emissiveIntensity: 0.4,
+    roughness: 0.32,
+    metalness: 0.45
+  });
+  const goldTrimMat = new THREE.MeshStandardMaterial({
+    color: 0xffd54f,
+    emissive: 0x8c5a00,
+    emissiveIntensity: 0.55,
+    roughness: 0.2,
+    metalness: 0.9
+  });
+
+  // Stepped Circular Altar Dais
+  for (let s = 0; s < 3; s++) {
+    const step = new THREE.Mesh(new THREE.CylinderGeometry(5.6 - s * 1.4, 6.1 - s * 1.4, 0.55, 24), marbleMat);
+    step.position.y = 0.28 + s * 0.55;
+    sanctum.add(step);
+  }
+  const altarRing = new THREE.Mesh(new THREE.TorusGeometry(3.2, 0.12, 8, 32), goldTrimMat);
+  altarRing.rotation.x = Math.PI / 2;
+  altarRing.position.y = 1.72;
+  sanctum.add(altarRing);
+
+  // 6 Fluted Columns around Sanctum topped with Glowing Cyan Braziers
+  for (let i = 0; i < 6; i++) {
+    const ang = (i / 6) * Math.PI * 2 + 0.52;
+    const px = Math.cos(ang) * 7.2;
+    const pz = Math.sin(ang) * 7.2;
+    const h = i % 2 === 0 ? 6.4 : 4.9;
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.56, h, 10), marbleMat);
+    col.position.set(px, h * 0.5, pz);
+    sanctum.add(col);
+
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.5, 0.4, 10), goldTrimMat);
+    cap.position.set(px, h + 0.2, pz);
+    sanctum.add(cap);
+
+    const orb = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.36, 1),
+      new THREE.MeshBasicMaterial({ color: 0x00f5ff })
+    );
+    orb.position.set(px, h + 0.72, pz);
+    sanctum.add(orb);
+
+    const sp = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowCyan,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false
+      })
+    );
+    sp.position.set(px, h + 0.72, pz);
+    sp.scale.set(3.4, 3.4, 1);
+    sanctum.add(sp);
+  }
+
+  scene.add(sanctum);
+})();
+
+/* ---------- 7. Ambient Drifting Plankton & Micro-Bubbles Around Player ---------- */
+const PLANKTON_COUNT = 360;
+const planktonPos = new Float32Array(PLANKTON_COUNT * 3);
+const planktonCol = new Float32Array(PLANKTON_COUNT * 3);
+{
+  const c1 = new THREE.Color(0x99faff);
+  const c2 = new THREE.Color(0x4cffb3);
+  const c3 = new THREE.Color(0xe088ff);
+  for (let i = 0; i < PLANKTON_COUNT; i++) {
+    planktonPos[i * 3] = randRange(-22, 22);
+    planktonPos[i * 3 + 1] = randRange(-14, 14);
+    planktonPos[i * 3 + 2] = randRange(-22, 22);
+    const pick = i % 5 === 0 ? c3 : (i % 2 === 0 ? c1 : c2);
+    planktonCol[i * 3] = pick.r;
+    planktonCol[i * 3 + 1] = pick.g;
+    planktonCol[i * 3 + 2] = pick.b;
+  }
+}
+const planktonGeo = new THREE.BufferGeometry();
+planktonGeo.setAttribute("position", new THREE.BufferAttribute(planktonPos, 3));
+planktonGeo.setAttribute("color", new THREE.BufferAttribute(planktonCol, 3));
+const planktonPoints = new THREE.Points(
+  planktonGeo,
+  new THREE.PointsMaterial({
+    size: 0.2,
+    map: glowCyan,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+planktonPoints.frustumCulled = false;
+scene.add(planktonPoints);
+
+/* ============================================================================
+   GAME STATE & PROGRESSION
+   ============================================================================ */
+const SPECIES_META = {
+  turtle: { name: "Green Sea Turtle", pts: 100 },
+  school: { name: "Neon Reef School", pts: 100 },
+  jelly:  { name: "Crystal Medusa Jelly", pts: 110 },
+  manta:  { name: "Imperial Manta Ray", pts: 120 },
+  angler: { name: "Abyssal Anglerfish", pts: 130 }
+};
+const TOTAL_SPECIES = Object.keys(SPECIES_META).length;
+
+const GOALS = [
+  {
+    title: "Survey Sunlit Reef: 2 Treasures & 1 Species",
+    check: (st) => st.treasures >= 2 && st.speciesSet.size >= 1,
+    bonus: 200,
+    msg: "GOAL 1 COMPLETE! ENTER CRYSTAL CAVERNS +200"
+  },
+  {
+    title: "Explore Crystal Caverns (60m+) & 6 Treasures",
+    check: (st) => st.maxDepth >= 60 && st.treasures >= 6 && st.speciesSet.size >= 2,
+    bonus: 300,
+    msg: "GOAL 2 COMPLETE! LOCATE SUNKEN GALLEON +300"
+  },
+  {
+    title: "Salvage Sunken Galleon (120m+) & 11 Treasures",
+    check: (st) => st.maxDepth >= 120 && st.treasures >= 11 && st.speciesSet.size >= 4,
+    bonus: 400,
+    msg: "GOAL 3 COMPLETE! DESCEND TO ABYSSAL TRENCH +400"
+  },
+  {
+    title: "Recover Crown of Atlantis & All 5 Species",
+    check: (st) => st.crownRecovered && st.speciesSet.size >= TOTAL_SPECIES,
+    bonus: 600,
+    msg: "MASTER OCEANOGRAPHER! ATLANTIS CROWN RECOVERED +600"
+  }
+];
+
+const state = {
+  oxygen: 100,
+  score: 0,
+  best: vr.getBest(),
+  treasures: 0,
+  totalTreasures: 0,
+  speciesSet: new Set(),
+  goalIdx: 0,
+  maxDepth: 8,
+  crownRecovered: false,
+  autoCruise: false,
+  gameOver: false,
+  victoryPodShown: false,
+  vel: new THREE.Vector3(),
+  glideTarget: null,
+  glideTimer: 0,
+  swimSfxCd: 0,
+  ventToastCd: 0,
+  lowO2BeepCd: 0,
+  sonicCd: 0,
+  holdSwimTimer: 0,
+  lastInteractAt: -10
+};
+
+function addScore(pts) {
+  state.score += pts;
+  if (state.score > state.best) {
+    state.best = state.score;
+    vr.saveBest(state.score);
+  }
+}
+
+// Helper for invisible gaze/raycast hit sphere inside interactive groups
+const hitSphereMat = new THREE.MeshBasicMaterial({
+  transparent: true,
+  opacity: 0,
+  depthWrite: false,
+  colorWrite: false
+});
+function makeHitSphere(radius) {
+  return new THREE.Mesh(new THREE.SphereGeometry(radius, 10, 8), hitSphereMat);
+}
+
+// Track distance-gated dwell entries so distant objects don't trigger accidental gaze-dwell
+const gatedDwells = [];
+function registerRangedInteractive(obj, maxDwellDist, config) {
+  const entry = vr.registerInteractive(obj, config);
+  gatedDwells.push({ entry, obj, maxDwellDist });
+  return entry;
+}
+function unregisterRangedInteractive(obj) {
+  vr.unregisterInteractive(obj);
+  for (let i = gatedDwells.length - 1; i >= 0; i--) {
+    if (gatedDwells[i].obj === obj) gatedDwells.splice(i, 1);
+  }
+}
+
+/* ============================================================================
+   8. THERMAL BUBBLE VENTS (O2 Refill Stations)
+   ============================================================================ */
+const VENTS_CFG = [
+  { x: 4.2, z: -22 },
+  { x: -5.0, z: -46 },
+  { x: 5.2, z: -68 },
+  { x: -6.8, z: -90 },
+  { x: 5.8, z: -112 },
+  { x: -4.6, z: -136 },
+  { x: 5.4, z: -155 }
+];
+const vents = [];
+const BUBBLES_PER_VENT = 26;
+const ventBubbleInst = new THREE.InstancedMesh(
+  new THREE.SphereGeometry(0.19, 8, 6),
+  new THREE.MeshStandardMaterial({
+    color: 0x99f8ff,
+    emissive: 0x00a8cc,
+    emissiveIntensity: 0.75,
+    roughness: 0.08,
+    metalness: 0.1,
+    transparent: true,
+    opacity: 0.72
+  }),
+  VENTS_CFG.length * BUBBLES_PER_VENT
+);
+ventBubbleInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+ventBubbleInst.frustumCulled = false;
+scene.add(ventBubbleInst);
+
+const ventBubbleSeeds = [];
+{
+  const chimneyMat = new THREE.MeshStandardMaterial({
+    color: 0x1e2c3a,
+    map: rockTex,
+    roughness: 0.85
+  });
+  const coreMat = new THREE.MeshBasicMaterial({ color: 0x38f9ff });
+
+  VENTS_CFG.forEach((vc, idx) => {
+    const y = seabedHeight(vc.x, vc.z);
+    const grp = new THREE.Group();
+    grp.position.set(vc.x, y, vc.z);
+
+    const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 1.45, 2.1, 10), chimneyMat);
+    cone.position.y = 0.95;
+    grp.add(cone);
+
+    const mouth = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.25, 10), coreMat);
+    mouth.position.y = 2.02;
+    grp.add(mouth);
+
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(1.35, 0.06, 8, 24),
+      new THREE.MeshBasicMaterial({ color: 0x38ef7d, transparent: true, opacity: 0.75 })
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 2.4;
+    grp.add(ring);
+
+    const sp = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: idx >= 5 ? glowOrange : glowCyan,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false
+      })
+    );
+    sp.position.y = 2.3;
+    sp.scale.set(4.0, 4.0, 1);
+    grp.add(sp);
+
+    const hit = makeHitSphere(1.35);
+    hit.position.y = 2.8;
+    grp.add(hit);
+
+    scene.add(grp);
+    const ventObj = { x: vc.x, y, z: vc.z, grp, ring };
+    vents.push(ventObj);
+
+    // Gazing or clicking a vent glides you smoothly right into its O2 stream!
+    registerRangedInteractive(grp, 24, {
+      radius: 1.8,
+      dwell: true,
+      dwellTime: 0.7,
+      onActivate: () => {
+        if (state.gameOver) return;
+        state.lastInteractAt = vr.time;
+        state.glideTarget = new THREE.Vector3(vc.x, y + 3.0, vc.z);
+        state.glideTimer = 2.6;
+        vr.sfx.swim();
+        vr.toast("SWIMMING TO O2 THERMAL VENT 🫧", "#38ef7d", 1.1);
+      }
+    });
+
+    for (let b = 0; b < BUBBLES_PER_VENT; b++) {
+      ventBubbleSeeds.push({
+        ventIdx: idx,
+        offset: b / BUBBLES_PER_VENT,
+        speed: randRange(0.22, 0.36),
+        wobble: randRange(0, Math.PI * 2),
+        rad: randRange(0.15, 0.95),
+        scale: randRange(0.65, 1.55)
+      });
+    }
+  });
+}
+
+/* ============================================================================
+   9. GLOWING SWIM WAYPOINT RINGS (Effortless Hands-Free & Guided Swimming)
+   ============================================================================ */
+const WAYPOINT_COORDS = [
+  [0, 1.8, -6],
+  [-3.2, 0.8, -19],
+  [2.6, -1.2, -32],
+  [-2.4, -3.8, -46],
+  [2.2, -6.2, -60],
+  [0.0, -8.8, -74],
+  [-2.8, -12.5, -87],
+  [0.2, -14.2, -98],   // Right through the Sunken Galleon hull!
+  [2.5, -16.2, -112],
+  [-1.8, -20.5, -127],
+  [1.6, -24.5, -142],
+  [0.0, -28.0, -154]   // Gateway to Atlantean Sanctum
+];
+
+const swimRings = [];
+{
+  const ringGeo = new THREE.TorusGeometry(1.55, 0.075, 10, 32);
+  WAYPOINT_COORDS.forEach(([x, y, z], idx) => {
+    const grp = new THREE.Group();
+    grp.position.set(x, y, z);
+
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x00f0ff,
+      transparent: true,
+      opacity: 0.68
+    });
+    const torus = new THREE.Mesh(ringGeo, mat);
+    grp.add(torus);
+
+    const inner = new THREE.Mesh(
+      new THREE.TorusGeometry(1.22, 0.03, 8, 24),
+      new THREE.MeshBasicMaterial({ color: 0x7affd4, transparent: true, opacity: 0.45 })
+    );
+    grp.add(inner);
+
+    const hit = makeHitSphere(1.45);
+    grp.add(hit);
+
+    // Orient toward next ring
+    if (idx + 1 < WAYPOINT_COORDS.length) {
+      const [nx, ny, nz] = WAYPOINT_COORDS[idx + 1];
+      grp.lookAt(nx, ny, nz);
+    }
+
+    scene.add(grp);
+    const ringObj = { grp, torus, inner, pos: new THREE.Vector3(x, y, z), passed: false };
+    swimRings.push(ringObj);
+
+    registerRangedInteractive(grp, 26, {
+      radius: 1.7,
+      dwell: true,
+      dwellTime: 0.62,
+      onActivate: () => {
+        if (state.gameOver) return;
+        state.lastInteractAt = vr.time;
+        state.glideTarget = new THREE.Vector3(x, y - 1.35, z);
+        state.glideTimer = 2.8;
+        vr.sfx.swim();
+        vr.particles.emit({ pos: ringObj.pos, count: 14, color: 0x00f0ff, speed: 2.4, spread: 1.2, life: 0.6, gravity: -1.2 });
+      }
+    });
+  });
+}
+
+/* ============================================================================
+   10. TREASURE DISCOVERY: CHESTS (8), GIANT PEARL CLAMS (8), ATLANTEAN RELICS (6)
+   ============================================================================ */
+const treasures = [];
+
+const goldMat = new THREE.MeshStandardMaterial({
+  color: 0xffd54f,
+  emissive: 0x996500,
+  emissiveIntensity: 0.55,
+  roughness: 0.18,
+  metalness: 0.92
+});
+const chestWoodMat = new THREE.MeshStandardMaterial({
+  color: 0x6d3f20,
+  map: woodTex,
+  roughness: 0.72,
+  metalness: 0.15
+});
+const clamShellMat = new THREE.MeshStandardMaterial({
+  color: 0xe6b8d8,
+  emissive: 0x3b1d4a,
+  emissiveIntensity: 0.3,
+  roughness: 0.42,
+  metalness: 0.22
+});
+const pearlMat = new THREE.MeshStandardMaterial({
+  color: 0xfff8f0,
+  emissive: 0x80d8ff,
+  emissiveIntensity: 0.65,
+  roughness: 0.06,
+  metalness: 0.35
+});
+
+function triggerTreasure(t) {
+  if (t.collected || state.gameOver) return;
+  state.lastInteractAt = vr.time;
+
+  // If player gazed/clicked from far away (> 8.2m), glide them right up to the treasure!
+  const eyePos = new THREE.Vector3().setFromMatrixPosition(vr.camera.matrixWorld);
+  const dist = eyePos.distanceTo(t.worldCenter);
+  if (dist > 8.2) {
+    state.glideTarget = t.worldCenter.clone().add(new THREE.Vector3(0, -0.7, 1.6));
+    state.glideTimer = 2.6;
+    vr.sfx.swim();
+    vr.toast(`SWIMMING TO ${t.label.toUpperCase()}...`, "#ffd54f", 1.0);
+    return;
+  }
+
+  t.collected = true;
+  t.anim = 0.001;
+  state.treasures++;
+  if (t.isCrown) state.crownRecovered = true;
+
+  addScore(t.pts);
+  vr.vibrate([25, 20, 40]);
+
+  if (t.kind === "chest") {
+    vr.sfx.coin();
+    setTimeout(() => vr.sfx.success(), 90);
+  } else if (t.kind === "clam") {
+    vr.sfx.grab();
+    vr.sfx.coin();
+  } else {
+    vr.sfx.powerup();
+  }
+
+  vr.particles.emit({
+    pos: t.worldCenter,
+    count: t.isCrown ? 42 : 24,
+    color: t.kind === "clam" ? 0x99f6ff : 0xffd54f,
+    speed: 3.6,
+    spread: 1.15,
+    life: 0.9,
+    gravity: -1.4
+  });
+
+  vr.toast(`${t.label.toUpperCase()}! +${t.pts}`, t.kind === "clam" ? "#88f7ff" : "#ffd54f", 1.5);
+  if (t.beacon) t.beacon.visible = false;
+  if (t.hit) t.hit.visible = false;
+  unregisterRangedInteractive(t.grp);
+  if (state.victoryPodShown && !state.gameOver) {
+    updateDivePodBoard("EXPEDITION COMPLETE — DIVE POD", "#ffd54f");
+  }
+}
+
+// A) 8 Sunken Treasure Chests
+const CHEST_COORDS = [
+  { x: -6.5, z: -8, rot: 0.5 },
+  { x: 7.4, z: -25, rot: -0.7 },
+  { x: -6.8, z: -41, rot: 0.6 },
+  { x: 6.4, z: -62, rot: -0.8 },
+  { x: 0.3, z: -96, yOverride: -18.2, rot: 0.16 }, // Inside Galleon main deck!
+  { x: 0.7, z: -87.6, yOverride: -14.45, rot: 3.1 }, // Galleon stern castle!
+  { x: -5.8, z: -131, rot: 0.8 },
+  { x: 6.2, z: -149, rot: -0.7 }
+];
+
+CHEST_COORDS.forEach((cc) => {
+  const grp = new THREE.Group();
+  const y = cc.yOverride !== undefined ? cc.yOverride : seabedHeight(cc.x, cc.z);
+  grp.position.set(cc.x, y, cc.z);
+  grp.rotation.y = cc.rot;
+
+  const base = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.58, 0.78), chestWoodMat);
+  base.position.y = 0.29;
+  grp.add(base);
+
+  for (const bx of [-0.42, 0.42]) {
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.62, 0.82), goldMat);
+    band.position.set(bx, 0.3, 0);
+    grp.add(band);
+  }
+  const lock = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.1), goldMat);
+  lock.position.set(0, 0.52, 0.41);
+  grp.add(lock);
+
+  // Hinged Lid Pivot at back edge (z = -0.38, y = 0.58)
+  const lidPivot = new THREE.Group();
+  lidPivot.position.set(0, 0.58, -0.38);
+  const lidMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.39, 0.39, 1.18, 12, 1, false, 0, Math.PI),
+    chestWoodMat
+  );
+  lidMesh.rotation.z = Math.PI / 2;
+  lidMesh.rotation.x = -Math.PI / 2;
+  lidMesh.position.set(0, 0, 0.38);
+  lidPivot.add(lidMesh);
+  grp.add(lidPivot);
+
+  // Gold coins hoard inside chest
+  const hoard = new THREE.Mesh(
+    new THREE.SphereGeometry(0.42, 12, 8),
+    new THREE.MeshBasicMaterial({ color: 0xffe066 })
+  );
+  hoard.scale.set(1.2, 0.4, 0.75);
+  hoard.position.set(0, 0.52, 0);
+  grp.add(hoard);
+
+  const beacon = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowGold,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      opacity: 0.7,
+      depthWrite: false
+    })
+  );
+  beacon.position.y = 1.25;
+  beacon.scale.set(2.8, 2.8, 1);
+  grp.add(beacon);
+
+  const hit = makeHitSphere(1.2);
+  hit.position.y = 0.6;
+  grp.add(hit);
+
+  scene.add(grp);
+  const t = {
+    kind: "chest",
+    label: "Treasure Chest",
+    pts: 150,
+    grp,
+    lidPivot,
+    hoard,
+    beacon,
+    hit,
+    worldCenter: new THREE.Vector3(cc.x, y + 0.65, cc.z),
+    collected: false,
+    anim: 0
+  };
+  treasures.push(t);
+  registerRangedInteractive(grp, 19, {
+    radius: 1.75,
+    dwell: true,
+    dwellTime: 0.72,
+    onActivate: () => triggerTreasure(t)
+  });
+});
+
+// B) 8 Giant Pearl Clamshells
+const CLAM_COORDS = [
+  { x: 5.5, z: -4, rot: -0.5 },
+  { x: -8.2, z: -17, rot: 0.9 },
+  { x: 3.4, z: -29, rot: -0.4 },
+  { x: 7.5, z: -38, rot: -1.1 },
+  { x: -7.2, z: -55, rot: 0.8 },
+  { x: 4.5, z: -70, rot: -0.6 },
+  { x: -7.8, z: -98, rot: 1.1 },
+  { x: 7.6, z: -107, rot: -0.9 }
+];
+
+CLAM_COORDS.forEach((cc, idx) => {
+  const grp = new THREE.Group();
+  const y = seabedHeight(cc.x, cc.z);
+  grp.position.set(cc.x, y + 0.08, cc.z);
+  grp.rotation.y = cc.rot;
+
+  const lower = new THREE.Mesh(
+    new THREE.SphereGeometry(0.72, 14, 8, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5),
+    clamShellMat
+  );
+  lower.scale.set(1.15, 0.55, 0.95);
+  lower.position.y = 0.22;
+  grp.add(lower);
+
+  const upperPivot = new THREE.Group();
+  upperPivot.position.set(0, 0.24, -0.58);
+  const upper = new THREE.Mesh(
+    new THREE.SphereGeometry(0.72, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5),
+    clamShellMat
+  );
+  upper.scale.set(1.15, 0.55, 0.95);
+  upper.position.set(0, 0, 0.58);
+  upperPivot.add(upper);
+  upperPivot.rotation.x = -0.48;
+  grp.add(upperPivot);
+
+  const pearl = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 12), pearlMat);
+  pearl.position.set(0, 0.34, 0.05);
+  grp.add(pearl);
+
+  const beacon = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowCyan,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false
+    })
+  );
+  beacon.position.set(0, 0.65, 0.05);
+  beacon.scale.set(2.4, 2.4, 1);
+  grp.add(beacon);
+
+  const hit = makeHitSphere(1.15);
+  hit.position.y = 0.45;
+  grp.add(hit);
+
+  scene.add(grp);
+  const t = {
+    kind: "clam",
+    label: "Giant Luminous Pearl",
+    pts: 125,
+    grp,
+    upperPivot,
+    pearl,
+    beacon,
+    hit,
+    phase: idx * 1.1,
+    worldCenter: new THREE.Vector3(cc.x, y + 0.48, cc.z),
+    collected: false,
+    anim: 0
+  };
+  treasures.push(t);
+  registerRangedInteractive(grp, 18, {
+    radius: 1.75,
+    dwell: true,
+    dwellTime: 0.7,
+    onActivate: () => triggerTreasure(t)
+  });
+});
+
+// C) 6 Golden Atlantean Relics (ending with the Crown of Atlantis!)
+const RELIC_COORDS = [
+  { x: -9.5, z: -27, label: "Atlantean Sun Disc", pts: 250 },
+  { x: -9.2, z: -49, label: "Crystal Astrolabe Relic", pts: 250 },
+  { x: 9.0, z: -66, label: "Poseidon Chalice Relic", pts: 250 },
+  { x: -0.3, z: -108.5, yOverride: -18.3, label: "Galleon Navigator Relic", pts: 250 },
+  { x: -6.5, z: -143, label: "Abyssal Trident Crest", pts: 250 },
+  { x: 0.0, z: -162, yOverride: -30.7, label: "Crown of Atlantis", pts: 400, isCrown: true }
+];
+
+RELIC_COORDS.forEach((rc) => {
+  const grp = new THREE.Group();
+  const y = rc.yOverride !== undefined ? rc.yOverride : seabedHeight(rc.x, rc.z);
+  grp.position.set(rc.x, y, rc.z);
+
+  if (!rc.isCrown) {
+    const ped = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.62, 1.1, 8),
+      new THREE.MeshStandardMaterial({ color: 0x1f4961, roughness: 0.5, metalness: 0.3 })
+    );
+    ped.position.y = 0.55;
+    grp.add(ped);
+  }
+
+  const relicSpin = new THREE.Group();
+  relicSpin.position.y = rc.isCrown ? 0.95 : 1.7;
+
+  const outerRing = new THREE.Mesh(new THREE.TorusGeometry(rc.isCrown ? 0.68 : 0.46, 0.075, 10, 24), goldMat);
+  relicSpin.add(outerRing);
+
+  const innerRing = new THREE.Mesh(new THREE.TorusGeometry(rc.isCrown ? 0.46 : 0.3, 0.055, 8, 20), goldMat);
+  innerRing.rotation.y = Math.PI / 2;
+  relicSpin.add(innerRing);
+
+  const core = new THREE.Mesh(
+    new THREE.OctahedronGeometry(rc.isCrown ? 0.28 : 0.18, 0),
+    new THREE.MeshBasicMaterial({ color: rc.isCrown ? 0x00ffff : 0x7affea })
+  );
+  relicSpin.add(core);
+
+  if (rc.isCrown) {
+    // Crown spires
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2;
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.42, 5), goldMat);
+      spire.position.set(Math.cos(a) * 0.52, 0.46, Math.sin(a) * 0.52);
+      relicSpin.add(spire);
+    }
+  }
+  grp.add(relicSpin);
+
+  const beacon = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowGold,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false
+    })
+  );
+  beacon.position.y = relicSpin.position.y;
+  beacon.scale.set(rc.isCrown ? 5.2 : 3.4, rc.isCrown ? 5.2 : 3.4, 1);
+  grp.add(beacon);
+
+  const hit = makeHitSphere(1.3);
+  hit.position.y = relicSpin.position.y;
+  grp.add(hit);
+
+  scene.add(grp);
+  const t = {
+    kind: "relic",
+    label: rc.label,
+    pts: rc.pts,
+    isCrown: !!rc.isCrown,
+    grp,
+    relicSpin,
+    baseSpinY: relicSpin.position.y,
+    beacon,
+    hit,
+    worldCenter: new THREE.Vector3(rc.x, y + relicSpin.position.y, rc.z),
+    collected: false,
+    anim: 0
+  };
+  treasures.push(t);
+  registerRangedInteractive(grp, 20, {
+    radius: 1.85,
+    dwell: true,
+    dwellTime: 0.72,
+    onActivate: () => triggerTreasure(t)
+  });
+});
+
+state.totalTreasures = treasures.length;
+
+/* ============================================================================
+   11. INTERACTIVE MARINE LIFE & 3D BIO-SCANNER
+   ============================================================================ */
+const creatures = []; // unified scan list: { species, grp, center, radius, scanned, reactTimer, ... }
+
+function completeCreatureScan(c) {
+  if (c.scanned || state.gameOver) return;
+  c.scanned = true;
+  c.reactTimer = 2.4;
+
+  const meta = SPECIES_META[c.species];
+  const isNewSpecies = !state.speciesSet.has(c.species);
+  state.speciesSet.add(c.species);
+
+  const pts = meta.pts + (isNewSpecies ? 150 : 0);
+  addScore(pts);
+  vr.vibrate([20, 30, 20]);
+  vr.sfx.powerup();
+
+  vr.particles.emit({
+    pos: c.center,
+    count: 26,
+    color: isNewSpecies ? 0x38ef7d : 0x00f0ff,
+    speed: 3.1,
+    spread: 1.2,
+    life: 0.85,
+    gravity: -0.8
+  });
+
+  if (isNewSpecies) {
+    vr.toast(`NEW SPECIES: ${meta.name.toUpperCase()} (${state.speciesSet.size}/${TOTAL_SPECIES}) +${pts}`, "#38ef7d", 1.8);
+  } else {
+    vr.toast(`BIO-SCANNED ${meta.name.toUpperCase()} +${pts}`, "#00e5ff", 1.3);
+  }
+}
+
+// A) 4 Animated 3D Sea Turtles
+const turtles = [];
+[
+  { cx: -4.5, cy: 1.2, cz: -10, rx: 6.5, rz: 5.0, spd: 0.38, ph: 0.2 },
+  { cx: 5.5, cy: 0.5, cz: -21, rx: 5.8, rz: 5.5, spd: -0.34, ph: 1.9 },
+  { cx: -2.0, cy: -2.5, cz: -36, rx: 6.0, rz: 4.5, spd: 0.36, ph: 3.4 },
+  { cx: 4.2, cy: -11.5, cz: -80, rx: 6.5, rz: 5.0, spd: -0.32, ph: 4.8 }
+].forEach((cfg) => {
+  const grp = new THREE.Group();
+  const shellMat = new THREE.MeshStandardMaterial({
+    color: 0x2a8c6a,
+    emissive: 0x0d3d2e,
+    emissiveIntensity: 0.35,
+    roughness: 0.38,
+    metalness: 0.2
+  });
+  const skinMat = new THREE.MeshStandardMaterial({
+    color: 0x56b886,
+    roughness: 0.55
+  });
+
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(0.56, 12, 10), shellMat);
+  shell.scale.set(0.95, 0.42, 1.22);
+  grp.add(shell);
+
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.54, 0.055, 7, 18), goldMat);
+  rim.rotation.x = Math.PI / 2;
+  rim.scale.set(0.96, 1.22, 1);
+  grp.add(rim);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), skinMat);
+  head.scale.set(0.88, 0.82, 1.25);
+  head.position.set(0, 0.06, 0.78);
+  grp.add(head);
+
+  const flippers = [];
+  for (const side of [-1, 1]) {
+    const flPivot = new THREE.Group();
+    flPivot.position.set(side * 0.44, -0.02, 0.32);
+    const fl = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.05, 0.22), skinMat);
+    fl.position.set(side * 0.26, 0, -0.04);
+    fl.rotation.y = -side * 0.28;
+    flPivot.add(fl);
+    grp.add(flPivot);
+    flippers.push({ pivot: flPivot, side, front: true });
+
+    const rlPivot = new THREE.Group();
+    rlPivot.position.set(side * 0.32, -0.04, -0.52);
+    const rl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.04, 0.18), skinMat);
+    rl.position.set(side * 0.12, 0, -0.08);
+    rlPivot.add(rl);
+    grp.add(rlPivot);
+    flippers.push({ pivot: rlPivot, side, front: false });
+  }
+
+  scene.add(grp);
+  const entry = {
+    species: "turtle",
+    grp,
+    shellMat,
+    flippers,
+    cfg,
+    center: new THREE.Vector3(cfg.cx, cfg.cy, cfg.cz),
+    radius: 1.55,
+    scanned: false,
+    reactTimer: 0
+  };
+  turtles.push(entry);
+  creatures.push(entry);
+});
+
+// B) 4 Graceful Giant Manta Rays
+const mantas = [];
+[
+  { cx: 0.5, cy: 3.6, cz: -24, rx: 10.5, rz: 6.5, spd: 0.28, ph: 0.6 },
+  { cx: -1.5, cy: -4.2, cz: -58, rx: 8.5, rz: 5.5, spd: -0.3, ph: 2.1 },
+  { cx: 0.0, cy: -8.2, cz: -97, rx: 11.5, rz: 7.5, spd: 0.26, ph: 3.7 }, // Soaring above Galleon masts!
+  { cx: 0.5, cy: -19.5, cz: -138, rx: 8.8, rz: 6.0, spd: -0.29, ph: 5.1 }
+].forEach((cfg) => {
+  const grp = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0x163858,
+    emissive: 0x006888,
+    emissiveIntensity: 0.45,
+    roughness: 0.28,
+    metalness: 0.35,
+    side: THREE.DoubleSide
+  });
+  const glowStripeMat = new THREE.MeshBasicMaterial({ color: 0x00f5ff });
+
+  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.65, 12, 10), bodyMat);
+  torso.scale.set(1.1, 0.26, 1.55);
+  grp.add(torso);
+
+  // Cephalic horn lobes
+  for (const s of [-1, 1]) {
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.46, 6), bodyMat);
+    horn.rotation.x = Math.PI / 2;
+    horn.position.set(s * 0.32, 0, 1.05);
+    grp.add(horn);
+  }
+
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.06, 1.9, 6), bodyMat);
+  tail.rotation.x = -Math.PI / 2;
+  tail.position.set(0, 0, -1.75);
+  grp.add(tail);
+
+  // Articulated Inner & Outer Wings for real undulating manta flight
+  const wings = [];
+  for (const s of [-1, 1]) {
+    const innerPiv = new THREE.Group();
+    innerPiv.position.set(s * 0.48, 0, 0.05);
+    const innerMesh = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.06, 1.32), bodyMat);
+    innerMesh.position.set(s * 0.45, 0, -0.05);
+    innerMesh.rotation.y = -s * 0.22;
+    innerPiv.add(innerMesh);
+
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.075, 0.1), glowStripeMat);
+    stripe.position.set(s * 0.42, 0.01, 0.18);
+    innerPiv.add(stripe);
+
+    const outerPiv = new THREE.Group();
+    outerPiv.position.set(s * 0.9, 0, -0.1);
+    const outerMesh = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.05, 4), bodyMat);
+    outerMesh.rotation.z = -s * (Math.PI / 2);
+    outerMesh.scale.set(0.14, 1.0, 1.2);
+    outerMesh.position.set(s * 0.48, 0, -0.12);
+    outerPiv.add(outerMesh);
+
+    innerPiv.add(outerPiv);
+    grp.add(innerPiv);
+    wings.push({ innerPiv, outerPiv, side: s });
+  }
+
+  scene.add(grp);
+  const entry = {
+    species: "manta",
+    grp,
+    bodyMat,
+    wings,
+    cfg,
+    center: new THREE.Vector3(cfg.cx, cfg.cy, cfg.cz),
+    radius: 2.1,
+    scanned: false,
+    reactTimer: 0
+  };
+  mantas.push(entry);
+  creatures.push(entry);
+});
+
+// C) 4 Schools of Tropical Fish (128 fish in 1 InstancedMesh!)
+const SCHOOLS_CFG = [
+  { cx: 3.8, cy: 0.8, cz: -12, rad: 3.4 },
+  { cx: -5.2, cy: -0.5, cz: -26, rad: 3.6 },
+  { cx: 2.5, cy: -6.0, cz: -51, rad: 3.2 },
+  { cx: -2.2, cy: -13.5, cz: -93, rad: 3.8 }
+];
+const FISH_PER_SCHOOL = 32;
+const fishGeo = new THREE.ConeGeometry(0.13, 0.48, 5);
+fishGeo.rotateX(Math.PI / 2);
+fishGeo.scale(0.55, 1.0, 1.0);
+const fishInst = new THREE.InstancedMesh(
+  fishGeo,
+  new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0x1a4455,
+    emissiveIntensity: 0.45,
+    roughness: 0.3
+  }),
+  SCHOOLS_CFG.length * FISH_PER_SCHOOL
+);
+fishInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+fishInst.frustumCulled = false;
+scene.add(fishInst);
+
+const schools = [];
+const fishSeeds = [];
+{
+  const fishPalette = [0xffb703, 0x00f5d4, 0xff5d8f, 0x4cc9f0, 0xfee440];
+  const col = new THREE.Color();
+  SCHOOLS_CFG.forEach((sc, sIdx) => {
+    const entry = {
+      species: "school",
+      cfg: sc,
+      center: new THREE.Vector3(sc.cx, sc.cy, sc.cz),
+      radius: 2.6,
+      scanned: false,
+      reactTimer: 0
+    };
+    schools.push(entry);
+    creatures.push(entry);
+
+    for (let f = 0; f < FISH_PER_SCHOOL; f++) {
+      const idx = sIdx * FISH_PER_SCHOOL + f;
+      col.setHex(fishPalette[(sIdx + f) % fishPalette.length]);
+      fishInst.setColorAt(idx, col);
+      fishSeeds.push({
+        schoolIdx: sIdx,
+        angOffset: (f / FISH_PER_SCHOOL) * Math.PI * 2 + randRange(-0.2, 0.2),
+        rFactor: randRange(0.42, 1.15),
+        yOffset: randRange(-1.1, 1.1),
+        spd: randRange(0.85, 1.25),
+        wag: randRange(0, Math.PI * 2)
+      });
+    }
+  });
+  fishInst.instanceColor.needsUpdate = true;
+}
+
+// D) 7 Pulsing Bioluminescent Jellyfish
+const jellies = [];
+[
+  { x: -4.2, y: -3.0, z: -40, hex: 0x00f5ff },
+  { x: 4.8, y: -4.5, z: -50, hex: 0xff4dff },
+  { x: -3.5, y: -6.8, z: -64, hex: 0xb388ff },
+  { x: 5.5, y: -8.5, z: -72, hex: 0x00f5ff },
+  { x: -5.8, y: -13.0, z: -103, hex: 0xff4dff },
+  { x: 4.4, y: -22.5, z: -133, hex: 0x00f5ff },
+  { x: -4.5, y: -26.5, z: -151, hex: 0xff4dff }
+].forEach((jc, idx) => {
+  const grp = new THREE.Group();
+  grp.position.set(jc.x, jc.y, jc.z);
+
+  const bellMat = new THREE.MeshPhysicalMaterial({
+    color: jc.hex,
+    emissive: jc.hex,
+    emissiveIntensity: 0.72,
+    roughness: 0.12,
+    transparent: true,
+    opacity: 0.72,
+    side: THREE.DoubleSide
+  });
+  const bell = new THREE.Mesh(
+    new THREE.SphereGeometry(0.56, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
+    bellMat
+  );
+  grp.add(bell);
+
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(0.24, 10, 8),
+    new THREE.MeshBasicMaterial({ color: 0xffffff })
+  );
+  core.position.y = -0.05;
+  grp.add(core);
+
+  const tentacles = [];
+  const tentMat = new THREE.MeshBasicMaterial({
+    color: jc.hex,
+    transparent: true,
+    opacity: 0.75
+  });
+  for (let k = 0; k < 7; k++) {
+    const a = (k / 7) * Math.PI * 2;
+    const tMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.008, 1.35, 5), tentMat);
+    tMesh.position.set(Math.cos(a) * 0.28, -0.72, Math.sin(a) * 0.28);
+    grp.add(tMesh);
+    tentacles.push({ mesh: tMesh, a });
+  }
+
+  const sp = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: jc.hex === 0x00f5ff ? glowCyan : glowMagenta,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      opacity: 0.7,
+      depthWrite: false
+    })
+  );
+  sp.scale.set(2.8, 2.8, 1);
+  grp.add(sp);
+
+  scene.add(grp);
+  const entry = {
+    species: "jelly",
+    grp,
+    bell,
+    bellMat,
+    tentacles,
+    basePos: new THREE.Vector3(jc.x, jc.y, jc.z),
+    phase: idx * 1.15,
+    center: new THREE.Vector3(jc.x, jc.y, jc.z),
+    radius: 1.5,
+    scanned: false,
+    reactTimer: 0
+  };
+  jellies.push(entry);
+  creatures.push(entry);
+});
+
+/* ============================================================================
+   12. DEEP-SEA HAZARDS: SPIKY SEA MINES & GLOWING-LURE ANGLERFISH
+   ============================================================================ */
+// A) Spiky Sea Mines on Anchor Chains
+const mines = [];
+[
+  { x: 2.8, y: -7.5, z: -65 },
+  { x: -3.8, y: -13.8, z: -85 },
+  { x: 4.0, y: -14.8, z: -101 },
+  { x: -2.6, y: -17.2, z: -115 },
+  { x: 2.9, y: -22.5, z: -129 },
+  { x: -3.2, y: -25.8, z: -145 },
+  { x: 3.2, y: -28.2, z: -156 }
+].forEach((mc, idx) => {
+  const grp = new THREE.Group();
+  grp.position.set(mc.x, mc.y, mc.z);
+
+  const hullMat = new THREE.MeshStandardMaterial({
+    color: 0x26303a,
+    roughness: 0.45,
+    metalness: 0.78
+  });
+  const spikeMat = new THREE.MeshStandardMaterial({
+    color: 0xff3d4d,
+    emissive: 0x990011,
+    emissiveIntensity: 0.75,
+    roughness: 0.3
+  });
+
+  const ball = new THREE.Mesh(new THREE.IcosahedronGeometry(0.68, 1), hullMat);
+  grp.add(ball);
+
+  // 10 Spiky Detonator Horns
+  const dirs = [
+    [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
+    [0.7, 0.7, 0], [-0.7, 0.7, 0], [0, 0.7, 0.7], [0, 0.7, -0.7]
+  ];
+  const qTmp = new THREE.Quaternion();
+  const upV = new THREE.Vector3(0, 1, 0);
+  for (const [dx, dy, dz] of dirs) {
+    const v = new THREE.Vector3(dx, dy, dz).normalize();
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.42, 6), spikeMat);
+    horn.position.copy(v).multiplyScalar(0.78);
+    qTmp.setFromUnitVectors(upV, v);
+    horn.quaternion.copy(qTmp);
+    grp.add(horn);
+  }
+
+  // Tether chain down to seabed
+  const floorY = seabedHeight(mc.x, mc.z);
+  const chainLen = Math.max(1, mc.y - floorY);
+  const chain = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.045, 0.045, chainLen, 6),
+    hullMat
+  );
+  chain.position.y = -chainLen * 0.5 - 0.5;
+  grp.add(chain);
+
+  scene.add(grp);
+  mines.push({
+    grp,
+    ball,
+    spikeMat,
+    basePos: new THREE.Vector3(mc.x, mc.y, mc.z),
+    pos: new THREE.Vector3(mc.x, mc.y, mc.z),
+    pushOffset: new THREE.Vector3(),
+    phase: idx * 1.3,
+    cooldown: 0,
+    disarmedTimer: 0
+  });
+});
+
+// B) 5 Lurking Glowing-Lure Anglerfish
+const anglers = [];
+[
+  { x: -5.5, y: -15.5, z: -92 },
+  { x: 5.2, y: -17.5, z: -110 },
+  { x: -4.4, y: -22.5, z: -126 },
+  { x: 4.8, y: -25.8, z: -141 },
+  { x: -4.2, y: -28.8, z: -153 }
+].forEach((ac, idx) => {
+  const grp = new THREE.Group();
+  grp.position.set(ac.x, ac.y, ac.z);
+
+  const skinMat = new THREE.MeshStandardMaterial({
+    color: 0x261738,
+    emissive: 0x0d0618,
+    emissiveIntensity: 0.4,
+    roughness: 0.55,
+    metalness: 0.2
+  });
+  const toothMat = new THREE.MeshBasicMaterial({ color: 0xfff5e4 });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffd000 });
+
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.68, 14, 12), skinMat);
+  body.scale.set(0.92, 0.88, 1.22);
+  grp.add(body);
+
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.72, 5), skinMat);
+  tail.rotation.x = Math.PI / 2;
+  tail.position.set(0, 0, -0.95);
+  grp.add(tail);
+
+  for (const s of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), eyeMat);
+    eye.position.set(s * 0.42, 0.22, 0.56);
+    grp.add(eye);
+  }
+
+  // Articulated Lower Jaw with Spiky Fangs
+  const jaw = new THREE.Group();
+  jaw.position.set(0, -0.22, 0.35);
+  const jawBone = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.16, 0.58), skinMat);
+  jawBone.position.set(0, -0.04, 0.28);
+  jaw.add(jawBone);
+  for (let t = -2; t <= 2; t++) {
+    const fang = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.24, 5), toothMat);
+    fang.position.set(t * 0.13, 0.12, 0.52 - Math.abs(t) * 0.04);
+    jaw.add(fang);
+  }
+  grp.add(jaw);
+
+  // Curved Dorsal Stalk + Pulsing Bioluminescent Esca Lure
+  const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.04, 0.95, 6), skinMat);
+  stalk.rotation.x = 0.72;
+  stalk.position.set(0, 0.62, 0.55);
+  grp.add(stalk);
+
+  const lure = new THREE.Mesh(
+    new THREE.SphereGeometry(0.14, 10, 8),
+    new THREE.MeshBasicMaterial({ color: 0x69ff97 })
+  );
+  lure.position.set(0, 0.88, 0.96);
+  grp.add(lure);
+
+  const lureGlow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowGreen,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false
+    })
+  );
+  lureGlow.position.copy(lure.position);
+  lureGlow.scale.set(2.6, 2.6, 1);
+  grp.add(lureGlow);
+
+  const hit = makeHitSphere(1.35);
+  grp.add(hit);
+
+  scene.add(grp);
+  const entry = {
+    species: "angler",
+    grp,
+    jaw,
+    lureGlow,
+    home: new THREE.Vector3(ac.x, ac.y, ac.z),
+    pos: new THREE.Vector3(ac.x, ac.y, ac.z),
+    center: new THREE.Vector3(ac.x, ac.y, ac.z),
+    radius: 1.7,
+    phase: idx * 1.5,
+    fleeTimer: 0,
+    biteCd: 0,
+    alerted: false,
+    scanned: false,
+    reactTimer: 0
+  };
+  anglers.push(entry);
+  creatures.push(entry);
+
+  // Fast Gaze-Dwell / Click Defense directly on approaching Anglerfish!
+  registerRangedInteractive(grp, 15, {
+    radius: 1.9,
+    dwell: true,
+    dwellTime: 0.48,
+    onActivate: () => {
+      state.lastInteractAt = vr.time;
+      fireSonicPulse(entry.pos);
+    }
+  });
+});
+
+/* ============================================================================
+   13. WRIST SONIC EMITTER WAVE & 3D BIO-SCANNER HOLOGRAM RING
+   ============================================================================ */
+const sonicWave = new THREE.Mesh(
+  new THREE.SphereGeometry(1, 20, 14),
+  new THREE.MeshBasicMaterial({
+    color: 0x00f5ff,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+sonicWave.visible = false;
+scene.add(sonicWave);
+let sonicWaveAnim = 0;
+const sonicWaveOrigin = new THREE.Vector3();
+
+function fireSonicPulse() {
+  if (state.gameOver || state.sonicCd > 0) return;
+  state.sonicCd = 0.75;
+
+  const h = vr.primaryHand;
+  if (h && h.active) {
+    sonicWaveOrigin.copy(h.worldPos);
+  } else {
+    sonicWaveOrigin.setFromMatrixPosition(vr.camera.matrixWorld);
+  }
+
+  sonicWave.position.copy(sonicWaveOrigin);
+  sonicWave.scale.setScalar(0.35);
+  sonicWave.visible = true;
+  sonicWaveAnim = 0.001;
+
+  vr.sfx.shield();
+  vr.sfx.tone(1180, 0.24, "sine", 0.1, 0.42);
+  vr.vibrate(30);
+
+  const eyePos = new THREE.Vector3().setFromMatrixPosition(vr.camera.matrixWorld);
+  let repelled = 0;
+  let minesPushed = 0;
+
+  for (const ang of anglers) {
+    const d = ang.pos.distanceTo(eyePos);
+    if (d < 13.5 && ang.fleeTimer <= 0) {
+      ang.fleeTimer = 8.0;
+      repelled++;
+      if (!ang.scanned) completeCreatureScan(ang);
+      vr.particles.emit({ pos: ang.pos, count: 20, color: 0x00f5ff, speed: 3.4, spread: 1.1, life: 0.7, gravity: -0.5 });
+    }
+  }
+
+  for (const m of mines) {
+    const d = m.pos.distanceTo(eyePos);
+    if (d < 10.5 && m.disarmedTimer <= 0) {
+      const pushDir = m.pos.clone().sub(eyePos).normalize().multiplyScalar(3.6);
+      m.pushOffset.add(pushDir);
+      m.disarmedTimer = 6.5;
+      minesPushed++;
+      vr.particles.emit({ pos: m.pos, count: 16, color: 0x38ef7d, speed: 2.8, spread: 1.0, life: 0.6, gravity: -0.4 });
+    }
+  }
+
+  if (repelled > 0) {
+    const pts = repelled * 90;
+    addScore(pts);
+    vr.toast(`SONIC PULSE! ANGLERFISH REPELLED +${pts}`, "#00f5ff", 1.4);
+  } else if (minesPushed > 0) {
+    const pts = minesPushed * 60;
+    addScore(pts);
+    vr.toast(`SEA MINE DEFLECTED! +${pts}`, "#38ef7d", 1.2);
+  }
+}
+
+// 3D Bio-Scanner Visual Lock-On Ring + Beam
+const scanRing = new THREE.Mesh(
+  new THREE.RingGeometry(0.75, 0.92, 28),
+  new THREE.MeshBasicMaterial({
+    color: 0x38ef7d,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthTest: false
+  })
+);
+scanRing.renderOrder = 990;
+scanRing.visible = false;
+scene.add(scanRing);
+
+const scanLineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+const scanLine = new THREE.Line(
+  scanLineGeo,
+  new THREE.LineBasicMaterial({
+    color: 0x38ef7d,
+    transparent: true,
+    opacity: 0.78,
+    blending: THREE.AdditiveBlending
+  })
+);
+scanLine.frustumCulled = false;
+scanLine.visible = false;
+scene.add(scanLine);
+
+let activeScanTarget = null;
+let activeScanProgress = 0;
+let scanHumCd = 0;
+
+/* ============================================================================
+   14. DIEGETIC SUB-DIVER CONSOLE (Auto-Cruise Toggle + Sonic Pulse Orb)
+   Mounted on vr.rig below normal sightline so closed-headset VR users can
+   simply tilt head down ~38 deg to gaze-toggle Auto-Cruise or fire Sonic Pulse!
+   ============================================================================ */
+const consoleHarness = new THREE.Group();
+vr.rig.add(consoleHarness);
+let consoleYaw = 0;
+
+const consolePanel = new THREE.Group();
+consolePanel.position.set(0, 0.88, -0.74);
+consolePanel.rotation.x = -0.55;
+consoleHarness.add(consolePanel);
+
+const consoleFrame = new THREE.Mesh(
+  new THREE.BoxGeometry(0.56, 0.16, 0.04),
+  new THREE.MeshStandardMaterial({
+    color: 0x0a1c2e,
+    emissive: 0x041220,
+    roughness: 0.3,
+    metalness: 0.8
+  })
+);
+consolePanel.add(consoleFrame);
+
+function makeConsoleButton(x, colorHex, labelText) {
+  const btn = new THREE.Group();
+  btn.position.set(x, 0, 0.035);
+
+  const orbMat = new THREE.MeshStandardMaterial({
+    color: colorHex,
+    emissive: colorHex,
+    emissiveIntensity: 0.55,
+    roughness: 0.2,
+    metalness: 0.4
+  });
+  const orb = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.075, 0.032, 20), orbMat);
+  orb.rotation.x = Math.PI / 2;
+  btn.add(orb);
+
+  const halo = new THREE.Mesh(
+    new THREE.TorusGeometry(0.084, 0.008, 8, 24),
+    new THREE.MeshBasicMaterial({ color: colorHex })
+  );
+  btn.add(halo);
+
+  // Crisp canvas label plaque above button
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 64;
+  const g = c.getContext("2d");
+  const drawLabel = (txt, hexStr) => {
+    g.clearRect(0, 0, 256, 64);
+    g.fillStyle = "rgba(4, 14, 26, 0.85)";
+    g.strokeStyle = hexStr;
+    g.lineWidth = 3;
+    g.beginPath();
+    g.roundRect(6, 6, 244, 52, 14);
+    g.fill();
+    g.stroke();
+    g.font = "800 24px 'Segoe UI', sans-serif";
+    g.fillStyle = "#ffffff";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(txt, 128, 33);
+  };
+  drawLabel(labelText, "#" + new THREE.Color(colorHex).getHexString());
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const plaque = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.24, 0.06),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false })
+  );
+  plaque.position.set(0, 0.125, 0.01);
+  btn.add(plaque);
+
+  const hit = makeHitSphere(0.115);
+  btn.add(hit);
+
+  consolePanel.add(btn);
+  return { btn, orbMat, halo, tex, drawLabel };
+}
+
+const cruiseBtn = makeConsoleButton(-0.145, 0x00e5ff, "CRUISE: OFF");
+const sonicBtn = makeConsoleButton(0.145, 0xffaa00, "SONIC PULSE");
+
+function toggleAutoCruise() {
+  if (state.gameOver) return;
+  state.lastInteractAt = vr.time;
+  state.autoCruise = !state.autoCruise;
+  state.glideTarget = null;
+  const col = state.autoCruise ? 0x38ef7d : 0x00e5ff;
+  cruiseBtn.orbMat.color.setHex(col);
+  cruiseBtn.orbMat.emissive.setHex(col);
+  cruiseBtn.halo.material.color.setHex(col);
+  cruiseBtn.drawLabel(state.autoCruise ? "CRUISE: ON" : "CRUISE: OFF", state.autoCruise ? "#38ef7d" : "#00e5ff");
+  cruiseBtn.tex.needsUpdate = true;
+  vr.sfx.click();
+  vr.toast(state.autoCruise ? "AUTO-CRUISE ENGAGED 🏊" : "AUTO-CRUISE PAUSED", state.autoCruise ? "#38ef7d" : "#00e5ff", 1.2);
+}
+
+vr.registerInteractive(cruiseBtn.btn, {
+  radius: 0.24,
+  dwell: true,
+  dwellTime: 0.65,
+  onActivate: () => toggleAutoCruise()
+});
+
+vr.registerInteractive(sonicBtn.btn, {
+  radius: 0.24,
+  dwell: true,
+  dwellTime: 0.55,
+  onActivate: () => {
+    state.lastInteractAt = vr.time;
+    fireSonicPulse();
+  }
+});
+
+/* ============================================================================
+   15. 3D DIVE POD RESTART / EXTRACTION BEACON
+   Deploys right in front of the player if O2 runs out (or at Sanctum on victory)
+   ============================================================================ */
+const divePod = new THREE.Group();
+divePod.visible = false;
+scene.add(divePod);
+
+const podCanvas = document.createElement("canvas");
+podCanvas.width = 512;
+podCanvas.height = 256;
+const podCtx = podCanvas.getContext("2d");
+const podTex = new THREE.CanvasTexture(podCanvas);
+podTex.colorSpace = THREE.SRGBColorSpace;
+
+{
+  const podHullMat = new THREE.MeshStandardMaterial({
+    color: 0xffb703,
+    emissive: 0x663d00,
+    emissiveIntensity: 0.4,
+    roughness: 0.25,
+    metalness: 0.72
+  });
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x7ef9ff,
+    emissive: 0x0088aa,
+    emissiveIntensity: 0.5,
+    roughness: 0.08,
+    transparent: true,
+    opacity: 0.68
+  });
+
+  const capsule = new THREE.Mesh(new THREE.CapsuleGeometry(0.58, 0.7, 10, 18), podHullMat);
+  divePod.add(capsule);
+
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.46, 16, 12), glassMat);
+  dome.position.set(0, 0.18, 0.26);
+  divePod.add(dome);
+
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.88, 0.055, 8, 28),
+    new THREE.MeshBasicMaterial({ color: 0x38ef7d })
+  );
+  divePod.add(ring);
+
+  const board = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.55, 0.78),
+    new THREE.MeshBasicMaterial({ map: podTex, transparent: true, toneMapped: false })
+  );
+  board.position.set(0, 1.25, 0.2);
+  divePod.add(board);
+
+  const hit = makeHitSphere(1.25);
+  hit.position.set(0, 0.45, 0.1);
+  divePod.add(hit);
+}
+
+const divePodInteractive = vr.registerInteractive(divePod, {
+  radius: 1.6,
+  dwell: false,
+  dwellTime: 0.85,
+  onActivate: () => resetDive()
+});
+
+function updateDivePodBoard(heading, accentHex) {
+  const g = podCtx;
+  g.clearRect(0, 0, 512, 256);
+  g.fillStyle = "rgba(5, 14, 28, 0.9)";
+  g.strokeStyle = accentHex;
+  g.lineWidth = 5;
+  g.beginPath();
+  g.roundRect(10, 10, 492, 236, 26);
+  g.fill();
+  g.stroke();
+
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.font = "900 32px 'Segoe UI', sans-serif";
+  g.fillStyle = accentHex;
+  g.fillText(heading, 256, 52);
+
+  g.font = "700 23px 'Segoe UI', sans-serif";
+  g.fillStyle = "#ffffff";
+  g.fillText(`SCORE: ${state.score}   •   BEST: ${state.best}`, 256, 102);
+
+  g.font = "600 20px 'Segoe UI', sans-serif";
+  g.fillStyle = "#a6d8ff";
+  g.fillText(`DEPTH: ${state.maxDepth}m  •  TREASURES: ${state.treasures}/${state.totalTreasures}  •  SPECIES: ${state.speciesSet.size}/${TOTAL_SPECIES}`, 256, 144);
+
+  g.fillStyle = "#38ef7d";
+  g.beginPath();
+  g.roundRect(96, 178, 320, 48, 24);
+  g.fill();
+  g.font = "900 22px 'Segoe UI', sans-serif";
+  g.fillStyle = "#031810";
+  g.fillText("🔄 PINCH / GAZE TO DIVE AGAIN", 256, 203);
+
+  podTex.needsUpdate = true;
+}
+
+function showDivePod(isGameOver) {
+  const camPos = new THREE.Vector3().setFromMatrixPosition(vr.camera.matrixWorld);
+  const camDir = new THREE.Vector3(0, 0, -1).transformDirection(vr.camera.matrixWorld);
+  camDir.y = THREE.MathUtils.clamp(camDir.y, -0.25, 0.25);
+  camDir.normalize();
+
+  if (isGameOver) {
+    divePod.position.copy(camPos).addScaledVector(camDir, 2.75);
+    divePod.position.y -= 0.25;
+  } else {
+    divePod.position.set(3.8, -30.2, -158.5);
+  }
+  divePod.lookAt(camPos.x, divePod.position.y + 0.25, camPos.z);
+  divePod.visible = true;
+  divePodInteractive.dwell = true;
+
+  updateDivePodBoard(
+    isGameOver ? "OXYGEN DEPLETED — POD DEPLOYED" : "EXPEDITION COMPLETE — DIVE POD",
+    isGameOver ? "#ff5c6c" : "#ffd54f"
+  );
+}
+
+function resetDive() {
+  state.oxygen = 100;
+  state.score = 0;
+  state.treasures = 0;
+  state.speciesSet.clear();
+  state.goalIdx = 0;
+  state.maxDepth = 8;
+  state.crownRecovered = false;
+  state.gameOver = false;
+  state.victoryPodShown = false;
+  state.vel.set(0, 0, 0);
+  state.glideTarget = null;
+  state.glideTimer = 0;
+  if (state.autoCruise) toggleAutoCruise();
+
+  vr.rig.position.set(0, 0, 8);
+  divePod.visible = false;
+  divePodInteractive.dwell = false;
+
+  // Reset all treasures
+  for (const t of treasures) {
+    if (t.collected) {
+      t.collected = false;
+      t.anim = 0;
+      if (t.beacon) t.beacon.visible = true;
+      if (t.hit) t.hit.visible = true;
+      if (t.kind === "chest") {
+        t.lidPivot.rotation.x = 0;
+        t.hoard.visible = true;
+      } else if (t.kind === "clam") {
+        t.upperPivot.rotation.x = -0.48;
+        t.pearl.visible = true;
+        t.pearl.scale.setScalar(1);
+        t.pearl.position.set(0, 0.34, 0.05);
+      } else if (t.kind === "relic") {
+        t.relicSpin.visible = true;
+        t.relicSpin.scale.setScalar(1);
+      }
+      registerRangedInteractive(t.grp, 19, {
+        radius: 1.8,
+        dwell: true,
+        dwellTime: 0.72,
+        onActivate: () => triggerTreasure(t)
+      });
+    }
+  }
+
+  // Reset species scan state
+  for (const c of creatures) {
+    c.scanned = false;
+    c.reactTimer = 0;
+  }
+
+  for (const r of swimRings) {
+    r.passed = false;
+    r.torus.material.color.setHex(0x00f0ff);
+    r.torus.material.opacity = 0.68;
+  }
+  for (const a of anglers) {
+    a.fleeTimer = 0;
+    a.pos.copy(a.home);
+  }
+
+  vr.sfx.powerup();
+  vr.toast("FRESH O2 TANK READY — DIVE IN! 🤿", "#00e5ff", 1.6);
+}
+
+// Place Diver at Sunlit Reef Starting Point
+vr.rig.position.set(0, 0, 8);
+
+// Keyboard hotkeys for Cruise (C), Sonic Pulse (1/G), and Restart (Enter)
+window.addEventListener("keydown", (e) => {
+  if (e.code === "KeyC") toggleAutoCruise();
+  if ((e.code === "Digit1" || e.code === "KeyG") && !state.gameOver) fireSonicPulse();
+  if (e.code === "Enter" && state.gameOver) resetDive();
+});
+
+/* ============================================================================
+   MAIN 60FPS VR GAME LOOP
+   ============================================================================ */
+const _dummy = new THREE.Object3D();
+const _camPos = new THREE.Vector3();
+const _camFwd = new THREE.Vector3();
+const _camRight = new THREE.Vector3();
+const _tmpV = new THREE.Vector3();
+const _fogTargetColor = new THREE.Color();
+
+vr.start((dt, time) => {
+  vr.camera.getWorldPosition(_camPos);
+  _camFwd.set(0, 0, -1).transformDirection(vr.camera.matrixWorld).normalize();
+  _camRight.set(1, 0, 0).transformDirection(vr.camera.matrixWorld).normalize();
+
+  // Keep underwater skyDome centered around player
+  skyDome.position.copy(vr.rig.position);
+
+  // Smoothly update Dive Console yaw (freezes horizontal follow while looking down at buttons!)
+  const flatYaw = Math.atan2(-_camFwd.x, -_camFwd.z);
+  if (_camFwd.y > -0.34) {
+    let diff = flatYaw - consoleYaw;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    consoleYaw += diff * Math.min(1, dt * 5.5);
+  }
+  consoleHarness.rotation.y = consoleYaw;
+
+  // Update distance-gated Gaze-Dwell eligibility
+  for (const gd of gatedDwells) {
+    if (!gd.obj.visible) {
+      gd.entry.dwell = false;
+      continue;
+    }
+    gd.obj.getWorldPosition(_tmpV);
+    gd.entry.dwell = _tmpV.distanceTo(_camPos) <= gd.maxDwellDist;
+  }
+
+  // Cooldowns
+  if (state.swimSfxCd > 0) state.swimSfxCd -= dt;
+  if (state.ventToastCd > 0) state.ventToastCd -= dt;
+  if (state.lowO2BeepCd > 0) state.lowO2BeepCd -= dt;
+  if (state.sonicCd > 0) state.sonicCd -= dt;
+
+  /* ---------- 1. Dynamic Zone Atmosphere & Roaming Accent Lights ---------- */
+  const zInfo = getZoneInfo(vr.rig.position.z);
+  _fogTargetColor.setHex(zInfo.fog);
+  scene.fog.color.lerp(_fogTargetColor, Math.min(1, dt * 2.0));
+  scene.fog.density = THREE.MathUtils.lerp(scene.fog.density, zInfo.dens, Math.min(1, dt * 2.0));
+  sunLight.intensity = THREE.MathUtils.lerp(sunLight.intensity, zInfo.sun, Math.min(1, dt * 2.0));
+  diverLight.intensity = THREE.MathUtils.lerp(diverLight.intensity, zInfo.diver, Math.min(1, dt * 2.0));
+
+  // Position roaming PointLights at nearest crystal cluster & nearest hydrothermal vent
+  let bestCry = null, bestCryD = Infinity;
+  for (const cp of crystalClusterPositions) {
+    const d = cp.pos.distanceToSquared(_camPos);
+    if (d < bestCryD) { bestCryD = d; bestCry = cp; }
+  }
+  if (bestCry) {
+    accentLightA.position.lerp(bestCry.pos, Math.min(1, dt * 6));
+    accentLightA.color.setHex(bestCry.color);
+  }
+  let bestVent = null, bestVentD = Infinity;
+  for (const v of vents) {
+    const d = (v.x - _camPos.x) ** 2 + (v.z - _camPos.z) ** 2;
+    if (d < bestVentD) { bestVentD = d; bestVent = v; }
+  }
+  if (bestVent) {
+    _tmpV.set(bestVent.x, bestVent.y + 3.2, bestVent.z);
+    accentLightB.position.lerp(_tmpV, Math.min(1, dt * 6));
+    accentLightB.color.setHex(vr.rig.position.z < -120 ? 0xff6b35 : 0x00f5ff);
+  }
+
+  /* ---------- 2. Swimming Physics, Hand Strokes, Cruise & Sonic Triggers ---------- */
+  if (!state.gameOver) {
+    const thrust = new THREE.Vector3();
+    let stroked = false;
+
+    // A) Physical Hand-Stroke Swimming (both hands!)
+    for (const h of vr.hands) {
+      if (!h.active) continue;
+
+      // Sweeping hand backward/downward with openPalm or action (or vigorous real tracked stroke)
+      const strokeGesture = h.openPalm || h.action || (h.tracked && (h.localVel.y < -0.22 || h.localVel.z > 0.18));
+      if (h.speed > 0.45 && strokeGesture) {
+        const power = Math.min(2.4, h.speed) * (h.tracked ? 4.4 : 3.4);
+        thrust.addScaledVector(_camFwd, power);
+        stroked = true;
+        state.glideTarget = null;
+        if (Math.random() < 0.45) {
+          vr.particles.emit({
+            pos: h.worldPos,
+            count: 3,
+            color: 0x99f8ff,
+            speed: 1.2,
+            spread: 0.7,
+            life: 0.5,
+            gravity: -1.6
+          });
+        }
+      }
+
+      // Proximity hand-grab on treasures within arm's reach
+      if (h.action || h.tracked) {
+        for (const t of treasures) {
+          if (!t.collected && h.worldPos.distanceTo(t.worldCenter) < 1.35) {
+            triggerTreasure(t);
+          }
+        }
+      }
+
+      // Wrist Sonic Emitter trigger: Point/Fist on tracked hand, or Pinch/Right-click when hazard nearby
+      const sinceUI = time - state.lastInteractAt > 0.12;
+      if (sinceUI && (h.justPoint || (h.tracked && h.justFist))) {
+        fireSonicPulse();
+      } else if (sinceUI && (h.justPinched || h.justFist)) {
+        let hazardNear = false;
+        for (const ang of anglers) {
+          if (ang.fleeTimer <= 0 && ang.pos.distanceTo(_camPos) < 13.0) { hazardNear = true; break; }
+        }
+        if (!hazardNear) {
+          for (const m of mines) {
+            if (m.disarmedTimer <= 0 && m.pos.distanceTo(_camPos) < 9.5) { hazardNear = true; break; }
+          }
+        }
+        if (hazardNear) fireSonicPulse();
+      }
+    }
+
+    // B) Hold Pinch / Left Click / Touch / Space / WASD Swimming
+    const pHand = vr.primaryHand;
+    if (pHand && pHand.pinch && time - state.lastInteractAt > 0.22) {
+      state.holdSwimTimer += dt;
+      if (state.holdSwimTimer > 0.18) {
+        thrust.addScaledVector(_camFwd, 8.8);
+        stroked = true;
+        state.glideTarget = null;
+      }
+    } else {
+      state.holdSwimTimer = 0;
+    }
+
+    if (vr.keys.KeyW || vr.keys.Space) {
+      thrust.addScaledVector(_camFwd, 9.6);
+      stroked = true;
+      state.glideTarget = null;
+    }
+    if (vr.keys.KeyS) thrust.addScaledVector(_camFwd, -7.2);
+    if (vr.keys.KeyA) thrust.addScaledVector(_camRight, -7.2);
+    if (vr.keys.KeyD) thrust.addScaledVector(_camRight, 7.2);
+    if (vr.keys.ShiftLeft) thrust.y += 5.5;
+    if (vr.keys.ControlLeft) thrust.y -= 5.5;
+
+    // C) Hands-Free Auto-Cruise Mode
+    if (state.autoCruise && !state.glideTarget) {
+      thrust.addScaledVector(_camFwd, 7.6);
+      if (Math.random() < dt * 3.5) stroked = true;
+    }
+
+    // D) Waypoint / Interactive Glide Autopilot
+    if (state.glideTarget) {
+      state.glideTimer -= dt;
+      _tmpV.copy(state.glideTarget).sub(vr.rig.position);
+      const dist = _tmpV.length();
+      if (dist < 1.1 || state.glideTimer <= 0) {
+        state.glideTarget = null;
+      } else {
+        _tmpV.normalize();
+        state.vel.lerp(_tmpV.multiplyScalar(5.8), Math.min(1, dt * 5));
+      }
+    }
+
+    if (stroked && state.swimSfxCd <= 0) {
+      vr.sfx.swim();
+      state.swimSfxCd = 0.42;
+    }
+
+    // Water-glide inertia & drag
+    state.vel.addScaledVector(thrust, dt);
+    const maxSpd = 6.2;
+    if (state.vel.length() > maxSpd) state.vel.setLength(maxSpd);
+    state.vel.multiplyScalar(Math.exp(-2.15 * dt));
+
+    // Gentle neutral-buoyancy bobbing
+    vr.rig.position.addScaledVector(state.vel, dt);
+    vr.rig.position.y += Math.sin(time * 1.45) * 0.004;
+
+    // World Corridor & Seabed / Ceiling Collision Clamp
+    const hw = corridorHalfWidth(vr.rig.position.z) - 1.2;
+    vr.rig.position.x = THREE.MathUtils.clamp(vr.rig.position.x, -hw, hw);
+    vr.rig.position.z = THREE.MathUtils.clamp(vr.rig.position.z, -171.5, 15.5);
+
+    const floorY = seabedHeight(vr.rig.position.x, vr.rig.position.z) + 0.35;
+    const ceilY = ceilingHeight(vr.rig.position.x, vr.rig.position.z) - 1.5;
+    if (vr.rig.position.y < floorY) {
+      vr.rig.position.y = floorY;
+      if (state.vel.y < 0) state.vel.y = 0;
+    }
+    if (vr.rig.position.y > ceilY) {
+      vr.rig.position.y = ceilY;
+      if (state.vel.y > 0) state.vel.y = 0;
+    }
+
+    // Check Swim Waypoint Ring pass-through bonus
+    vr.camera.getWorldPosition(_camPos);
+    for (const r of swimRings) {
+      r.torus.rotation.z = time * 0.7;
+      r.inner.rotation.z = -time * 1.1;
+      if (!r.passed && _camPos.distanceTo(r.pos) < 2.25) {
+        r.passed = true;
+        r.torus.material.color.setHex(0x38ef7d);
+        r.torus.material.opacity = 0.3;
+        addScore(20);
+        state.oxygen = Math.min(100, state.oxygen + 4);
+        vr.sfx.bubble();
+        vr.particles.emit({ pos: r.pos, count: 16, color: 0x38ef7d, speed: 2.6, spread: 1.2, life: 0.65, gravity: -1.0 });
+      }
+    }
+
+    /* ---------- 3. Oxygen Drain & Thermal Bubble Vent Refills ---------- */
+    const drainRate = 1.05 + zInfo.idx * 0.16;
+    state.oxygen = Math.max(0, state.oxygen - drainRate * dt);
+
+    for (const v of vents) {
+      v.ring.rotation.z = time * 1.1;
+      const dx = _camPos.x - v.x;
+      const dz = _camPos.z - v.z;
+      const dy = _camPos.y - v.y;
+      if (dx * dx + dz * dz < 10.2 && dy > -0.5 && dy < 15.0) {
+        const prevO2 = state.oxygen;
+        state.oxygen = Math.min(100, state.oxygen + 40 * dt);
+        if (Math.random() < dt * 10) {
+          vr.sfx.bubble();
+          vr.particles.emit({ pos: _camPos, count: 4, color: 0x7ef9ff, speed: 1.8, spread: 1.2, life: 0.6, gravity: -2.2 });
+        }
+        if (prevO2 < 98 && state.oxygen >= 98 && state.ventToastCd <= 0) {
+          state.ventToastCd = 4.0;
+          addScore(35);
+          vr.toast("O2 TANK REFILLED! +35 🫧", "#38ef7d", 1.3);
+        }
+      }
+    }
+
+    if (state.oxygen < 25 && state.oxygen > 0 && state.lowO2BeepCd <= 0) {
+      state.lowO2BeepCd = 2.2;
+      vr.sfx.tone(640, 0.1, "sine", 0.08, 0.85);
+    }
+
+    if (state.oxygen <= 0) {
+      state.gameOver = true;
+      vr.saveBest(state.score);
+      vr.sfx.error();
+      vr.vibrate([60, 40, 90]);
+      vr.toast("OXYGEN DEPLETED! DIVE POD DEPLOYED", "#ff4d5a", 2.4);
+      showDivePod(true);
+    }
+  }
+
+  /* ---------- 4. Animate Environment: Water, Caustics, Kelp, Sails, Plankton, Vent Bubbles ---------- */
+  waterSurface.position.y = 13.2 + Math.sin(time * 0.9) * 0.25;
+
+  for (let i = 0; i < CAUSTIC_COUNT; i++) {
+    const cd = causticData[i];
+    _dummy.position.set(cd.x + Math.sin(time * 0.45 + cd.phase) * 0.9, cd.y, cd.z);
+    _dummy.rotation.set(cd.tiltX + Math.sin(time * 0.6 + cd.phase) * 0.04, 0, cd.tiltZ);
+    const pulse = cd.scale * (0.9 + Math.sin(time * 1.1 + cd.phase) * 0.14);
+    _dummy.scale.set(pulse, cd.scale, pulse);
+    _dummy.updateMatrix();
+    causticInst.setMatrixAt(i, _dummy.matrix);
+  }
+  causticInst.instanceMatrix.needsUpdate = true;
+
+  for (let i = 0; i < KELP_COUNT; i++) {
+    const kd = kelpData[i];
+    _dummy.position.set(kd.x, kd.y, kd.z);
+    _dummy.rotation.set(
+      Math.sin(time * 1.25 + kd.phase) * 0.13,
+      kd.phase,
+      Math.cos(time * 1.05 + kd.phase) * 0.15
+    );
+    _dummy.scale.set(1, kd.hScale, 1);
+    _dummy.updateMatrix();
+    kelpInst.setMatrixAt(i, _dummy.matrix);
+  }
+  kelpInst.instanceMatrix.needsUpdate = true;
+
+  for (const gs of galleonSails) {
+    const arr = gs.mesh.geometry.attributes.position.array;
+    const base = gs.basePos;
+    for (let k = 0; k < arr.length; k += 3) {
+      arr[k + 2] = base[k + 2] + Math.sin(time * 1.6 + base[k] * 0.7 + base[k + 1] * 0.5) * 0.34;
+    }
+    gs.mesh.geometry.attributes.position.needsUpdate = true;
+  }
+
+  // Wrap floating plankton box around player rig
+  for (let i = 0; i < PLANKTON_COUNT; i++) {
+    let px = planktonPos[i * 3];
+    let py = planktonPos[i * 3 + 1] + dt * 0.38;
+    let pz = planktonPos[i * 3 + 2];
+    px += Math.sin(time * 0.7 + i) * dt * 0.15;
+
+    if (px - _camPos.x > 22) px -= 44; else if (px - _camPos.x < -22) px += 44;
+    if (py - _camPos.y > 14) py -= 28; else if (py - _camPos.y < -14) py += 28;
+    if (pz - _camPos.z > 22) pz -= 44; else if (pz - _camPos.z < -22) pz += 44;
+
+    planktonPos[i * 3] = px;
+    planktonPos[i * 3 + 1] = py;
+    planktonPos[i * 3 + 2] = pz;
+  }
+  planktonGeo.attributes.position.needsUpdate = true;
+
+  // Rising Thermal Vent Bubbles
+  for (let i = 0; i < ventBubbleSeeds.length; i++) {
+    const bs = ventBubbleSeeds[i];
+    const v = vents[bs.ventIdx];
+    const prog = (bs.offset + time * bs.speed) % 1;
+    const by = v.y + 2.1 + prog * 13.5;
+    const spread = bs.rad * (0.4 + prog * 1.4);
+    const bx = v.x + Math.cos(time * 2.1 + bs.wobble) * spread;
+    const bz = v.z + Math.sin(time * 1.9 + bs.wobble) * spread;
+    const sc = bs.scale * Math.sin(prog * Math.PI);
+    _dummy.position.set(bx, by, bz);
+    _dummy.rotation.set(0, 0, 0);
+    _dummy.scale.setScalar(Math.max(0.05, sc));
+    _dummy.updateMatrix();
+    ventBubbleInst.setMatrixAt(i, _dummy.matrix);
+  }
+  ventBubbleInst.instanceMatrix.needsUpdate = true;
+
+  /* ---------- 5. Animate Treasures ---------- */
+  for (const t of treasures) {
+    if (t.kind === "clam" && !t.collected) {
+      t.upperPivot.rotation.x = -0.52 - Math.sin(time * 1.6 + t.phase) * 0.18;
+    } else if (t.kind === "relic" && !t.collected) {
+      t.relicSpin.rotation.y = time * 1.3;
+      t.relicSpin.position.y = t.baseSpinY + Math.sin(time * 2.1) * 0.14;
+    }
+
+    if (t.collected && t.anim > 0 && t.anim < 1) {
+      t.anim = Math.min(1, t.anim + dt * 1.8);
+      if (t.kind === "chest") {
+        t.lidPivot.rotation.x = -t.anim * 1.95;
+        if (t.anim >= 1) t.hoard.visible = false;
+      } else if (t.kind === "clam") {
+        t.upperPivot.rotation.x = -0.52 - t.anim * 0.9;
+        t.pearl.position.y = 0.34 + t.anim * 0.95;
+        t.pearl.scale.setScalar(Math.max(0.01, 1 - t.anim));
+        if (t.anim >= 1) t.pearl.visible = false;
+      } else if (t.kind === "relic") {
+        t.relicSpin.rotation.y += dt * 9;
+        t.relicSpin.scale.setScalar(Math.max(0.01, 1 - t.anim));
+        if (t.anim >= 1) t.relicSpin.visible = false;
+      }
+    }
+  }
+
+  /* ---------- 6. Animate Marine Life & Bio-Scanner Beam ---------- */
+  // Sea Turtles
+  for (const tu of turtles) {
+    const a = time * tu.cfg.spd + tu.cfg.ph;
+    const nx = tu.cfg.cx + Math.cos(a) * tu.cfg.rx;
+    const nz = tu.cfg.cz + Math.sin(a) * tu.cfg.rz;
+    const ny = tu.cfg.cy + Math.sin(time * 0.9 + tu.cfg.ph) * 0.65;
+    _tmpV.set(nx - tu.grp.position.x, ny - tu.grp.position.y, nz - tu.grp.position.z);
+    tu.grp.position.set(nx, ny, nz);
+    tu.center.copy(tu.grp.position);
+    if (_tmpV.lengthSq() > 1e-6) {
+      tu.grp.lookAt(nx + _tmpV.x * 10, ny + _tmpV.y * 10, nz + _tmpV.z * 10);
+    }
+    if (tu.reactTimer > 0) {
+      tu.reactTimer -= dt;
+      tu.grp.rotateZ(time * 6.5); // joyful barrel-roll!
+      tu.shellMat.emissiveIntensity = 0.95;
+    } else {
+      tu.shellMat.emissiveIntensity = tu.scanned ? 0.55 : 0.35;
+    }
+    const flap = Math.sin(time * (tu.reactTimer > 0 ? 9 : 3.4) + tu.cfg.ph);
+    for (const fl of tu.flippers) {
+      fl.pivot.rotation.z = fl.side * flap * (fl.front ? 0.46 : 0.24);
+    }
+  }
+
+  // Manta Rays
+  for (const ma of mantas) {
+    const a = time * ma.cfg.spd + ma.cfg.ph;
+    const nx = ma.cfg.cx + Math.cos(a) * ma.cfg.rx;
+    const nz = ma.cfg.cz + Math.sin(a) * ma.cfg.rz;
+    const ny = ma.cfg.cy + Math.sin(time * 0.75 + ma.cfg.ph) * 0.9;
+    _tmpV.set(nx - ma.grp.position.x, ny - ma.grp.position.y, nz - ma.grp.position.z);
+    ma.grp.position.set(nx, ny, nz);
+    ma.center.copy(ma.grp.position);
+    if (_tmpV.lengthSq() > 1e-6) {
+      ma.grp.lookAt(nx + _tmpV.x * 10, ny + _tmpV.y * 10, nz + _tmpV.z * 10);
+    }
+    const freq = ma.reactTimer > 0 ? 5.8 : 2.3;
+    if (ma.reactTimer > 0) {
+      ma.reactTimer -= dt;
+      ma.bodyMat.emissiveIntensity = 1.1;
+    } else {
+      ma.bodyMat.emissiveIntensity = ma.scanned ? 0.65 : 0.45;
+    }
+    for (const w of ma.wings) {
+      w.innerPiv.rotation.z = w.side * Math.sin(time * freq + ma.cfg.ph) * 0.32;
+      w.outerPiv.rotation.z = w.side * Math.sin(time * freq - 0.75 + ma.cfg.ph) * 0.38;
+    }
+  }
+
+  // Tropical Fish Schools
+  for (let sIdx = 0; sIdx < schools.length; sIdx++) {
+    const sc = schools[sIdx];
+    sc.center.set(
+      sc.cfg.cx + Math.sin(time * 0.4 + sIdx) * 1.4,
+      sc.cfg.cy + Math.cos(time * 0.55 + sIdx) * 0.6,
+      sc.cfg.cz + Math.cos(time * 0.35 + sIdx) * 1.4
+    );
+    if (sc.reactTimer > 0) sc.reactTimer -= dt;
+  }
+  for (let i = 0; i < fishSeeds.length; i++) {
+    const fs = fishSeeds[i];
+    const sc = schools[fs.schoolIdx];
+    const swirl = sc.reactTimer > 0 ? 4.2 : 1.0;
+    const ang = fs.angOffset + time * fs.spd * 0.75 * swirl;
+    const r = sc.cfg.rad * fs.rFactor * (sc.reactTimer > 0 ? 0.58 : 1.0);
+    const fx = sc.center.x + Math.cos(ang) * r;
+    const fz = sc.center.z + Math.sin(ang) * r;
+    const fy = sc.center.y + fs.yOffset + Math.sin(time * 2.2 + fs.wag) * 0.22 + (sc.reactTimer > 0 ? Math.sin(ang * 2) * 0.5 : 0);
+
+    _dummy.position.set(fx, fy, fz);
+    _dummy.rotation.set(0, -ang + Math.sin(time * 9 + fs.wag) * 0.14, 0);
+    _dummy.scale.setScalar(1);
+    _dummy.updateMatrix();
+    fishInst.setMatrixAt(i, _dummy.matrix);
+  }
+  fishInst.instanceMatrix.needsUpdate = true;
+
+  // Bioluminescent Jellyfish
+  for (const je of jellies) {
+    const pulse = Math.sin(time * (je.reactTimer > 0 ? 7.5 : 2.4) + je.phase);
+    je.grp.position.set(
+      je.basePos.x + Math.sin(time * 0.5 + je.phase) * 0.55,
+      je.basePos.y + Math.sin(time * 1.2 + je.phase) * 0.65 + pulse * 0.12,
+      je.basePos.z + Math.cos(time * 0.45 + je.phase) * 0.55
+    );
+    je.center.copy(je.grp.position);
+    const squeeze = 1 - pulse * 0.16;
+    je.bell.scale.set(squeeze, 1 + pulse * 0.18, squeeze);
+    for (const tn of je.tentacles) {
+      tn.mesh.rotation.x = Math.sin(time * 2.4 + tn.a) * 0.18;
+      tn.mesh.rotation.z = Math.cos(time * 2.2 + tn.a) * 0.18;
+    }
+    if (je.reactTimer > 0) {
+      je.reactTimer -= dt;
+      je.bellMat.emissiveIntensity = 1.4;
+    } else {
+      je.bellMat.emissiveIntensity = je.scanned ? 0.9 : 0.72;
+    }
+  }
+
+  // Bio-Scanner Target Lock & Laser Beam (Hand Point / Hand Proximity / Gaze Aim)
+  if (!state.gameOver) {
+    const pHand = vr.primaryHand;
+    const beamOrigin = pHand && pHand.active ? pHand.worldPos : _camPos;
+    const aimDir = pHand && pHand.active && (pHand.point || pHand.peace || pHand.tracked) ? pHand.forward : _camFwd;
+
+    let bestCandidate = null;
+    let bestScore = Infinity;
+
+    for (const c of creatures) {
+      if (c.scanned) continue;
+      const toC = _tmpV.copy(c.center).sub(_camPos);
+      const dist = toC.length();
+      if (dist > 15.5) continue;
+
+      // Direct hand touch within 2.5m scans immediately!
+      for (const h of vr.hands) {
+        if (h.active && h.worldPos.distanceTo(c.center) < c.radius + 0.85) {
+          completeCreatureScan(c);
+        }
+      }
+      if (c.scanned) continue;
+
+      toC.divideScalar(Math.max(0.01, dist));
+      const dotGaze = toC.dot(_camFwd);
+      const dotHand = toC.dot(aimDir);
+      const bestDot = Math.max(dotGaze, dotHand);
+
+      if (bestDot > 0.905) {
+        const score = (1 - bestDot) * 20 + dist * 0.04;
+        if (score < bestScore) {
+          bestScore = score;
+          bestCandidate = c;
+        }
+      }
+    }
+
+    if (bestCandidate) {
+      if (activeScanTarget !== bestCandidate) {
+        activeScanTarget = bestCandidate;
+        activeScanProgress = 0;
+      }
+      const fastBoost = pHand && (pHand.point || pHand.peace || pHand.pinch) ? 2.4 : 1.55;
+      activeScanProgress += dt * fastBoost;
+
+      scanRing.visible = true;
+      scanRing.position.copy(bestCandidate.center);
+      scanRing.lookAt(_camPos);
+      const rs = bestCandidate.radius * (1.25 - Math.min(1, activeScanProgress) * 0.35);
+      scanRing.scale.setScalar(rs);
+      scanRing.rotation.z += dt * 4.5;
+
+      const posArr = scanLine.geometry.attributes.position.array;
+      posArr[0] = beamOrigin.x; posArr[1] = beamOrigin.y; posArr[2] = beamOrigin.z;
+      posArr[3] = bestCandidate.center.x; posArr[4] = bestCandidate.center.y; posArr[5] = bestCandidate.center.z;
+      scanLine.geometry.attributes.position.needsUpdate = true;
+      scanLine.visible = true;
+
+      scanHumCd -= dt;
+      if (scanHumCd <= 0) {
+        scanHumCd = 0.11;
+        vr.sfx.tone(480 + activeScanProgress * 460, 0.06, "sine", 0.035);
+      }
+
+      if (activeScanProgress >= 1) {
+        completeCreatureScan(bestCandidate);
+        activeScanTarget = null;
+        activeScanProgress = 0;
+        scanRing.visible = false;
+        scanLine.visible = false;
+      }
+    } else {
+      activeScanTarget = null;
+      activeScanProgress = 0;
+      scanRing.visible = false;
+      scanLine.visible = false;
+    }
+  } else {
+    scanRing.visible = false;
+    scanLine.visible = false;
+  }
+
+  /* ---------- 7. Deep-Sea Hazards: Spiky Mines, Anglerfish & Sonic Wave ---------- */
+  if (sonicWaveAnim > 0) {
+    sonicWaveAnim += dt * 1.9;
+    sonicWave.scale.setScalar(0.35 + sonicWaveAnim * 12.5);
+    sonicWave.material.opacity = Math.max(0, (1 - sonicWaveAnim) * 0.85);
+    sonicWave.rotation.y += dt * 4;
+    if (sonicWaveAnim >= 1) {
+      sonicWaveAnim = 0;
+      sonicWave.visible = false;
+    }
+  }
+
+  // Spiky Sea Mines
+  for (const m of mines) {
+    if (m.cooldown > 0) m.cooldown -= dt;
+    if (m.disarmedTimer > 0) m.disarmedTimer -= dt;
+    m.pushOffset.multiplyScalar(Math.exp(-1.4 * dt));
+
+    m.pos.set(
+      m.basePos.x + m.pushOffset.x + Math.sin(time * 0.9 + m.phase) * 0.35,
+      m.basePos.y + m.pushOffset.y + Math.cos(time * 1.2 + m.phase) * 0.42,
+      m.basePos.z + m.pushOffset.z
+    );
+    m.grp.position.copy(m.pos);
+    m.ball.rotation.y = time * 0.4;
+    m.spikeMat.emissive.setHex(m.disarmedTimer > 0 ? 0x008855 : (Math.sin(time * 5 + m.phase) > 0 ? 0xcc0018 : 0x440008));
+
+    if (!state.gameOver && m.cooldown <= 0 && m.disarmedTimer <= 0 && m.pos.distanceTo(_camPos) < 1.75) {
+      m.cooldown = 4.0;
+      state.oxygen = Math.max(0, state.oxygen - 18);
+      _tmpV.copy(_camPos).sub(m.pos).normalize().multiplyScalar(5.2);
+      state.vel.copy(_tmpV);
+      vr.sfx.explosion();
+      vr.vibrate([50, 30, 70]);
+      vr.particles.emit({ pos: m.pos, count: 32, color: 0xff6b35, speed: 4.5, spread: 1.3, life: 0.8, gravity: 0.5 });
+      vr.toast("MINE DETONATION! -18% O2", "#ff4d5a", 1.5);
+    }
+  }
+
+  // Lurking Glowing-Lure Anglerfish
+  for (const ang of anglers) {
+    if (ang.biteCd > 0) ang.biteCd -= dt;
+    ang.jaw.rotation.x = 0.22 + Math.abs(Math.sin(time * 4.2 + ang.phase)) * 0.36;
+    ang.lureGlow.scale.setScalar(2.3 + Math.sin(time * 6 + ang.phase) * 0.45);
+
+    const distToPlayer = ang.pos.distanceTo(_camPos);
+
+    if (ang.fleeTimer > 0) {
+      ang.fleeTimer -= dt;
+      ang.alerted = false;
+      _tmpV.copy(ang.pos).sub(_camPos).normalize();
+      const target = ang.home.clone().addScaledVector(_tmpV, 4.5);
+      ang.pos.lerp(target, Math.min(1, dt * 2.2));
+      ang.grp.position.copy(ang.pos);
+      ang.grp.lookAt(ang.pos.x + _tmpV.x, ang.pos.y + _tmpV.y, ang.pos.z + _tmpV.z);
+    } else if (!state.gameOver && distToPlayer < 13.0) {
+      if (!ang.alerted) {
+        ang.alerted = true;
+        vr.sfx.spooky();
+      }
+      _tmpV.copy(_camPos).sub(ang.pos).normalize();
+      ang.pos.addScaledVector(_tmpV, 2.25 * dt);
+      ang.grp.position.copy(ang.pos);
+      ang.grp.lookAt(_camPos);
+
+      if (distToPlayer < 1.75 && ang.biteCd <= 0) {
+        ang.biteCd = 2.8;
+        ang.fleeTimer = 3.2;
+        state.oxygen = Math.max(0, state.oxygen - 15);
+        state.vel.addScaledVector(_tmpV, 3.6);
+        vr.sfx.hit();
+        vr.vibrate([40, 20, 50]);
+        vr.particles.emit({ pos: ang.pos, count: 18, color: 0xff4d5a, speed: 3.0, spread: 1.0, life: 0.6, gravity: 0 });
+        vr.toast("ANGLERFISH BITE! PULSE SONIC EMITTER! -15% O2", "#ff4d5a", 1.6);
+      }
+    } else {
+      ang.alerted = false;
+      const px = ang.home.x + Math.sin(time * 0.65 + ang.phase) * 2.8;
+      const py = ang.home.y + Math.cos(time * 0.8 + ang.phase) * 0.8;
+      const pz = ang.home.z + Math.cos(time * 0.55 + ang.phase) * 2.2;
+      _tmpV.set(px - ang.pos.x, py - ang.pos.y, pz - ang.pos.z);
+      ang.pos.set(px, py, pz);
+      ang.grp.position.copy(ang.pos);
+      if (_tmpV.lengthSq() > 1e-6) {
+        ang.grp.lookAt(px + _tmpV.x * 10, py + _tmpV.y * 10, pz + _tmpV.z * 10);
+      }
+    }
+    ang.center.copy(ang.pos);
+  }
+
+  /* ---------- 8. Dive Pod Bobbing, Depth Milestones & Progressive Dive Goals ---------- */
+  if (divePod.visible) {
+    divePod.position.y += Math.sin(time * 2.0) * 0.004;
+  }
+
+  const curDepth = getMetersDepth(vr.rig.position.y, vr.rig.position.z);
+  if (curDepth > state.maxDepth) state.maxDepth = curDepth;
+
+  if (!state.gameOver && state.goalIdx < GOALS.length) {
+    const g = GOALS[state.goalIdx];
+    if (g.check(state)) {
+      state.goalIdx++;
+      addScore(g.bonus);
+      vr.sfx.success();
+      vr.toast(g.msg, "#ffd54f", 2.2);
+    }
+  }
+
+  if (!state.gameOver && state.crownRecovered && !state.victoryPodShown) {
+    state.victoryPodShown = true;
+    vr.saveBest(state.score);
+    showDivePod(false);
+  }
+
+  /* ---------- 9. 3D Stereo-Safe Holographic Visor HUD ---------- */
+  const o2Pct = Math.round(state.oxygen);
+  const lowO2 = state.oxygen < 25;
+  const barCol = lowO2 ? "#ff4d5a" : (state.oxygen < 52 ? "#ffb703" : "#38ef7d");
+  const goalText = state.gameOver
+    ? "Gaze or Pinch the 3D Dive Pod ahead to start a new dive!"
+    : state.goalIdx < GOALS.length
+    ? `${GOALS[state.goalIdx].title}  •  💎 ${state.treasures}/${state.totalTreasures}  •  🧬 ${state.speciesSet.size}/${TOTAL_SPECIES}`
+    : `ALL GOALS COMPLETE! Free-Dive  •  💎 ${state.treasures}/${state.totalTreasures}  •  🧬 ${state.speciesSet.size}/${TOTAL_SPECIES}  •  BEST ${state.best}`;
+
+  vr.setHUD({
+    left: `O2 ${o2Pct}% • ${curDepth}m`,
+    center: zInfo.name,
+    right: `SCORE ${state.score}`,
+    sub: goalText,
+    bar: state.oxygen / 100,
+    barColor: barCol,
+    barLabel: state.autoCruise
+      ? `OXYGEN ${o2Pct}%  •  AUTO-CRUISE ON`
+      : `OXYGEN ${o2Pct}%  •  BEST ${state.best}`,
+    alert: lowO2 || state.gameOver
+  });
+});
+</script>
+</body>
+</html>

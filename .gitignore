@@ -1,0 +1,16 @@
+# Python bytecode & virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Auto-generated local self-signed HTTPS certificates (created automatically by vr-arcade/server.py)
+.cert.pem
+.key.pem
+.cert_ip
+*.pem
+*.key
+
+# OS / Editor metadata
+.DS_Store
+Thumbs.db

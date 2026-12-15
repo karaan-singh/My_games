@@ -1,0 +1,799 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Face Racer – Steer With Your Head</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; font-family: "Segoe UI", system-ui, sans-serif; color: #fff; user-select: none; }
+  #video { display: none; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  #overlay {
+    position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: radial-gradient(circle at center, #2a1450 0%, #07040f 75%); z-index: 10; text-align: center; padding: 24px;
+  }
+  #overlay h1 { font-size: clamp(42px, 8vw, 96px); letter-spacing: 3px; color: #ffe14d; text-shadow: 0 6px 0 #a3220f, 0 0 40px #ff3d7f; font-style: italic; }
+  #overlay p { margin: 12px 0; font-size: clamp(16px, 2vw, 21px); opacity: .92; max-width: 700px; line-height: 1.55; }
+  #overlay .big { font-size: 56px; margin: 6px 0 12px; }
+  #startBtn {
+    margin-top: 18px; font-size: 26px; font-weight: 700; padding: 16px 46px; border: none; border-radius: 50px; cursor: pointer;
+    background: linear-gradient(#ff5f8f, #d81b60); color: #fff; box-shadow: 0 6px 0 #7a0f37, 0 0 30px #ff3d7f88; transition: transform .1s;
+  }
+  #startBtn:hover { transform: scale(1.05); }
+  #startBtn:disabled { opacity: .6; cursor: wait; }
+  #status { margin-top: 16px; min-height: 24px; color: #ffcf8a; }
+  #keyBtn { margin-top: 10px; background: none; border: none; color: #ffcf8a; text-decoration: underline; cursor: pointer; font-size: 15px; }
+  #fps { position: fixed; right: 16px; bottom: 10px; font: 600 12px "Segoe UI"; color: rgba(255,255,255,.55); z-index: 5; }
+</style>
+</head>
+<body>
+<video id="video" playsinline muted></video>
+<canvas id="game"></canvas>
+<div id="fps"></div>
+
+<div id="overlay">
+  <h1>FACE RACER</h1>
+  <div class="big">🏎️💨</div>
+  <p><b>Tilt or turn your head</b> left / right to steer.<br/>
+     <b>Open your mouth</b> wide for a 🔥 <b>NITRO</b> boost!<br/>
+     Dodge traffic, reach checkpoints for extra time, and drive as far as you can.</p>
+  <p style="font-size:15px;opacity:.75">Tip: sit facing the camera with your face well lit. The game calibrates to your neutral head position at the start.</p>
+  <button id="startBtn">▶ Start Camera</button>
+  <button id="keyBtn">No camera? Play with keyboard (← → steer, Space = nitro)</button>
+  <div id="status"></div>
+</div>
+
+<script type="module">
+const LOCAL_BUNDLE = new URL("./lib/vision_bundle.mjs", location.href).href;
+const LOCAL_WASM = new URL("./lib/wasm", location.href).href;
+const LOCAL_MODEL = new URL("./lib/face_landmarker.task", location.href).href;
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d", { alpha: false });
+const video = document.getElementById("video");
+const overlay = document.getElementById("overlay");
+const startBtn = document.getElementById("startBtn");
+const keyBtn = document.getElementById("keyBtn");
+const statusEl = document.getElementById("status");
+const fpsEl = document.getElementById("fps");
+
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 1.25);
+  W = innerWidth; H = innerHeight;
+  canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  buildBackground();
+}
+addEventListener("resize", resize);
+
+// ---------- Road engine constants (pseudo-3D, OutRun style) ----------
+const FOV = 100;
+const cameraDepth = 1 / Math.tan(((FOV / 2) * Math.PI) / 180);
+const cameraHeight = 1000;
+const segmentLength = 200;
+const roadWidth = 2000;          // half width in world units
+const rumbleLength = 3;
+const lanes = 3;
+const drawDistance = 260;
+const fogDensity = 4;
+const playerZ = cameraHeight * cameraDepth;
+const maxSpeed = segmentLength * 60;   // one segment per frame at 60fps
+const NITRO_MULT = 1.45;
+const accel = maxSpeed / 4.5;
+const decel = -maxSpeed / 5;
+const offRoadDecel = -maxSpeed / 2;
+const offRoadLimit = maxSpeed / 4;
+const centrifugal = 0.3;
+const PLAYER_WORLD_W = 700, CAR_WORLD_W = 700;
+const PLAYER_W = PLAYER_WORLD_W / roadWidth, CAR_W = CAR_WORLD_W / roadWidth;
+const CHECKPOINT_EVERY = 700;
+const START_TIME = 35, CHECKPOINT_BONUS = 12;
+
+const COLORS = {
+  LIGHT: { road: "#6b6b6b", grass: "#3fae3f", rumble: "#f5f5f5", lane: "#f5f5f5" },
+  DARK: { road: "#646464", grass: "#379d37", rumble: "#d92b2b", lane: null },
+  START: { road: "#fff", grass: "#3fae3f", rumble: "#fff", lane: null },
+  CHECK: { road: "#ffd23f", grass: "#3fae3f", rumble: "#ffd23f", lane: null },
+  FOG: "#a9d4f0",
+};
+
+// ---------- Helpers ----------
+const lerp = (a, b, t) => a + (b - a) * t;
+const easeIn = (a, b, t) => a + (b - a) * Math.pow(t, 2);
+const easeInOut = (a, b, t) => a + (b - a) * (-Math.cos(t * Math.PI) / 2 + 0.5);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const increase = (start, inc, max) => { let r = start + inc; while (r >= max) r -= max; while (r < 0) r += max; return r; };
+const pick = (a) => a[(Math.random() * a.length) | 0];
+const overlap = (x1, w1, x2, w2, pct = 1) => Math.abs(x1 - x2) < ((w1 + w2) / 2) * pct;
+const fogAt = (d) => 1 / Math.pow(Math.E, d * d * fogDensity);
+function mkCanvas(w, h) { const c = document.createElement("canvas"); c.width = w; c.height = h; return [c, c.getContext("2d")]; }
+
+// ---------- Sprites (pre-rendered once) ----------
+function makeCar(color, player = false) {
+  const [c, g] = mkCanvas(220, 130);
+  g.fillStyle = "rgba(0,0,0,0.35)"; g.beginPath(); g.ellipse(110, 120, 104, 10, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = "#111"; g.beginPath(); g.roundRect(16, 84, 38, 38, 6); g.roundRect(166, 84, 38, 38, 6); g.fill();
+  const body = g.createLinearGradient(0, 50, 0, 110); body.addColorStop(0, color); body.addColorStop(1, shade(color, -45));
+  g.fillStyle = body; g.beginPath(); g.roundRect(6, 52, 208, 56, 16); g.fill();
+  g.fillStyle = shade(color, -25); g.beginPath(); g.moveTo(42, 56); g.lineTo(64, 14); g.lineTo(156, 14); g.lineTo(178, 56); g.closePath(); g.fill();
+  const glass = g.createLinearGradient(0, 18, 0, 52); glass.addColorStop(0, "#5b7a99"); glass.addColorStop(1, "#16222f");
+  g.fillStyle = glass; g.beginPath(); g.moveTo(56, 52); g.lineTo(72, 22); g.lineTo(148, 22); g.lineTo(164, 52); g.closePath(); g.fill();
+  g.fillStyle = "#ff2a2a"; g.beginPath(); g.roundRect(16, 62, 46, 15, 5); g.roundRect(158, 62, 46, 15, 5); g.fill();
+  g.fillStyle = "rgba(255,180,180,0.7)"; g.fillRect(20, 64, 20, 4); g.fillRect(162, 64, 20, 4);
+  g.fillStyle = "#222"; g.fillRect(30, 92, 160, 12);
+  g.fillStyle = "#eee"; g.fillRect(88, 78, 44, 13);
+  g.fillStyle = "#333"; g.font = "bold 10px Segoe UI"; g.textAlign = "center"; g.fillText(player ? "FACE" : "", 110, 88);
+  if (player) { g.fillStyle = shade(color, -60); g.fillRect(14, 44, 192, 9); g.fillRect(30, 52, 8, 8); g.fillRect(182, 52, 8, 8); }
+  return c;
+}
+function shade(hex, amt) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = clamp((n >> 16) + amt, 0, 255), g = clamp(((n >> 8) & 255) + amt, 0, 255), b = clamp((n & 255) + amt, 0, 255);
+  return `rgb(${r},${g},${b})`;
+}
+function makeEmoji(e, size = 220) {
+  const [c, g] = mkCanvas(size, size);
+  g.textAlign = "center"; g.textBaseline = "bottom";
+  g.font = `${size * 0.9}px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif`;
+  g.fillText(e, size / 2, size);
+  return c;
+}
+function makeBillboard(lines, bg) {
+  const [c, g] = mkCanvas(320, 240);
+  g.fillStyle = "#4a4a4a"; g.fillRect(70, 140, 16, 100); g.fillRect(234, 140, 16, 100);
+  g.fillStyle = bg; g.beginPath(); g.roundRect(6, 6, 308, 150, 12); g.fill();
+  g.strokeStyle = "#fff"; g.lineWidth = 6; g.stroke();
+  g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "middle";
+  lines.forEach((l, i) => { g.font = `900 ${i === 0 ? 40 : 26}px "Segoe UI", sans-serif`; g.fillText(l, 160, 50 + i * 48 - (lines.length - 2) * 18); });
+  return c;
+}
+const SPR = {
+  player: makeCar("#e8202a", true),
+  cars: ["#2f7de1", "#f2c11b", "#22b573", "#ffffff", "#9b4dff", "#ff7f11", "#18c6d6", "#333a44"].map((c) => makeCar(c)),
+  trees: ["🌲", "🌳", "🌴", "🌲", "🌳"].map((e) => makeEmoji(e)),
+  bush: makeEmoji("🌿", 160), rock: makeEmoji("🪨", 160), flower: makeEmoji("🌻", 160),
+  boards: [
+    makeBillboard(["FACE RACER", "🏁 drive far!"], "#d81b60"),
+    makeBillboard(["TILT HEAD", "to steer ↔"], "#1e88e5"),
+    makeBillboard(["OPEN MOUTH", "= 🔥 NITRO"], "#f4511e"),
+    makeBillboard(["CHECKPOINT", "= +12 sec"], "#43a047"),
+  ],
+};
+
+// ---------- Background (sky + parallax layers, rebuilt on resize) ----------
+let BG = null, skyOffset = 0, hillOffset = 0, treeOffset = 0;
+function buildBackground() {
+  const lw = Math.max(1, Math.round(W * 2)), lh = Math.max(1, Math.round(H * 0.5));
+  const [sky, gs] = mkCanvas(Math.max(1, W), Math.max(1, Math.round(H * 0.62)));
+  const sg = gs.createLinearGradient(0, 0, 0, sky.height); sg.addColorStop(0, "#2b6fd6"); sg.addColorStop(0.7, "#8ec9f2"); sg.addColorStop(1, "#d6eefc");
+  gs.fillStyle = sg; gs.fillRect(0, 0, sky.width, sky.height);
+  gs.fillStyle = "rgba(255,240,180,0.9)"; gs.beginPath(); gs.arc(W * 0.78, H * 0.14, Math.min(W, H) * 0.05, 0, 7); gs.fill();
+  const layer = (color, base, amp, freq, seed, clouds) => {
+    const [c, g] = mkCanvas(lw, lh);
+    if (clouds) {
+      g.fillStyle = "rgba(255,255,255,0.85)";
+      for (let i = 0; i < 14; i++) { const x = ((i * 0.618 + seed) % 1) * lw, y = lh * (0.1 + ((i * 0.37) % 0.4)); for (let k = 0; k < 4; k++) { g.beginPath(); g.ellipse(x + k * 28, y + (k % 2) * 6, 40, 18, 0, 0, 7); g.fill(); } }
+      return c;
+    }
+    g.fillStyle = color; g.beginPath(); g.moveTo(0, lh);
+    for (let x = 0; x <= lw; x += 8) {
+      const t = (x / lw) * Math.PI * 2;
+      const y = lh * base - amp * lh * (0.5 + 0.5 * Math.sin(t * freq + seed) * Math.cos(t * (freq + 1) + seed * 2) + 0.15 * Math.sin(t * freq * 5 + seed));
+      g.lineTo(x, y);
+    }
+    g.lineTo(lw, lh); g.closePath(); g.fill();
+    return c;
+  };
+  BG = {
+    sky,
+    clouds: layer(null, 0, 0, 0, 0.13, true),
+    mountains: layer("#6c7fb3", 0.95, 0.75, 3, 1.3),
+    hills: layer("#2f8f43", 1.0, 0.35, 5, 0.4),
+  };
+}
+function drawLayer(img, offset, y) {
+  const w = img.width, x = -((offset % 1 + 1) % 1) * w;
+  ctx.drawImage(img, x, y); ctx.drawImage(img, x + w, y);
+}
+
+// ---------- Track ----------
+let segments = [], trackLength = 0, cars = [];
+const lastY = () => (segments.length ? segments[segments.length - 1].p2.world.y : 0);
+function addSegment(curve, y) {
+  const n = segments.length;
+  segments.push({
+    index: n, curve, sprites: [], cars: [], clip: 0, looped: false,
+    p1: { world: { y: lastY(), z: n * segmentLength }, camera: {}, screen: {} },
+    p2: { world: { y, z: (n + 1) * segmentLength }, camera: {}, screen: {} },
+    color: Math.floor(n / rumbleLength) % 2 ? COLORS.DARK : COLORS.LIGHT,
+  });
+}
+function addRoad(enter, hold, leave, curve, y) {
+  const startY = lastY(), endY = startY + y * segmentLength, total = enter + hold + leave;
+  for (let n = 0; n < enter; n++) addSegment(easeIn(0, curve, n / enter), easeInOut(startY, endY, n / total));
+  for (let n = 0; n < hold; n++) addSegment(curve, easeInOut(startY, endY, (enter + n) / total));
+  for (let n = 0; n < leave; n++) addSegment(easeInOut(curve, 0, n / leave), easeInOut(startY, endY, (enter + hold + n) / total));
+}
+const LEN = { S: 25, M: 50, L: 100 }, CURVE = { E: 2, M: 4, H: 6 }, HILL = { L: 20, M: 40, H: 60 };
+function buildTrack() {
+  segments = [];
+  addRoad(LEN.M, LEN.M, LEN.M, 0, 0);
+  for (let i = 0; i < 26; i++) {
+    const r = Math.random(), s = Math.random() < 0.5 ? -1 : 1;
+    if (r < 0.15) addRoad(LEN.S, LEN.M, LEN.S, 0, 0);
+    else if (r < 0.42) addRoad(LEN.M, LEN.M, LEN.M, s * pick([CURVE.E, CURVE.M, CURVE.H]), pick([0, HILL.L, -HILL.L, HILL.M, -HILL.M]));
+    else if (r < 0.57) { addRoad(LEN.M, LEN.M, LEN.M, -CURVE.E * s, 0); addRoad(LEN.M, LEN.M, LEN.M, CURVE.M * s, HILL.M); addRoad(LEN.M, LEN.M, LEN.M, CURVE.E * s, -HILL.L); addRoad(LEN.M, LEN.M, LEN.M, -CURVE.E * s, HILL.L); }
+    else if (r < 0.72) addRoad(LEN.M, LEN.M, LEN.M, 0, s * pick([HILL.M, HILL.H]));
+    else if (r < 0.85) { const n = LEN.S, h = HILL.L; addRoad(n, n, n, 0, h / 2); addRoad(n, n, n, 0, -h); addRoad(n, n, n, CURVE.E * s, h); addRoad(n, n, n, 0, 0); addRoad(n, n, n, -CURVE.E * s, h / 2); addRoad(n, n, n, 0, 0); }
+    else addRoad(LEN.L, LEN.M, LEN.L, s * pick([CURVE.M, CURVE.H]), pick([0, HILL.L, -HILL.L]));
+  }
+  addRoad(200, 200, 200, 0, -lastY() / segmentLength); // bring the road back to ground level so the loop is seamless
+  addRoad(LEN.M, LEN.M, LEN.M, 0, 0);
+  trackLength = segments.length * segmentLength;
+
+  // start line + checkpoints
+  for (let n = 0; n < rumbleLength * 2; n++) segments[8 + n].color = COLORS.START;
+  for (let i = CHECKPOINT_EVERY; i < segments.length - 100; i += CHECKPOINT_EVERY) {
+    segments[i].checkpoint = true;
+    for (let n = 0; n < rumbleLength; n++) segments[i + n].color = COLORS.CHECK;
+  }
+
+  // roadside scenery
+  for (let n = 20; n < segments.length; n += 3 + ((Math.random() * 4) | 0)) {
+    const side = Math.random() < 0.5 ? -1 : 1;
+    segments[n].sprites.push({ img: pick(SPR.trees), w: 1500 + Math.random() * 600, offset: side * (1.35 + Math.random() * 2.2) });
+    if (Math.random() < 0.5) segments[n].sprites.push({ img: pick([SPR.bush, SPR.rock, SPR.flower]), w: 700, offset: -side * (1.25 + Math.random() * 1.5) });
+  }
+  for (let n = 60; n < segments.length; n += 160) {
+    const side = Math.random() < 0.5 ? -1 : 1;
+    segments[n].sprites.push({ img: SPR.boards[(n / 160) % SPR.boards.length | 0], w: 1900, offset: side * 1.25 });
+  }
+
+  // traffic
+  cars = [];
+  for (let i = 0; i < 45; i++) {
+    const z = (60 + Math.random() * (segments.length - 60)) * segmentLength;
+    const car = { z, offset: pick([-0.66, 0, 0.66]) + (Math.random() - 0.5) * 0.1, speed: maxSpeed * (0.22 + Math.random() * 0.33), img: pick(SPR.cars) };
+    findSegment(z).cars.push(car); cars.push(car);
+  }
+}
+const findSegment = (z) => segments[Math.floor(z / segmentLength) % segments.length];
+
+// ---------- Audio ----------
+let actx = null, engine = null, noiseBuf = null;
+function initAudio() {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume();
+    if (!engine) {
+      const o1 = actx.createOscillator(), o2 = actx.createOscillator(), f = actx.createBiquadFilter(), g = actx.createGain();
+      o1.type = "sawtooth"; o2.type = "square"; f.type = "lowpass"; f.frequency.value = 900; g.gain.value = 0;
+      o1.connect(f); o2.connect(f); f.connect(g).connect(actx.destination); o1.start(); o2.start();
+      engine = { o1, o2, f, g };
+    }
+  } catch (e) {}
+}
+function noise(dur, freq, q, vol, type = "bandpass") {
+  if (!actx) return;
+  if (!noiseBuf) { const len = actx.sampleRate; noiseBuf = actx.createBuffer(1, len, len); const d = noiseBuf.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1; }
+  const s = actx.createBufferSource(); s.buffer = noiseBuf;
+  const f = actx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+  const g = actx.createGain(); g.gain.setValueAtTime(vol, actx.currentTime); g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + dur);
+  s.connect(f).connect(g).connect(actx.destination); s.start(); s.stop(actx.currentTime + dur);
+}
+function tone(freq, dur, type = "sine", vol = 0.15, slide = 0) {
+  if (!actx) return;
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.value = freq;
+  if (slide) o.frequency.exponentialRampToValueAtTime(freq * slide, actx.currentTime + dur);
+  g.gain.setValueAtTime(vol, actx.currentTime); g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + dur);
+  o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + dur);
+}
+const sfx = {
+  crash() { noise(0.5, 400, 0.6, 0.6, "lowpass"); tone(90, 0.4, "square", 0.12, 0.5); },
+  checkpoint() { [784, 988, 1175].forEach((f, i) => setTimeout(() => tone(f, 0.18, "triangle", 0.14), i * 90)); },
+  boost() { noise(0.5, 1800, 0.5, 0.25); },
+  beep(hi) { tone(hi ? 1046 : 523, hi ? 0.5 : 0.2, "square", 0.08); },
+  over() { [523, 440, 349, 262].forEach((f, i) => setTimeout(() => tone(f, 0.25, "triangle", 0.14), i * 160)); },
+};
+function updateEngineSound() {
+  if (!engine) return;
+  const sp = speed / maxSpeed, t = actx.currentTime;
+  const base = 45 + sp * 120 + (boosting ? 25 : 0);
+  engine.o1.frequency.setTargetAtTime(base, t, 0.05);
+  engine.o2.frequency.setTargetAtTime(base * 0.5, t, 0.05);
+  engine.f.frequency.setTargetAtTime(500 + sp * 1500, t, 0.05);
+  engine.g.gain.setTargetAtTime(state === "loading" ? 0 : 0.035 + sp * 0.03, t, 0.1);
+}
+
+// ---------- Face tracking (background worker, main-thread fallback) ----------
+let useCamera = false, worker = null, workerBusy = false, workerSentAt = 0, lastVideoTime = -1, mainLandmarker = null, trackerInfo = "", detectCount = 0;
+const face = { found: false, lastSeen: -1e9, roll: 0, yaw: 0, jaw: 0, pts: null, roll0: 0, yaw0: 0, calib: [] };
+
+function setupWorker() {
+  return new Promise((resolve, reject) => {
+    if (!window.Worker || !window.createImageBitmap || !window.OffscreenCanvas) return reject(new Error("no worker support"));
+    const w = new Worker("./face-worker.js");
+    const timer = setTimeout(() => { w.terminate(); reject(new Error("worker timeout")); }, 25000);
+    w.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === "ready") {
+        clearTimeout(timer); trackerInfo = "worker/" + m.delegate;
+        w.onmessage = (ev) => { if (ev.data.type === "result") { workerBusy = false; applyFace(ev.data.face, performance.now()); } };
+        resolve(w);
+      } else if (m.type === "error") { clearTimeout(timer); w.terminate(); reject(new Error(m.message)); }
+    };
+    w.onerror = (err) => { clearTimeout(timer); w.terminate(); reject(err); };
+    w.postMessage({ type: "init", bundleUrl: LOCAL_BUNDLE, wasmUrl: LOCAL_WASM, modelUrl: LOCAL_MODEL });
+  });
+}
+function pumpWorker() {
+  const now = performance.now();
+  if (workerBusy && now - workerSentAt > 3000) workerBusy = false;
+  if (workerBusy || video.readyState < 2 || video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime; workerBusy = true; workerSentAt = now;
+  createImageBitmap(video).then((bmp) => worker.postMessage({ type: "frame", bitmap: bmp, ts: now }, [bmp]), () => { workerBusy = false; });
+}
+async function setupMainThread() {
+  const { FilesetResolver, FaceLandmarker } = await import(LOCAL_BUNDLE);
+  const vision = await FilesetResolver.forVisionTasks(LOCAL_WASM);
+  const opts = (d) => ({ baseOptions: { modelAssetPath: LOCAL_MODEL, delegate: d }, runningMode: "VIDEO", numFaces: 1, outputFaceBlendshapes: true });
+  try { mainLandmarker = await FaceLandmarker.createFromOptions(vision, opts("GPU")); trackerInfo = "main/GPU"; }
+  catch (e) { mainLandmarker = await FaceLandmarker.createFromOptions(vision, opts("CPU")); trackerInfo = "main/CPU"; }
+}
+function mainThreadDetect(now) {
+  if (!mainLandmarker || video.readyState < 2 || video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime;
+  const res = mainLandmarker.detectForVideo(video, now);
+  const lm = res.faceLandmarks && res.faceLandmarks[0];
+  if (!lm) return applyFace(null, now);
+  const aspect = video.videoWidth / video.videoHeight, L = lm[33], R = lm[263], nose = lm[1];
+  const dx = (R.x - L.x) * aspect, dy = R.y - L.y, ed = Math.hypot(dx, dy) || 1e-6;
+  const c = res.faceBlendshapes?.[0]?.categories.find((k) => k.categoryName === "jawOpen");
+  const pts = new Float32Array(lm.length * 2); lm.forEach((p, i) => { pts[i * 2] = p.x; pts[i * 2 + 1] = p.y; });
+  applyFace({ roll: Math.atan2(dy, dx), yaw: ((nose.x - (L.x + R.x) / 2) * aspect) / ed, jaw: c ? c.score : 0, pts }, now);
+}
+async function setupFace() {
+  statusEl.textContent = "Loading face-tracking model…";
+  try { worker = await setupWorker(); } catch (err) { console.warn("worker unavailable:", err); worker = null; await setupMainThread(); }
+}
+async function setupCamera() {
+  statusEl.textContent = "Requesting camera access…";
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 }, facingMode: "user" }, audio: false });
+  video.srcObject = stream;
+  await new Promise((r) => (video.onloadedmetadata = r));
+  await video.play();
+  if (video.requestVideoFrameCallback) { const cb = () => { if (worker) pumpWorker(); video.requestVideoFrameCallback(cb); }; video.requestVideoFrameCallback(cb); }
+}
+function applyFace(f, now) {
+  detectCount++;
+  if (!f) { face.found = false; return; }
+  face.found = true; face.lastSeen = now;
+  // light smoothing on the raw signals
+  face.roll = lerp(face.roll, f.roll, 0.6); face.yaw = lerp(face.yaw, f.yaw, 0.6); face.jaw = lerp(face.jaw, f.jaw, 0.7);
+  face.pts = f.pts;
+  if (state === "countdown") face.calib.push([f.roll, f.yaw]);
+}
+function faceSteer() {
+  // tilt right OR turn right => steer right (image is mirrored for the player)
+  const roll = -(face.roll - face.roll0) / 0.32;
+  const yaw = -(face.yaw - face.yaw0) / 0.28;
+  let s = Math.abs(roll) > Math.abs(yaw) ? roll : yaw;
+  const dead = 0.12;
+  s = Math.abs(s) < dead ? 0 : (s - Math.sign(s) * dead) / (1 - dead);
+  return clamp(s, -1, 1);
+}
+const MOUTH_OPEN = 0.38;
+
+// ---------- Keyboard ----------
+const keys = {};
+addEventListener("keydown", (e) => {
+  keys[e.code] = true;
+  if (["ArrowLeft", "ArrowRight", "Space", "ArrowUp", "ArrowDown"].includes(e.code)) e.preventDefault();
+  if ((e.code === "Enter" || e.code === "Space") && (state === "menu" || state === "over")) startCountdown();
+  if (e.code === "KeyC" && useCamera && face.found) { face.roll0 = face.roll; face.yaw0 = face.yaw; popup("Recalibrated ✔", "#4cd964"); }
+});
+addEventListener("keyup", (e) => { keys[e.code] = false; });
+
+// ---------- Game state ----------
+let state = "loading"; // loading | menu | countdown | playing | over
+let position = 0, playerX = 0, speed = 0, steer = 0, steerVis = 0;
+let nitro = 1, boosting = false, timeLeft = START_TIME, distance = 0, checkpoints = 0, lastSegIndex = 0;
+let best = +localStorage.getItem("faceRacerBest") || 0;
+let countdownT = 0, mouthHold = 0, shake = 0, crashFlash = 0;
+let popups = [];
+const popup = (text, color = "#fff", size = 48) => popups.push({ text, color, size, t: performance.now() });
+
+function resetRace() {
+  buildTrack();
+  position = 0; playerX = 0; speed = 0; steer = 0; nitro = 1; timeLeft = START_TIME; distance = 0; checkpoints = 0; lastSegIndex = 0;
+  skyOffset = hillOffset = treeOffset = 0; popups = [];
+}
+function startCountdown() {
+  resetRace();
+  state = "countdown"; countdownT = 3.0; face.calib = []; sfx.beep(false);
+}
+function startRace() {
+  if (face.calib.length > 3) {
+    face.calib.sort((a, b) => a[0] - b[0]); const mid = face.calib[(face.calib.length / 2) | 0];
+    face.roll0 = face.calib.reduce((s, c) => s + c[0], 0) / face.calib.length;
+    face.yaw0 = face.calib.reduce((s, c) => s + c[1], 0) / face.calib.length;
+    if (Math.abs(mid[0] - face.roll0) > 0.15) face.roll0 = mid[0];
+  }
+  state = "playing"; sfx.beep(true); popup("GO!", "#4cd964", 110);
+}
+function endRace() {
+  state = "over"; sfx.over();
+  const m = Math.round(meters());
+  if (m > best) { best = m; localStorage.setItem("faceRacerBest", best); }
+}
+const meters = () => (distance / segmentLength) * 1.11;
+
+function crash() { sfx.crash(); shake = 0.4; crashFlash = 0.25; }
+
+// ---------- Update ----------
+function update(dt, now) {
+  const faceActive = useCamera && face.found && now - face.lastSeen < 500;
+
+  // controls
+  let targetSteer = 0, wantBoost = false;
+  if (faceActive && (state === "playing" || state === "countdown")) { targetSteer = faceSteer(); wantBoost = face.jaw > MOUTH_OPEN; }
+  if (keys.ArrowLeft || keys.KeyA) targetSteer = -1;
+  if (keys.ArrowRight || keys.KeyD) targetSteer = 1;
+  if (keys.Space || keys.ArrowUp) wantBoost = true;
+  steer = lerp(steer, targetSteer, Math.min(1, dt * 10));
+  steerVis = lerp(steerVis, steer, Math.min(1, dt * 8));
+
+  // start / restart by opening mouth
+  if ((state === "menu" || state === "over") && faceActive) {
+    if (face.jaw > MOUTH_OPEN) { mouthHold += dt; if (mouthHold > 0.7) { mouthHold = 0; startCountdown(); } }
+    else mouthHold = Math.max(0, mouthHold - dt * 2);
+  }
+  if (state === "countdown") {
+    const before = Math.ceil(countdownT);
+    countdownT -= dt;
+    if (Math.ceil(countdownT) !== before && countdownT > 0) sfx.beep(false);
+    if (countdownT <= 0) startRace();
+  }
+
+  const playerSegment = findSegment(position + playerZ);
+  const speedPercent = speed / maxSpeed;
+  const dx = dt * 2 * speedPercent;
+  const startPosition = position;
+
+  updateCars(dt);
+  position = increase(position, dt * speed, trackLength);
+
+  if (state === "playing") {
+    playerX += dx * steer * 1.15;
+    playerX -= dx * speedPercent * playerSegment.curve * centrifugal;
+    const wasBoosting = boosting;
+    boosting = wantBoost && nitro > 0.02;
+    if (boosting && !wasBoosting) sfx.boost();
+    if (boosting) nitro = Math.max(0, nitro - dt * 0.32); else nitro = Math.min(1, nitro + dt * 0.07);
+    const top = boosting ? maxSpeed * NITRO_MULT : maxSpeed;
+    if (speed < top) speed += accel * (boosting ? 1.8 : 1) * dt;
+    else speed += decel * dt;
+    timeLeft -= dt;
+    if (timeLeft <= 0) { timeLeft = 0; endRace(); }
+  } else {
+    boosting = false;
+    speed = Math.max(0, speed + decel * 1.5 * dt);
+  }
+
+  // off-road: slow down and hit roadside objects
+  if (playerX < -1 || playerX > 1) {
+    if (speed > offRoadLimit) speed += offRoadDecel * dt;
+    for (const s of playerSegment.sprites) {
+      const sw = s.w / roadWidth, sc = s.offset + (s.offset > 0 ? 1 : -1) * (sw / 2);
+      if (overlap(playerX, PLAYER_W, sc, sw * 0.5) && speed > maxSpeed * 0.1) {
+        speed = maxSpeed / 6; position = increase(playerSegment.p1.world.z, -playerZ, trackLength); crash(); break;
+      }
+    }
+  }
+  // traffic collisions
+  for (const car of playerSegment.cars) {
+    if (speed > car.speed && overlap(playerX, PLAYER_W, car.offset, CAR_W, 0.8)) {
+      speed = car.speed * (car.speed / speed); position = increase(car.z, -playerZ, trackLength); crash();
+      timeLeft = Math.max(0, timeLeft - 1); popup("-1s CRASH!", "#ff5050", 40);
+      break;
+    }
+  }
+  playerX = clamp(playerX, -2.6, 2.6);
+  speed = clamp(speed, 0, maxSpeed * NITRO_MULT);
+
+  // distance + checkpoints
+  const travelled = increase(position, -startPosition, trackLength);
+  if (state === "playing") distance += travelled;
+  const segIdx = findSegment(position + playerZ).index;
+  if (state === "playing" && segIdx !== lastSegIndex) {
+    let i = lastSegIndex;
+    while (i !== segIdx) { i = (i + 1) % segments.length; if (segments[i].checkpoint) onCheckpoint(); }
+  }
+  lastSegIndex = segIdx;
+
+  // parallax
+  const segMoved = travelled / segmentLength;
+  skyOffset += 0.0006 * playerSegment.curve * segMoved;
+  hillOffset += 0.0012 * playerSegment.curve * segMoved;
+  treeOffset += 0.0024 * playerSegment.curve * segMoved;
+
+  shake = Math.max(0, shake - dt); crashFlash = Math.max(0, crashFlash - dt);
+  popups = popups.filter((p) => now - p.t < 1400);
+}
+function onCheckpoint() {
+  checkpoints++;
+  const bonus = Math.max(7, CHECKPOINT_BONUS - Math.floor(checkpoints / 3));
+  timeLeft += bonus; nitro = Math.min(1, nitro + 0.3);
+  sfx.checkpoint(); popup(`CHECKPOINT! +${bonus}s`, "#ffd23f", 56);
+}
+function updateCars(dt) {
+  for (const car of cars) {
+    const old = findSegment(car.z);
+    car.z = increase(car.z, dt * car.speed, trackLength);
+    const seg = findSegment(car.z);
+    if (old !== seg) { old.cars.splice(old.cars.indexOf(car), 1); seg.cars.push(car); }
+  }
+}
+
+// ---------- Render ----------
+function project(p, camX, camY, camZ) {
+  p.camera.x = -camX; p.camera.y = p.world.y - camY; p.camera.z = p.world.z - camZ;
+  const s = (p.screen.scale = cameraDepth / p.camera.z);
+  p.screen.x = Math.round(W / 2 + s * p.camera.x * W / 2);
+  p.screen.y = Math.round(H / 2 - s * p.camera.y * H / 2);
+  p.screen.w = Math.round(s * roadWidth * W / 2);
+}
+function quad(x1, y1, x2, y2, x3, y3, x4, y4, color) {
+  ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); ctx.lineTo(x4, y4); ctx.closePath(); ctx.fill();
+}
+function renderSegment(seg, fog) {
+  const { x: x1, y: y1, w: w1 } = seg.p1.screen, { x: x2, y: y2, w: w2 } = seg.p2.screen, c = seg.color;
+  const r1 = w1 / Math.max(6, 2 * lanes), r2 = w2 / Math.max(6, 2 * lanes);
+  ctx.fillStyle = c.grass; ctx.fillRect(0, y2, W, y1 - y2);
+  quad(x1 - w1 - r1, y1, x1 - w1, y1, x2 - w2, y2, x2 - w2 - r2, y2, c.rumble);
+  quad(x1 + w1 + r1, y1, x1 + w1, y1, x2 + w2, y2, x2 + w2 + r2, y2, c.rumble);
+  quad(x1 - w1, y1, x1 + w1, y1, x2 + w2, y2, x2 - w2, y2, c.road);
+  if (c.lane) {
+    const l1 = w1 / Math.max(32, 8 * lanes), l2 = w2 / Math.max(32, 8 * lanes);
+    const lw1 = (w1 * 2) / lanes, lw2 = (w2 * 2) / lanes;
+    let lx1 = x1 - w1 + lw1, lx2 = x2 - w2 + lw2;
+    for (let i = 1; i < lanes; i++, lx1 += lw1, lx2 += lw2) quad(lx1 - l1 / 2, y1, lx1 + l1 / 2, y1, lx2 + l2 / 2, y2, lx2 - l2 / 2, y2, c.lane);
+  }
+  if (fog < 1) { ctx.globalAlpha = 1 - fog; ctx.fillStyle = COLORS.FOG; ctx.fillRect(0, y2, W, y1 - y2); ctx.globalAlpha = 1; }
+}
+function drawSprite(img, worldW, scale, x, y, ox, oy, clipY) {
+  const dw = worldW * scale * W / 2, dh = dw * (img.height / img.width);
+  if (dw < 1 || dw > W * 3) return;
+  const dx = x + dw * ox, dy = y + dh * oy;
+  const clipH = clipY ? Math.max(0, dy + dh - clipY) : 0;
+  if (clipH < dh) ctx.drawImage(img, 0, 0, img.width, img.height - (img.height * clipH) / dh, dx, dy, dw, dh - clipH);
+}
+function drawCheckpoint(seg) {
+  const p = seg.p1.screen, s = p.scale;
+  if (s <= 0) return;
+  const postH = 2200 * s * H / 2, postW = Math.max(2, 90 * s * W / 2), bannerH = 420 * s * H / 2;
+  const xl = p.x - p.w * 1.18, xr = p.x + p.w * 1.18, top = p.y - postH;
+  if (top > seg.clip) return;
+  ctx.fillStyle = "#ddd"; ctx.fillRect(xl - postW / 2, top, postW, Math.min(postH, seg.clip - top)); ctx.fillRect(xr - postW / 2, top, postW, Math.min(postH, seg.clip - top));
+  ctx.fillStyle = "#111"; ctx.fillRect(xl, top, xr - xl, bannerH);
+  const sq = bannerH / 2; let k = 0;
+  for (let x = xl; x < xr; x += sq, k++) { ctx.fillStyle = k % 2 ? "#fff" : "#111"; ctx.fillRect(x, top + (k % 2 ? 0 : sq), Math.min(sq, xr - x), sq); }
+  if (bannerH > 14) {
+    ctx.fillStyle = "#ffd23f"; ctx.font = `900 ${bannerH * 0.55}px Segoe UI`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillStyle = "rgba(0,0,0,0.6)"; const tw = ctx.measureText("CHECKPOINT").width + bannerH * 0.5;
+    ctx.fillRect(p.x - tw / 2, top + bannerH * 0.1, tw, bannerH * 0.8);
+    ctx.fillStyle = "#ffd23f"; ctx.fillText("CHECKPOINT", p.x, top + bannerH / 2);
+  }
+}
+function drawPlayer(playerSegment, playerPercent) {
+  const scale = cameraDepth / playerZ;
+  const camY = lerp(playerSegment.p1.camera.y, playerSegment.p2.camera.y, playerPercent);
+  const baseY = H / 2 - scale * camY * H / 2 - H * 0.02;
+  const w = PLAYER_WORLD_W * scale * W / 2, h = w * (SPR.player.height / SPR.player.width);
+  const sp = speed / maxSpeed;
+  const offroad = playerX < -1 || playerX > 1;
+  const bounce = (Math.random() - 0.5) * (offroad ? 8 : 2.5) * sp;
+  ctx.save();
+  ctx.translate(W / 2, baseY + bounce);
+  ctx.rotate(steerVis * 0.06);
+  if (boosting) {
+    for (const ex of [-0.28, 0.28]) {
+      const fl = h * (0.25 + Math.random() * 0.25);
+      const gx = ex * w;
+      const grd = ctx.createLinearGradient(0, -h * 0.15, 0, -h * 0.15 + fl);
+      grd.addColorStop(0, "#fff6a0"); grd.addColorStop(0.4, "#ff9a1f"); grd.addColorStop(1, "rgba(255,40,0,0)");
+      ctx.fillStyle = grd; ctx.beginPath(); ctx.moveTo(gx - w * 0.05, -h * 0.15); ctx.lineTo(gx + w * 0.05, -h * 0.15); ctx.lineTo(gx, -h * 0.15 + fl); ctx.closePath(); ctx.fill();
+    }
+  }
+  ctx.drawImage(SPR.player, -w / 2, -h, w, h);
+  ctx.restore();
+}
+
+function render(now) {
+  ctx.save();
+  if (shake > 0) ctx.translate((Math.random() - 0.5) * 16 * shake, (Math.random() - 0.5) * 16 * shake);
+
+  // background
+  ctx.drawImage(BG.sky, 0, 0);
+  ctx.fillStyle = "#d6eefc"; ctx.fillRect(0, BG.sky.height, W, H - BG.sky.height);
+  const horizon = H / 2;
+  drawLayer(BG.clouds, skyOffset, 0);
+  drawLayer(BG.mountains, hillOffset, horizon - BG.mountains.height + 2);
+  drawLayer(BG.hills, treeOffset, horizon - BG.hills.height + 4);
+
+  const baseSegment = findSegment(position);
+  const basePercent = (position % segmentLength) / segmentLength;
+  const playerSegment = findSegment(position + playerZ);
+  const playerPercent = ((position + playerZ) % segmentLength) / segmentLength;
+  const playerY = lerp(playerSegment.p1.world.y, playerSegment.p2.world.y, playerPercent);
+  let maxy = H, x = 0, dx = -(baseSegment.curve * basePercent);
+  const N = segments.length;
+
+  for (let n = 0; n < drawDistance; n++) {
+    const seg = segments[(baseSegment.index + n) % N];
+    seg.looped = seg.index < baseSegment.index;
+    seg.clip = maxy;
+    const camZ = position - (seg.looped ? trackLength : 0);
+    project(seg.p1, playerX * roadWidth - x, playerY + cameraHeight, camZ);
+    project(seg.p2, playerX * roadWidth - x - dx, playerY + cameraHeight, camZ);
+    x += dx; dx += seg.curve;
+    seg.visible = false;
+    if (seg.p1.camera.z <= cameraDepth || seg.p2.screen.y >= seg.p1.screen.y || seg.p2.screen.y >= maxy) continue;
+    seg.visible = true;
+    renderSegment(seg, fogAt(n / drawDistance));
+    maxy = seg.p2.screen.y;
+  }
+
+  for (let n = drawDistance - 1; n > 0; n--) {
+    const seg = segments[(baseSegment.index + n) % N];
+    if (seg.p1.camera.z <= cameraDepth) continue;
+    for (const car of seg.cars) {
+      const pct = (car.z % segmentLength) / segmentLength;
+      const s = lerp(seg.p1.screen.scale, seg.p2.screen.scale, pct);
+      const cx = lerp(seg.p1.screen.x, seg.p2.screen.x, pct) + s * car.offset * roadWidth * W / 2;
+      const cy = lerp(seg.p1.screen.y, seg.p2.screen.y, pct);
+      drawSprite(car.img, CAR_WORLD_W, s, cx, cy, -0.5, -1, seg.clip);
+    }
+    for (const sp of seg.sprites) {
+      const s = seg.p1.screen.scale;
+      drawSprite(sp.img, sp.w, s, seg.p1.screen.x + s * sp.offset * roadWidth * W / 2, seg.p1.screen.y, sp.offset < 0 ? -1 : 0, -1, seg.clip);
+    }
+    if (seg.checkpoint) drawCheckpoint(seg);
+    if (seg === playerSegment) drawPlayer(playerSegment, playerPercent);
+  }
+  if (playerSegment === baseSegment) drawPlayer(playerSegment, playerPercent);
+
+  // speed lines while boosting
+  if (boosting) {
+    ctx.strokeStyle = "rgba(255,255,255,0.55)"; ctx.lineWidth = 2; ctx.beginPath();
+    for (let i = 0; i < 26; i++) {
+      const a = Math.random() * Math.PI * 2, r0 = Math.min(W, H) * (0.35 + Math.random() * 0.2), r1 = r0 + 60 + Math.random() * 120;
+      ctx.moveTo(W / 2 + Math.cos(a) * r0, H / 2 + Math.sin(a) * r0 * 0.7); ctx.lineTo(W / 2 + Math.cos(a) * r1, H / 2 + Math.sin(a) * r1 * 0.7);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+  if (crashFlash > 0) { ctx.fillStyle = `rgba(255,40,40,${crashFlash})`; ctx.fillRect(0, 0, W, H); }
+  drawHUD(now);
+}
+
+// ---------- HUD ----------
+function text(str, x, y, size, color = "#fff", align = "center") {
+  ctx.font = `italic 900 ${size}px "Segoe UI", system-ui, sans-serif`;
+  ctx.textAlign = align; ctx.textBaseline = "middle";
+  ctx.lineWidth = Math.max(3, size / 7); ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.strokeText(str, x, y);
+  ctx.fillStyle = color; ctx.fillText(str, x, y);
+}
+function drawCameraPreview(now) {
+  if (!useCamera) return;
+  const pw = Math.min(220, W * 0.22), ph = pw * 0.75, px = W - pw - 16, py = 16;
+  ctx.save();
+  ctx.beginPath(); ctx.roundRect(px, py, pw, ph, 12); ctx.clip();
+  ctx.translate(px + pw, py); ctx.scale(-1, 1);
+  if (video.readyState >= 2) ctx.drawImage(video, 0, 0, pw, ph);
+  ctx.restore();
+  if (face.pts && now - face.lastSeen < 500) {
+    ctx.fillStyle = "rgba(125,249,255,0.85)";
+    for (let i = 0; i < face.pts.length; i += 8) { const fx = px + (1 - face.pts[i]) * pw, fy = py + face.pts[i + 1] * ph; ctx.fillRect(fx - 1, fy - 1, 2, 2); }
+  }
+  ctx.strokeStyle = face.found ? "#4cd964" : "#ff5050"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.roundRect(px, py, pw, ph, 12); ctx.stroke();
+  ctx.font = "700 13px Segoe UI"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillStyle = face.found ? "#4cd964" : "#ff5050";
+  ctx.fillText(face.found ? (face.jaw > MOUTH_OPEN ? "😮 NITRO!" : "🙂 face tracked") : "⚠ face not found", px + pw / 2, py + ph + 14);
+}
+function drawHUD(now) {
+  const sp = speed / maxSpeed;
+  if (state === "playing" || state === "countdown" || state === "over") {
+    text("⏱ " + Math.ceil(timeLeft), 24, 44, 46, timeLeft <= 10 ? "#ff5050" : "#ffe14d", "left");
+    text(`${Math.round(meters())} m`, 24, 94, 26, "#fff", "left");
+    text(`BEST ${best} m`, 24, 128, 18, "#ffcf8a", "left");
+    // speedo + nitro
+    text(`${Math.round(sp * 240)}`, 30, H - 74, 58, boosting ? "#ff9a1f" : "#fff", "left");
+    ctx.font = "italic 800 18px Segoe UI"; ctx.fillStyle = "#fff"; ctx.textAlign = "left"; ctx.fillText("km/h", 140, H - 66);
+    const bw = 200, bx = 30, by = H - 36;
+    ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillRect(bx, by, bw, 14);
+    const ng = ctx.createLinearGradient(bx, 0, bx + bw, 0); ng.addColorStop(0, "#ffd23f"); ng.addColorStop(1, "#ff3d00");
+    ctx.fillStyle = ng; ctx.fillRect(bx, by, bw * nitro, 14);
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.strokeRect(bx, by, bw, 14);
+    ctx.font = "800 12px Segoe UI"; ctx.fillStyle = "#fff"; ctx.fillText(useCamera ? "NITRO (open mouth)" : "NITRO (space)", bx + bw + 10, by + 8);
+    // steering meter
+    const mw = Math.min(260, W * 0.3), mx = W / 2 - mw / 2, my = H - 22;
+    ctx.fillStyle = "rgba(0,0,0,0.45)"; ctx.fillRect(mx, my - 5, mw, 10);
+    ctx.fillStyle = "#fff"; ctx.fillRect(W / 2 - 1, my - 9, 2, 18);
+    ctx.fillStyle = "#4cd9ff"; ctx.beginPath(); ctx.arc(W / 2 + steer * mw / 2, my, 9, 0, Math.PI * 2); ctx.fill();
+  }
+  drawCameraPreview(now);
+
+  if (state === "menu") {
+    ctx.fillStyle = "rgba(0,0,0,0.35)"; ctx.fillRect(0, 0, W, H);
+    text("FACE RACER", W / 2, H * 0.24, Math.min(W / 9, 90), "#ffe14d");
+    text(useCamera ? "😮 Open your mouth wide to START" : "Press ENTER to start", W / 2, H * 0.42, Math.min(W / 22, 36));
+    if (useCamera) ringProgress(W / 2, H * 0.54, 34, mouthHold / 0.7);
+    text(useCamera ? "Tilt / turn head to steer  •  Mouth open = Nitro  •  C = recalibrate" : "← → steer  •  SPACE nitro", W / 2, H * 0.66, Math.min(W / 40, 20), "#ffcf8a");
+  } else if (state === "countdown") {
+    const n = Math.ceil(countdownT);
+    text(String(n), W / 2, H * 0.38, 140 + (countdownT % 1) * 60, "#ffe14d");
+    if (useCamera) text("Look straight ahead – calibrating…", W / 2, H * 0.52, 26);
+  } else if (state === "over") {
+    ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillRect(0, 0, W, H);
+    text("TIME UP!", W / 2, H * 0.22, Math.min(W / 9, 90), "#ff5f8f");
+    text(`${Math.round(meters())} m`, W / 2, H * 0.36, 64, "#ffe14d");
+    text(`Checkpoints: ${checkpoints}  •  Best: ${best} m`, W / 2, H * 0.46, 26);
+    text(useCamera ? "😮 Open your mouth to race again" : "Press ENTER to race again", W / 2, H * 0.58, Math.min(W / 24, 32));
+    if (useCamera) ringProgress(W / 2, H * 0.68, 30, mouthHold / 0.7);
+  }
+  if (state === "playing" && useCamera && !face.found) text("⚠ Face not found – look at the camera", W / 2, H * 0.3, 30, "#ff5050");
+
+  for (const p of popups) {
+    const k = (now - p.t) / 1400;
+    ctx.globalAlpha = Math.max(0, 1 - k * k);
+    text(p.text, W / 2, H * 0.3 - k * 40, p.size, p.color);
+  }
+  ctx.globalAlpha = 1;
+}
+function ringProgress(x, y, r, p) {
+  ctx.strokeStyle = "rgba(255,255,255,0.3)"; ctx.lineWidth = 8; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = "#4cd964"; ctx.beginPath(); ctx.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * clamp(p, 0, 1)); ctx.stroke();
+  ctx.font = "26px Segoe UI Emoji"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#fff"; ctx.fillText("😮", x, y + 1);
+}
+
+// ---------- Loop ----------
+let last = performance.now(), fpsFrames = 0, fpsT = last;
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (useCamera && !worker) mainThreadDetect(now);
+  update(dt, now);
+  try { render(now); } catch (err) { console.error("render error", err && err.stack); }
+  updateEngineSound();
+  fpsFrames++;
+  if (now - fpsT > 1000) { fpsEl.textContent = `${fpsFrames} FPS` + (useCamera ? ` • face ${detectCount} Hz (${trackerInfo})` : ""); fpsFrames = 0; detectCount = 0; fpsT = now; }
+  requestAnimationFrame(loop);
+}
+
+function begin() {
+  overlay.style.display = "none";
+  resize();
+  resetRace();
+  state = "menu";
+  last = performance.now();
+  requestAnimationFrame(loop);
+}
+startBtn.addEventListener("click", async () => {
+  initAudio();
+  startBtn.disabled = true; keyBtn.style.display = "none";
+  try { await setupCamera(); await setupFace(); useCamera = true; begin(); }
+  catch (err) {
+    console.error(err);
+    statusEl.innerHTML = "⚠️ Could not start camera / face tracking: " + (err.message || err) + "<br>Allow camera access and open the game via <b>start.bat</b> (http://localhost:8002).";
+    startBtn.disabled = false; keyBtn.style.display = "";
+  }
+});
+keyBtn.addEventListener("click", () => { initAudio(); begin(); });
+resize();
+</script>
+</body>
+</html>

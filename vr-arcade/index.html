@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>VR Arcade – 12 Smartphone VR & Hand-Tracking Worlds</title>
+<style>
+  :root {
+    --bg: #050812;
+    --card: rgba(13, 21, 40, 0.82);
+    --border: rgba(255, 255, 255, 0.12);
+    --cyan: #00e5ff;
+    --gold: #ffd15c;
+    --text: #eef6ff;
+    --muted: #98b5d4;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { min-height: 100%; background: var(--bg); color: var(--text); font-family: "Segoe UI", system-ui, -apple-system, sans-serif; overflow-x: hidden; }
+  #bgCanvas { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none; }
+  .wrap { position: relative; z-index: 1; max-width: 1320px; margin: 0 auto; padding: 26px 18px 64px; }
+
+  /* Hero + Smartphone QR Panel */
+  .hero {
+    display: grid; grid-template-columns: 1.5fr 1fr; gap: 20px; align-items: stretch;
+    background: linear-gradient(145deg, rgba(16, 28, 56, 0.88), rgba(8, 13, 28, 0.92));
+    border: 1px solid rgba(0, 229, 255, 0.25); border-radius: 26px; padding: 28px;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(12px);
+  }
+  @media (max-width: 900px) { .hero { grid-template-columns: 1fr; padding: 20px; } }
+  .badge-pill {
+    display: inline-flex; align-items: center; gap: 7px; padding: 6px 14px; border-radius: 999px;
+    background: rgba(0, 229, 255, 0.13); border: 1px solid rgba(0, 229, 255, 0.38);
+    color: var(--cyan); font-size: 12px; font-weight: 800; letter-spacing: 0.8px; text-transform: uppercase;
+  }
+  .hero h1 {
+    font-size: clamp(28px, 4.5vw, 48px); font-weight: 900; line-height: 1.1; margin: 12px 0 10px;
+    background: linear-gradient(95deg, #ffffff 0%, #8be9ff 55%, #ffd15c 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .hero p { color: var(--muted); font-size: 15.5px; line-height: 1.55; max-width: 660px; }
+  .vr-calib {
+    margin-top: 18px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+    padding: 13px 16px; border-radius: 16px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border);
+  }
+  .calib-group { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #cde2f8; }
+  .calib-btn {
+    padding: 7px 13px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.2);
+    background: rgba(255,255,255,0.07); color: #fff; font: 700 12.5px "Segoe UI", sans-serif; cursor: pointer;
+  }
+  .calib-btn.active { background: var(--cyan); color: #04121c; border-color: var(--cyan); }
+  input[type="range"] { accent-color: var(--cyan); width: 110px; cursor: pointer; }
+
+  .qr-box {
+    display: flex; gap: 16px; align-items: center; justify-content: space-between;
+    background: rgba(5, 10, 22, 0.72); border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 20px; padding: 18px;
+  }
+  @media (max-width: 520px) { .qr-box { flex-direction: column; text-align: center; } }
+  .qr-img-wrap {
+    width: 128px; height: 128px; flex-shrink: 0; border-radius: 14px; padding: 7px;
+    background: #ffffff; box-shadow: 0 8px 25px rgba(0, 229, 255, 0.25);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .qr-img-wrap img { width: 100%; height: 100%; display: block; }
+  .qr-steps h3 { font-size: 16px; color: var(--gold); margin-bottom: 6px; }
+  .qr-steps ol { padding-left: 18px; color: var(--muted); font-size: 12.8px; line-height: 1.5; }
+  .qr-url {
+    display: inline-block; margin-top: 8px; padding: 5px 10px; border-radius: 8px;
+    background: rgba(0, 229, 255, 0.12); color: var(--cyan); font: 700 12.5px monospace;
+    text-decoration: none; word-break: break-all;
+  }
+
+  /* Filter Toolbar */
+  .toolbar {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 12px; margin: 24px 0 18px;
+  }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .tab {
+    padding: 8px 16px; border-radius: 999px; border: 1px solid var(--border);
+    background: rgba(14, 22, 42, 0.75); color: var(--muted); font: 700 13px "Segoe UI", sans-serif;
+    cursor: pointer; transition: all .15s;
+  }
+  .tab:hover { color: #fff; border-color: rgba(255,255,255,0.3); }
+  .tab.active { background: var(--cyan); color: #04121c; border-color: var(--cyan); }
+  .search {
+    padding: 9px 16px; border-radius: 999px; border: 1px solid var(--border);
+    background: rgba(10, 16, 32, 0.85); color: #fff; font: 500 13.5px "Segoe UI", sans-serif;
+    min-width: 230px; outline: none;
+  }
+  .search:focus { border-color: var(--cyan); }
+
+  /* 12-Game Grid */
+  .grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 18px;
+  }
+  .card {
+    position: relative; display: flex; flex-direction: column; justify-content: space-between;
+    background: var(--card); border: 1px solid var(--border); border-radius: 22px; overflow: hidden;
+    backdrop-filter: blur(10px); transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease;
+    text-decoration: none; color: inherit;
+  }
+  .card:hover {
+    transform: translateY(-5px); border-color: var(--accent, var(--cyan));
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.6), 0 0 26px var(--glow, rgba(0,229,255,0.22));
+  }
+  .card.top-pick { border-color: rgba(255, 209, 92, 0.55); }
+  .banner {
+    position: relative; height: 118px; padding: 14px 16px; display: flex; align-items: flex-end; justify-content: space-between;
+    background: var(--grad); overflow: hidden;
+  }
+  .banner-icon { font-size: 52px; filter: drop-shadow(0 6px 14px rgba(0,0,0,0.45)); transform: translateY(4px); }
+  .num-tag {
+    position: absolute; top: 12px; left: 14px; padding: 4px 10px; border-radius: 999px;
+    background: rgba(0, 0, 0, 0.52); font-size: 11.5px; font-weight: 800; color: #fff; backdrop-filter: blur(4px);
+  }
+  .top-ribbon {
+    position: absolute; top: 12px; left: 58px; padding: 4px 11px; border-radius: 999px;
+    background: linear-gradient(135deg, #ffd15c, #ff8a00); color: #1b0e00;
+    font-size: 11px; font-weight: 900; letter-spacing: 0.4px; box-shadow: 0 4px 14px rgba(255, 180, 0, 0.45);
+  }
+  .diff-tag {
+    position: absolute; top: 12px; right: 14px; padding: 4px 10px; border-radius: 999px;
+    font-size: 11px; font-weight: 800; backdrop-filter: blur(4px);
+  }
+  .diff-Advanced { background: rgba(255, 70, 100, 0.25); border: 1px solid rgba(255, 100, 125, 0.55); color: #ff9aa9; }
+  .diff-Intermediate { background: rgba(56, 239, 125, 0.2); border: 1px solid rgba(56, 239, 125, 0.5); color: #8affb8; }
+
+  .body { padding: 16px 18px 18px; flex: 1; display: flex; flex-direction: column; }
+  .card h2 { font-size: 20px; font-weight: 800; margin-bottom: 6px; color: #fff; }
+  .desc { color: var(--muted); font-size: 13.5px; line-height: 1.48; flex: 1; }
+  .hands-box {
+    margin-top: 12px; padding: 8px 11px; border-radius: 11px;
+    background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.07);
+    font-size: 12.2px; color: #cfe6ff;
+  }
+  .hands-box b { color: var(--accent, var(--cyan)); }
+  .card-foot {
+    margin-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .best-pill { font-size: 12px; font-weight: 700; color: var(--gold); }
+  .play-btn {
+    padding: 8px 16px; border-radius: 999px; font: 800 13px "Segoe UI", sans-serif;
+    background: var(--accent, var(--cyan)); color: #041019; border: none; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+</style>
+</head>
+<body>
+<canvas id="bgCanvas"></canvas>
+
+<div class="wrap">
+  <section class="hero">
+    <div>
+      <span class="badge-pill">🥽 WebGL Stereo VR • Rear/Front Camera Hand AI • 60 FPS</span>
+      <h1>VR Arcade: 12 Hand-Tracked Worlds</h1>
+      <p>
+        Graphically enhanced, ultra-lightweight 3D WebGL experiences engineered for
+        <b>smartphones mounted in a VR headset</b> (split-screen stereo + 360° gyroscope + outward rear-camera hand tracking),
+        hands-free gaze-dwell VR, and desktop webcam or mouse play.
+      </p>
+      <div class="vr-calib">
+        <div class="calib-group">
+          <span>📷 Default Camera:</span>
+          <button class="calib-btn" id="camRearBtn">Rear (Phone in VR Headset)</button>
+          <button class="calib-btn" id="camFrontBtn">Front (Webcam / Selfie)</button>
+        </div>
+        <div class="calib-group">
+          <span>👁️ VR Lens IPD:</span>
+          <input type="range" id="ipdSlider" min="52" max="76" step="1" value="64" />
+          <b id="ipdLabel">64 mm</b>
+        </div>
+      </div>
+    </div>
+
+    <div class="qr-box">
+      <div class="qr-img-wrap">
+        <img id="qrImg" src="/api/qr.svg" alt="Smartphone HTTPS QR Code" />
+      </div>
+      <div class="qr-steps">
+        <h3>📱 Attach Smartphone to VR Headset</h3>
+        <ol>
+          <li>Connect phone to this Wi-Fi &amp; scan QR (accept local HTTPS prompt once to unlock <b>Camera + Gyro</b>).</li>
+          <li>Tap any game → choose <b>🥽 Smartphone VR Headset</b>.</li>
+          <li>Slide phone into VR headset &amp; hold hands in front!</li>
+        </ol>
+        <a class="qr-url" id="httpsLink" href="#">Detecting Wi-Fi HTTPS URL…</a>
+      </div>
+    </div>
+  </section>
+
+  <div class="toolbar">
+    <div class="tabs" id="filterTabs">
+      <button class="tab active" data-filter="all">All 12 Worlds</button>
+      <button class="tab" data-filter="top">⭐ My Top Pick</button>
+      <button class="tab" data-filter="Advanced">Advanced (7)</button>
+      <button class="tab" data-filter="Intermediate">Intermediate (5)</button>
+    </div>
+    <input class="search" id="searchBox" type="search" placeholder="Search games or hand gestures…" />
+  </div>
+
+  <main class="grid" id="gamesGrid"></main>
+</div>
+
+<script>
+const GAMES = [
+  {
+    num: 1, slug: "01-space-station", title: "Space Station Survival", icon: "🛸", topPick: true,
+    difficulty: "Advanced", hands: "Repair hull breaches, grab zero-G O₂, pull breakers & blast aliens",
+    desc: "Explore a damaged 4-bay orbital spaceship overlooking a rotating 3D Earth, arc-weld sparking hull breaches, collect drifting oxygen, and survive xenomorph drone attacks.",
+    accent: "#00e5ff", grad: "linear-gradient(135deg, #06284d 0%, #0078a8 55%, #00e5ff 130%)"
+  },
+  {
+    num: 2, slug: "02-wizards-realm", title: "Wizard's Realm", icon: "🧙‍♂️",
+    difficulty: "Advanced", hands: "Spell gestures — Fireball thrust, Chain Lightning point, Arcane Shield palm",
+    desc: "Stand atop a floating runic Sky-Citadel and defend the Mana Core by hurling explosive fireballs, crackling chain lightning, projectile-reflecting shields, and Arcane Novas.",
+    accent: "#b388ff", grad: "linear-gradient(135deg, #240b4c 0%, #6a1b9a 55%, #ff6d00 130%)"
+  },
+  {
+    num: 3, slug: "03-haunted-mansion", title: "Haunted Mansion VR", icon: "🏚️",
+    difficulty: "Advanced", hands: "Aim 3D UV flashlight, search drawers, grab skeleton keys & unlock doors",
+    desc: "Explore 5 storm-lit Gothic Victorian mansion rooms, solve tactile cursed puzzles, uncover hidden skeleton keys, and banish weeping phantoms with your volumetric flashlight.",
+    accent: "#ffd15c", grad: "linear-gradient(135deg, #1a1228 0%, #3e2748 55%, #8d6e63 130%)"
+  },
+  {
+    num: 4, slug: "04-deep-ocean", title: "Deep Ocean Explorer", icon: "🤿",
+    difficulty: "Intermediate", hands: "Physical arm-stroke swimming, treasure grabbing & marine bio-scanning",
+    desc: "Swim through sunlit coral reefs, bioluminescent caverns, sunken galleons, and hydrothermal trenches while discovering treasures and cataloging animated sea creatures.",
+    accent: "#26ffe6", grad: "linear-gradient(135deg, #03253e 0%, #006978 55%, #26ffe6 130%)"
+  },
+  {
+    num: 5, slug: "05-zombie-apocalypse", title: "Zombie Apocalypse VR", icon: "🧟",
+    difficulty: "Advanced", hands: "Aim & fire 3D weapons, waist-pouch reload & hammer shelter barricades",
+    desc: "Hold your fortified twilight shelter against waves of Walkers, Runners, Armored Riot Zombies & Boomers while scavenging weapon upgrades and repairing window barricades.",
+    accent: "#ff5252", grad: "linear-gradient(135deg, #2b0b0e 0%, #6d1b1b 55%, #ff7043 130%)"
+  },
+  {
+    num: 6, slug: "06-cyber-hacker", title: "Cyber Hacker VR", icon: "💻",
+    difficulty: "Intermediate", hands: "Tap 3D holo-keyboard keys, rotate encryption cube & route laser conduits",
+    desc: "Jack into a glowing neon mainframe, punch cipher sequences on a 3D holographic hex-keyboard, route laser logic gates across a rotating data-cube, and swat Black-ICE drones.",
+    accent: "#00ff9d", grad: "linear-gradient(135deg, #051f20 0%, #0b5351 55%, #00ff9d 130%)"
+  },
+  {
+    num: 7, slug: "07-dragon-rider", title: "Dragon Rider", icon: "🐉",
+    difficulty: "Advanced", hands: "Steer glowing dragon reins, bank wings & unleash roaring Dragonfire",
+    desc: "Soar first-person on the back of a wing-flapping 3D Dragon through Alpine Peaks, Cloud Citadels, and Volcanic Calderas while blasting blockades and flying through mana rings.",
+    accent: "#ff9100", grad: "linear-gradient(135deg, #311008 0%, #9c2b12 55%, #ffb300 130%)"
+  },
+  {
+    num: 8, slug: "08-robot-factory", title: "Robot Factory VR", icon: "🤖",
+    difficulty: "Intermediate", hands: "Grab 3D robot parts, twist wrist to align & pull Test Arena lever",
+    desc: "Grab cores, servo legs, plasma arms, and optical heads, rotate them to blueprint alignment, wire chest conduits, and pull the Test Lever to watch your robot walk and fire!",
+    accent: "#40c4ff", grad: "linear-gradient(135deg, #102038 0%, #1e4e79 55%, #40c4ff 130%)"
+  },
+  {
+    num: 9, slug: "09-time-travel", title: "Time Travel Dimension", icon: "⏳",
+    difficulty: "Advanced", hands: "Chrono-portal wave activation & cross-century object manipulation",
+    desc: "Ripple-shift the entire 3D sanctuary instantaneously between Golden Antiquity (1000 BCE) and Quantum Midnight (3026 CE) to grow living tree bridges and solve 5 paradox chambers.",
+    accent: "#ea80fc", grad: "linear-gradient(135deg, #2a103c 0%, #6a1b7a 52%, #ffd54f 130%)"
+  },
+  {
+    num: 10, slug: "10-asteroid-miner", title: "Asteroid Miner", icon: "☄️",
+    difficulty: "Intermediate", hands: "Aim twin plasma mining laser, tractor-beam ore & press 3D cockpit upgrades",
+    desc: "Pilot a panoramic glass-canopy mining pod, crack crystal-veined asteroids with plasma beams, reel rare Quantum Cores in with your tractor cone, and press 3D cockpit upgrade switches.",
+    accent: "#ffd740", grad: "linear-gradient(135deg, #17132e 0%, #3b2d68 55%, #ffd740 130%)"
+  },
+  {
+    num: 11, slug: "11-cyber-parkour", title: "Cyber Parkour VR", icon: "🏙️",
+    difficulty: "Advanced", hands: "Arm-swing sprinting, rooftop vault leaps & hand-over-hand wall climbing",
+    desc: "Sprint across a neon cyberpunk skyline, leap building chasms, climb vertical cyber-towers hand-over-hand, duck security drone lasers, and ride overhead neon zip-rails.",
+    accent: "#ff4081", grad: "linear-gradient(135deg, #1d0c2e 0%, #7b1fa2 52%, #00e5ff 130%)"
+  },
+  {
+    num: 12, slug: "12-alchemy-simulator", title: "Alchemy Simulator", icon: "⚗️",
+    difficulty: "Intermediate", hands: "Grab reagent flasks, tilt wrist to pour liquid streams & stir cauldron",
+    desc: "Grab 6 enchanted reagent flasks in a candlelit wizard lab, tilt your wrist to pour glowing fluid streams into a bubbling cauldron, stir brews, and discover 10 magical recipes.",
+    accent: "#69f0ae", grad: "linear-gradient(135deg, #162619 0%, #2e6b3e 55%, #b388ff 130%)"
+  }
+];
+
+const grid = document.getElementById("gamesGrid");
+let activeFilter = "all";
+
+function renderCards() {
+  const q = document.getElementById("searchBox").value.trim().toLowerCase();
+  grid.innerHTML = "";
+  for (const g of GAMES) {
+    if (activeFilter === "top" && !g.topPick) continue;
+    if ((activeFilter === "Advanced" || activeFilter === "Intermediate") && g.difficulty !== activeFilter) continue;
+    if (q && !(g.title.toLowerCase().includes(q) || g.desc.toLowerCase().includes(q) || g.hands.toLowerCase().includes(q))) continue;
+
+    const best = localStorage.getItem("vrArcade_best_" + g.slug);
+    const a = document.createElement("a");
+    a.className = "card" + (g.topPick ? " top-pick" : "");
+    a.href = `./games/${g.slug}/index.html`;
+    a.style.setProperty("--accent", g.accent);
+    a.style.setProperty("--grad", g.grad);
+    a.innerHTML = `
+      <div class="banner">
+        <span class="num-tag">#${g.num}</span>
+        ${g.topPick ? `<span class="top-ribbon">⭐ TOP PICK</span>` : ""}
+        <span class="diff-tag diff-${g.difficulty}">${g.difficulty}</span>
+        <div></div>
+        <div class="banner-icon">${g.icon}</div>
+      </div>
+      <div class="body">
+        <h2>${g.title}</h2>
+        <p class="desc">${g.desc}</p>
+        <div class="hands-box"><b>✋ Hands:</b> ${g.hands}</div>
+        <div class="card-foot">
+          <span class="best-pill">${best && parseFloat(best) > 0 ? `🏆 Best: ${Math.round(parseFloat(best))}` : "✨ Ready for VR"}</span>
+          <span class="play-btn">Enter VR →</span>
+        </div>
+      </div>
+    `;
+    grid.appendChild(a);
+  }
+}
+
+document.getElementById("filterTabs").addEventListener("click", (e) => {
+  const btn = e.target.closest(".tab");
+  if (!btn) return;
+  document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+  btn.classList.add("active");
+  activeFilter = btn.dataset.filter;
+  renderCards();
+});
+document.getElementById("searchBox").addEventListener("input", renderCards);
+
+// Camera & IPD global VR settings
+const isMob = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+let camPref = localStorage.getItem("vrArcade_cam") || (isMob ? "environment" : "user");
+const rearBtn = document.getElementById("camRearBtn");
+const frontBtn = document.getElementById("camFrontBtn");
+function syncCamUI() {
+  rearBtn.classList.toggle("active", camPref === "environment");
+  frontBtn.classList.toggle("active", camPref === "user");
+}
+rearBtn.addEventListener("click", () => { camPref = "environment"; localStorage.setItem("vrArcade_cam", camPref); syncCamUI(); });
+frontBtn.addEventListener("click", () => { camPref = "user"; localStorage.setItem("vrArcade_cam", camPref); syncCamUI(); });
+syncCamUI();
+
+const ipdSlider = document.getElementById("ipdSlider");
+const ipdLabel = document.getElementById("ipdLabel");
+const savedIpd = Math.round(parseFloat(localStorage.getItem("vrArcade_ipd") || "0.064") * 1000);
+ipdSlider.value = savedIpd;
+ipdLabel.textContent = savedIpd + " mm";
+ipdSlider.addEventListener("input", () => {
+  ipdLabel.textContent = ipdSlider.value + " mm";
+  localStorage.setItem("vrArcade_ipd", (parseInt(ipdSlider.value, 10) / 1000).toFixed(3));
+});
+
+// Populate live Smartphone HTTPS URL + QR Code
+fetch("/api/info")
+  .then((r) => r.json())
+  .then((info) => {
+    const link = document.getElementById("httpsLink");
+    link.textContent = info.httpsUrl;
+    link.href = info.httpsUrl;
+    document.getElementById("qrImg").src = "/api/qr.svg?url=" + encodeURIComponent(info.httpsUrl);
+  })
+  .catch(() => {
+    const link = document.getElementById("httpsLink");
+    link.textContent = location.origin;
+    link.href = location.origin;
+  });
+
+renderCards();
+
+// Lightweight animated 60 FPS cyber-starfield background
+const cvs = document.getElementById("bgCanvas");
+const ctx = cvs.getContext("2d");
+let W = 0, H = 0;
+const stars = Array.from({ length: 110 }, () => ({ x: Math.random(), y: Math.random(), z: 0.2 + Math.random() * 0.8 }));
+function resize() { W = cvs.width = innerWidth; H = cvs.height = innerHeight; }
+addEventListener("resize", resize); resize();
+function anim(t) {
+  ctx.clearRect(0, 0, W, H);
+  for (const s of stars) {
+    s.y -= 0.00025 * s.z;
+    if (s.y < 0) { s.y = 1; s.x = Math.random(); }
+    ctx.fillStyle = `rgba(140, 225, 255, ${0.2 + s.z * 0.5})`;
+    const sz = s.z * 2.2;
+    ctx.fillRect(s.x * W, s.y * H, sz, sz);
+  }
+  requestAnimationFrame(anim);
+}
+requestAnimationFrame(anim);
+</script>
+</body>
+</html>

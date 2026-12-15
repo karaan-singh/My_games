@@ -1,0 +1,2366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Asteroid Miner – VR Arcade</title>
+</head>
+<body>
+<script type="module">
+import * as THREE from "../../lib/three.module.min.js";
+import { VREngine } from "../../engine/vr-engine.js";
+
+/* ============================================================================
+   GAME 10: ASTEROID MINER
+   Panoramic 3D Cockpit VR + Dual-Hand Mining Laser & Tractor Beam + Upgrades
+   ============================================================================ */
+
+const vr = new VREngine({
+  id: "10-asteroid-miner",
+  title: "Asteroid Miner",
+  icon: "☄️",
+  subtitle:
+    "Sit inside a panoramic deep-space mining pod! Fracture crystal-veined asteroids with twin plasma lasers, reel rare ore with your cyan tractor beam, blast volatile meteoroids, and upgrade your ship.",
+  accent: "#00e5ff",
+  eyeHeight: 0,
+  fov: 76,
+  near: 0.06,
+  far: 320,
+  numHands: 2,
+  ambientPreset: "space",
+  instructions: [
+    ["👌 Pinch / Fist / L-Click", "Fire Twin-Core Plasma Mining Laser (or Gaze-Lock)"],
+    ["🖐️ Open Palm / Space / R-Click", "Project Cyan Tractor-Beam Collector"],
+    ["👉 3D Console / Gaze-Dwell", "Upgrade Laser, Tractor, Shields & Warp Sector"],
+    ["☄️ Hazard Defense", "Blast red molten meteoroids before hull impact"]
+  ]
+});
+
+const scene = vr.scene;
+const rig = vr.rig;
+const cam = vr.camera;
+
+/* ---------------------------- Sector Palettes ---------------------------- */
+const SECTOR_THEMES = [
+  { name: "CYGNUS BELT", envTop: 0x55d8ff, envMid: 0x261447, envBot: 0x060812, nebulaA: "#00e5ff", nebulaB: "#8a2be2", sunCol: 0xfff0dd, bandHue: 195 },
+  { name: "EMERALD RIFT", envTop: 0x38ef7d, envMid: 0x10332e, envBot: 0x050c0e, nebulaA: "#00ffaa", nebulaB: "#0099ff", sunCol: 0xe2fff2, bandHue: 145 },
+  { name: "AURELIA EXPANSE", envTop: 0xffca3a, envMid: 0x3a1c42, envBot: 0x090610, nebulaA: "#ffaa22", nebulaB: "#d542ff", sunCol: 0xffe6b8, bandHue: 38 },
+  { name: "HYPERION CORE", envTop: 0xff4d88, envMid: 0x2a124c, envBot: 0x080412, nebulaA: "#ff3377", nebulaB: "#00f0ff", sunCol: 0xffd8ee, bandHue: 330 }
+];
+
+/* ---------------------------- Ore Definitions ---------------------------- */
+const ORE_TYPES = [
+  { id: "iron", name: "Iron Cluster", credits: 15, score: 25, color: 0xaab8c8, emissive: 0x2c3947, glow: "#9fb8d4", scale: 0.16, crystal: false },
+  { id: "titanium", name: "Titanium Geode", credits: 35, score: 55, color: 0x5ce1ff, emissive: 0x006688, glow: "#00e5ff", scale: 0.18, crystal: true },
+  { id: "emerald", name: "Void Emerald", credits: 80, score: 130, color: 0x2cff95, emissive: 0x00994d, glow: "#2cff95", scale: 0.2, crystal: true },
+  { id: "quantum", name: "Quantum Core", credits: 180, score: 300, color: 0xffd23f, emissive: 0xcc7a00, glow: "#ffd23f", scale: 0.22, crystal: true }
+];
+
+const ASTEROID_TIERS = [
+  { name: "Ferrous Asteroid", veinCol: 0x9bb2c9, veinEmissive: 0x27384a, glow: "#8ab4d8", hp: 1.15, weights: [0.64, 0.28, 0.07, 0.01] },
+  { name: "Titanium Vein", veinCol: 0x33e0ff, veinEmissive: 0x0088bb, glow: "#00e5ff", hp: 1.55, weights: [0.22, 0.54, 0.2, 0.04] },
+  { name: "Void-Crystal Rock", veinCol: 0x2aff90, veinEmissive: 0x00aa4c, glow: "#2aff90", hp: 2.0, weights: [0.08, 0.27, 0.53, 0.12] },
+  { name: "Quantum Motherlode", veinCol: 0xffcf33, veinEmissive: 0xcc7700, glow: "#ffd23f", hp: 2.55, weights: [0.0, 0.15, 0.35, 0.5] }
+];
+
+/* ---------------------------- Game State ---------------------------- */
+const state = {
+  credits: 40,
+  score: 0,
+  best: vr.getBest(),
+  cargoCount: 0,
+  oreCounts: { iron: 0, titanium: 0, emerald: 0, quantum: 0 },
+  sector: 1,
+  laserLvl: 1,
+  tractorLvl: 1,
+  shieldLvl: 1,
+  maxShield: 100,
+  shield: 100,
+  maxHull: 100,
+  hull: 100,
+  shieldRegenDelay: 0,
+  shieldFlash: 0,
+  hullFlash: 0,
+  shake: 0,
+  warping: false,
+  warpTimer: 0,
+  warpSwitched: false,
+  gameOver: false,
+  meteorTimer: 7.5,
+  laserSfxTimer: 0,
+  tractorSfxTimer: 0,
+  mfdTimer: 0,
+  uiClickGuard: 0,
+  gazeTarget: null,
+  gazeLockTime: 0,
+  lockedTarget: null,
+  lockProgress: 0
+};
+
+function getUpgradeCost(kind) {
+  if (kind === "laser") return state.laserLvl >= 5 ? null : 75 + (state.laserLvl - 1) * 95;
+  if (kind === "tractor") return state.tractorLvl >= 5 ? null : 65 + (state.tractorLvl - 1) * 85;
+  if (kind === "shield") return 60 + (state.shieldLvl - 1) * 65;
+  if (kind === "warp") return 140 + (state.sector - 1) * 120;
+  return 100;
+}
+
+/* ---------------------------- Dedicated Scratch Vectors (Zero Aliasing, Zero GC) ---------------------------- */
+const _tmpA = new THREE.Vector3();
+const _tmpB = new THREE.Vector3();
+const _camOrigin = new THREE.Vector3();
+const _camDir = new THREE.Vector3();
+const _aimTargetPt = new THREE.Vector3();
+const _hitPoint = new THREE.Vector3();
+const _muzzlePos = new THREE.Vector3();
+const _beamVec = new THREE.Vector3();
+const _tractorOrigin = new THREE.Vector3();
+const _tractorDir = new THREE.Vector3();
+const _tractorLook = new THREE.Vector3();
+const _hopperWorld = new THREE.Vector3();
+const _hopperFxPos = new THREE.Vector3();
+const _toHopper = new THREE.Vector3();
+const _dirToOre = new THREE.Vector3();
+const _q1 = new THREE.Quaternion();
+const _qInvRig = new THREE.Quaternion();
+const _up = new THREE.Vector3(0, 1, 0);
+const _raycaster = new THREE.Raycaster();
+const noRaycast = () => {};
+
+/* ---------------------------- Lighting & Deep-Space Sky ---------------------------- */
+scene.environment = vr.gfx.makeEnvMap(0x55d8ff, 0x261447, 0x060812);
+
+const skyGroup = new THREE.Group();
+scene.add(skyGroup);
+
+const skyDome = vr.gfx.skyDome(0x190a36, 0x0a293d, 0x04050c, 550, 240);
+skyDome.traverse((o) => { o.raycast = noRaycast; });
+skyGroup.add(skyDome);
+
+const hemiLight = new THREE.HemisphereLight(0x7be0ff, 0x231138, 0.75);
+scene.add(hemiLight);
+
+const sunLight = new THREE.DirectionalLight(0xfff1dd, 2.3);
+sunLight.position.set(55, 38, -45);
+scene.add(sunLight);
+
+const rimLight = new THREE.DirectionalLight(0x9b4dff, 0.9);
+rimLight.position.set(-45, -18, 35);
+scene.add(rimLight);
+
+const impactLight = new THREE.PointLight(0x00f0ff, 0, 12);
+scene.add(impactLight);
+
+/* Volumetric Nebula Clouds */
+const nebulaSprites = [];
+function buildNebula() {
+  const colors = ["#8a2be2", "#00e5ff", "#ff2a85", "#00ffaa", "#5d3fd3", "#ffaa22"];
+  for (let i = 0; i < 16; i++) {
+    const col = colors[i % colors.length];
+    const mat = new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture(col),
+      transparent: true,
+      opacity: 0.16 + (i % 3) * 0.05,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const sp = new THREE.Sprite(mat);
+    const ang = (i / 16) * Math.PI * 2 + (i % 2) * 0.25;
+    const elev = (Math.sin(i * 2.1) * 0.42);
+    const r = 150 + (i % 4) * 14;
+    sp.position.set(
+      Math.cos(ang) * Math.cos(elev) * r,
+      Math.sin(elev) * r,
+      Math.sin(ang) * Math.cos(elev) * r
+    );
+    const s = 58 + (i % 5) * 18;
+    sp.scale.set(s * 1.4, s, 1);
+    sp.raycast = noRaycast;
+    skyGroup.add(sp);
+    nebulaSprites.push(sp);
+  }
+}
+buildNebula();
+
+/* Distant Ringed Gas-Giant Planet */
+const planetGroup = new THREE.Group();
+planetGroup.position.set(-54, 24, -148);
+planetGroup.rotation.z = 0.32;
+planetGroup.rotation.x = 0.18;
+skyGroup.add(planetGroup);
+
+const planetCanvas = document.createElement("canvas");
+planetCanvas.width = 512;
+planetCanvas.height = 256;
+const planetTex = new THREE.CanvasTexture(planetCanvas);
+planetTex.colorSpace = THREE.SRGBColorSpace;
+
+function paintGasGiant(baseHue = 195) {
+  const g = planetCanvas.getContext("2d");
+  const W = 512, H = 256;
+  const grad = g.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0.0, `hsl(${(baseHue + 35) % 360}, 52%, 18%)`);
+  grad.addColorStop(0.22, `hsl(${baseHue}, 75%, 38%)`);
+  grad.addColorStop(0.45, `hsl(${(baseHue + 75) % 360}, 65%, 52%)`);
+  grad.addColorStop(0.55, `hsl(${(baseHue + 15) % 360}, 82%, 62%)`);
+  grad.addColorStop(0.76, `hsl(${(baseHue + 110) % 360}, 58%, 34%)`);
+  grad.addColorStop(1.0, `hsl(${(baseHue + 40) % 360}, 48%, 14%)`);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, W, H);
+
+  for (let y = 8; y < H - 8; y += 5) {
+    const hShift = (baseHue + Math.sin(y * 0.09) * 55 + 360) % 360;
+    const light = 30 + Math.cos(y * 0.17) * 20;
+    g.fillStyle = `hsla(${hShift}, 72%, ${light}%, 0.34)`;
+    g.beginPath();
+    g.moveTo(0, y);
+    for (let x = 0; x <= W; x += 16) {
+      const wave = Math.sin(x * 0.037 + y * 0.15) * 3.2;
+      g.lineTo(x, y + wave);
+    }
+    g.lineTo(W, y + 4);
+    g.lineTo(0, y + 4);
+    g.closePath();
+    g.fill();
+  }
+  // Great storm vortex
+  const sg = g.createRadialGradient(310, 142, 3, 310, 142, 32);
+  sg.addColorStop(0, "#ffffff");
+  sg.addColorStop(0.4, `hsl(${(baseHue + 140) % 360}, 90%, 62%)`);
+  sg.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = sg;
+  g.save();
+  g.translate(310, 142);
+  g.scale(1.6, 0.85);
+  g.beginPath();
+  g.arc(0, 0, 26, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
+  planetTex.needsUpdate = true;
+}
+paintGasGiant(195);
+
+const planetMesh = new THREE.Mesh(
+  new THREE.SphereGeometry(23, 36, 24),
+  new THREE.MeshStandardMaterial({
+    map: planetTex,
+    roughness: 0.65,
+    metalness: 0.08,
+    emissive: 0x112244,
+    emissiveIntensity: 0.28
+  })
+);
+planetMesh.raycast = noRaycast;
+planetGroup.add(planetMesh);
+
+// Atmospheric halo
+const planetHalo = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: vr.gfx.glowTexture("#33d6ff"),
+    transparent: true,
+    opacity: 0.42,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+planetHalo.scale.set(74, 74, 1);
+planetHalo.raycast = noRaycast;
+planetGroup.add(planetHalo);
+
+// Procedural Planetary Rings
+function makeRingTexture() {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 32;
+  const g = c.getContext("2d");
+  for (let x = 0; x < 256; x++) {
+    const t = x / 255;
+    const gap = (t > 0.43 && t < 0.49) || (t > 0.74 && t < 0.77);
+    const alpha = gap ? 0.05 : Math.sin(t * Math.PI) * (0.38 + 0.35 * Math.sin(x * 0.45));
+    const r = Math.round(130 + 95 * Math.sin(t * 5));
+    const gr = Math.round(205 + 40 * Math.cos(t * 4));
+    const b = 255;
+    g.fillStyle = `rgba(${r},${gr},${b},${Math.max(0, alpha).toFixed(3)})`;
+    g.fillRect(x, 0, 1, 32);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const ringGeo = new THREE.RingGeometry(29, 52, 72, 1);
+{
+  const pos = ringGeo.attributes.position;
+  const uv = ringGeo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    const r = Math.hypot(pos.getX(i), pos.getY(i));
+    uv.setXY(i, (r - 29) / (52 - 29), 0.5);
+  }
+}
+const planetRings = new THREE.Mesh(
+  ringGeo,
+  new THREE.MeshBasicMaterial({
+    map: makeRingTexture(),
+    side: THREE.DoubleSide,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  })
+);
+planetRings.rotation.x = Math.PI * 0.44;
+planetRings.raycast = noRaycast;
+planetGroup.add(planetRings);
+
+// Two moons
+const moonMat = new THREE.MeshStandardMaterial({
+  map: vr.gfx.noiseTexture("#7b8494", "#3d4352", 420),
+  roughness: 0.85,
+  metalness: 0.15
+});
+const moon1 = new THREE.Mesh(new THREE.SphereGeometry(2.6, 18, 14), moonMat);
+moon1.position.set(38, 8, 18);
+moon1.raycast = noRaycast;
+const moon2 = new THREE.Mesh(new THREE.SphereGeometry(1.5, 16, 12), moonMat);
+moon2.position.set(-34, -10, 24);
+moon2.raycast = noRaycast;
+planetGroup.add(moon1, moon2);
+
+/* Hyperspace Star-Streak Tunnel (attached to rig) */
+const warpGroup = new THREE.Group();
+rig.add(warpGroup);
+const WARP_STREAKS = 120;
+const warpStreaks = [];
+{
+  const sGeo = new THREE.CylinderGeometry(0.025, 0.025, 1, 5);
+  sGeo.rotateX(Math.PI * 0.5);
+  const mats = [
+    new THREE.MeshBasicMaterial({ color: 0x99f6ff, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ color: 0xd98cff, transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.34, blending: THREE.AdditiveBlending, depthWrite: false })
+  ];
+  for (let i = 0; i < WARP_STREAKS; i++) {
+    const m = new THREE.Mesh(sGeo, mats[i % mats.length]);
+    const ang = Math.random() * Math.PI * 2;
+    const rad = 3.2 + Math.random() * 24;
+    m.position.set(Math.cos(ang) * rad, Math.sin(ang) * rad, -Math.random() * 95 + 10);
+    m.scale.set(1, 1, 0.25);
+    m.raycast = noRaycast;
+    warpGroup.add(m);
+    warpStreaks.push({ mesh: m, ang, rad, speed: 12 + Math.random() * 18 });
+  }
+}
+
+/* ============================================================================
+   PANORAMIC GLASS-CANOPY MINING POD COCKPIT (Centered around eyeHeight: 0)
+   ============================================================================ */
+const cockpitGroup = new THREE.Group();
+rig.add(cockpitGroup);
+
+const cockpitLight = new THREE.PointLight(0x00d9ff, 0.55, 3.2);
+cockpitLight.position.set(0, -0.1, -0.45);
+cockpitGroup.add(cockpitLight);
+
+const strutMat = new THREE.MeshStandardMaterial({
+  color: 0x1b2538,
+  roughness: 0.26,
+  metalness: 0.86
+});
+const darkHullMat = new THREE.MeshStandardMaterial({
+  map: vr.gfx.gridTexture("#09111f", "#142947", 10, 2),
+  roughness: 0.42,
+  metalness: 0.72
+});
+const accentTrimMat = new THREE.MeshBasicMaterial({ color: 0x00e5ff });
+const alertLedMat = new THREE.MeshBasicMaterial({ color: 0x00e5ff });
+
+function buildCockpitGeometry() {
+  const g = new THREE.Group();
+
+  // Panoramic curved canopy glass (subtle futuristic tint, zero raycast obstruction)
+  const glassDome = new THREE.Mesh(
+    new THREE.SphereGeometry(1.18, 28, 20, 0, Math.PI * 2, 0, Math.PI * 0.68),
+    new THREE.MeshPhysicalMaterial({
+      color: 0x6ee7ff,
+      transparent: true,
+      opacity: 0.045,
+      roughness: 0.08,
+      metalness: 0.1,
+      side: THREE.BackSide,
+      depthWrite: false
+    })
+  );
+  glassDome.rotation.x = -0.18;
+  glassDome.position.set(0, -0.08, -0.05);
+  glassDome.raycast = noRaycast;
+  g.add(glassDome);
+
+  // Deflector Shield Energy Hex Dome (flashes on meteoroid impact / shield upgrade)
+  const shieldGridTex = vr.gfx.gridTexture("#001428", "#00f0ff", 16, 2);
+  shieldGridTex.repeat.set(8, 5);
+  const shieldDome = new THREE.Mesh(
+    new THREE.SphereGeometry(1.25, 28, 18),
+    new THREE.MeshBasicMaterial({
+      map: shieldGridTex,
+      color: 0x00e5ff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.BackSide,
+      depthWrite: false
+    })
+  );
+  shieldDome.raycast = noRaycast;
+  g.add(shieldDome);
+  cockpitGroup.userData.shieldDome = shieldDome;
+
+  // Front A-Pillar Canopy Struts (left & right, wide panoramic field of view)
+  for (const s of [-1, 1]) {
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.036, 1.32, 10), strutMat);
+    pillar.position.set(s * 0.84, 0.12, -0.68);
+    pillar.rotation.z = s * 0.28;
+    pillar.rotation.x = 0.36;
+    g.add(pillar);
+
+    const ledStrip = new THREE.Mesh(new THREE.BoxGeometry(0.01, 1.12, 0.012), alertLedMat);
+    ledStrip.position.set(s * 0.81, 0.12, -0.65);
+    ledStrip.rotation.z = s * 0.28;
+    ledStrip.rotation.x = 0.36;
+    g.add(ledStrip);
+
+    // Side canopy rib behind shoulder
+    const rearRib = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.038, 1.35, 8), strutMat);
+    rearRib.position.set(s * 0.98, 0.08, 0.25);
+    rearRib.rotation.z = s * 0.18;
+    rearRib.rotation.x = -0.22;
+    g.add(rearRib);
+
+    // Side armrest / thruster pod console
+    const sidePod = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.95), darkHullMat);
+    sidePod.position.set(s * 0.78, -0.5, -0.18);
+    sidePod.rotation.y = -s * 0.16;
+    g.add(sidePod);
+  }
+
+  // Overhead panoramic arch ring
+  const topArch = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.026, 10, 36, Math.PI), strutMat);
+  topArch.position.set(0, 0.42, -0.36);
+  topArch.rotation.x = -0.52;
+  g.add(topArch);
+
+  const topArchTrim = new THREE.Mesh(new THREE.TorusGeometry(0.935, 0.007, 6, 36, Math.PI), alertLedMat);
+  topArchTrim.position.set(0, 0.41, -0.35);
+  topArchTrim.rotation.x = -0.52;
+  g.add(topArchTrim);
+
+  // Lower curved cockpit dashboard cowling
+  const dashMain = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.24, 0.46), darkHullMat);
+  dashMain.position.set(0, -0.46, -0.76);
+  dashMain.rotation.x = -0.34;
+  g.add(dashMain);
+
+  const dashLip = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.025, 0.04), strutMat);
+  dashLip.position.set(0, -0.35, -0.92);
+  g.add(dashLip);
+
+  const dashTrim = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.009, 0.014), accentTrimMat);
+  dashTrim.position.set(0, -0.34, -0.9);
+  g.add(dashTrim);
+
+  // Cockpit floor tub & rear bulkhead reactor glow (for full 360° VR immersion)
+  const floorDisk = new THREE.Mesh(new THREE.CylinderGeometry(1.06, 0.92, 0.12, 24), darkHullMat);
+  floorDisk.position.set(0, -0.68, -0.05);
+  g.add(floorDisk);
+
+  const rearBulkhead = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 1.02, 1.15, 18, 1, true, -Math.PI * 0.36, Math.PI * 0.72), darkHullMat);
+  rearBulkhead.position.set(0, -0.04, 0.12);
+  rearBulkhead.rotation.y = Math.PI;
+  g.add(rearBulkhead);
+
+  const reactorCore = new THREE.Mesh(
+    new THREE.TorusGeometry(0.24, 0.032, 10, 28),
+    new THREE.MeshBasicMaterial({ color: 0x00e5ff })
+  );
+  reactorCore.position.set(0, 0.05, 0.96);
+  g.add(reactorCore);
+  cockpitGroup.userData.reactorCore = reactorCore;
+
+  // Cargo Bay Intake Hopper / Vortex Collector Chute (center lower console)
+  const hopperGroup = new THREE.Group();
+  hopperGroup.position.set(0, -0.45, -0.54);
+  hopperGroup.rotation.x = -0.38;
+
+  const hopperRim = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.022, 10, 28), strutMat);
+  hopperRim.rotation.x = Math.PI * 0.5;
+  hopperGroup.add(hopperRim);
+
+  const hopperVortex = new THREE.Mesh(
+    new THREE.RingGeometry(0.03, 0.125, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0x00f0ff,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending
+    })
+  );
+  hopperVortex.rotation.x = -Math.PI * 0.5;
+  hopperGroup.add(hopperVortex);
+
+  const hopperGlow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture("#00e5ff"),
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  hopperGlow.scale.set(0.36, 0.36, 1);
+  hopperGroup.add(hopperGlow);
+
+  g.add(hopperGroup);
+  cockpitGroup.userData.hopperGroup = hopperGroup;
+  cockpitGroup.userData.hopperVortex = hopperVortex;
+  cockpitGroup.userData.hopperGlow = hopperGlow;
+
+  // Disable raycasting on decorative cockpit frame so lasers & buttons stay 100% unobstructed
+  g.traverse((o) => { o.raycast = noRaycast; });
+  cockpitGroup.add(g);
+}
+buildCockpitGeometry();
+
+/* -------------------- Left & Right Holographic MFD Panels -------------------- */
+function createMFDPanel(x, y, z, rotY) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 384;
+  canvas.height = 288;
+  const ctx = canvas.getContext("2d");
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+
+  const group = new THREE.Group();
+  group.position.set(x, y, z);
+  group.rotation.y = rotY;
+  group.rotation.x = -0.08;
+
+  const frame = new THREE.Mesh(
+    new THREE.BoxGeometry(0.36, 0.27, 0.016),
+    new THREE.MeshStandardMaterial({ color: 0x0d1829, roughness: 0.3, metalness: 0.85 })
+  );
+  frame.position.z = -0.01;
+  group.add(frame);
+
+  const screen = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.34, 0.25),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false })
+  );
+  group.add(screen);
+
+  group.traverse((o) => { o.raycast = noRaycast; });
+  cockpitGroup.add(group);
+  return { canvas, ctx, tex, group };
+}
+
+const leftMFD = createMFDPanel(-0.68, -0.15, -0.72, 0.48);
+const rightMFD = createMFDPanel(0.68, -0.15, -0.72, -0.48);
+
+function updateMFDs(time) {
+  // LEFT MFD: Ship Systems + Proximity Threat Radar
+  {
+    const g = leftMFD.ctx;
+    const W = 384, H = 288;
+    g.clearRect(0, 0, W, H);
+    g.fillStyle = "rgba(6, 16, 32, 0.86)";
+    g.strokeStyle = state.hull <= 30 ? "#ff4d5a" : "#00e5ff";
+    g.lineWidth = 3;
+    g.beginPath(); g.roundRect(6, 6, W - 12, H - 12, 16); g.fill(); g.stroke();
+
+    g.fillStyle = "#00e5ff";
+    g.font = "900 20px 'Segoe UI', sans-serif";
+    g.fillText("⚡ POD TELEMETRY & RADAR", 20, 34);
+
+    // Bars on left half
+    const drawMiniBar = (label, val, max, y, col) => {
+      g.fillStyle = "#bcd8f8";
+      g.font = "700 15px 'Segoe UI', sans-serif";
+      g.fillText(`${label}`, 20, y);
+      g.fillStyle = "rgba(255,255,255,0.12)";
+      g.beginPath(); g.roundRect(20, y + 7, 175, 13, 6); g.fill();
+      const pct = THREE.MathUtils.clamp(val / Math.max(1, max), 0, 1);
+      g.fillStyle = col;
+      if (pct > 0.01) {
+        g.beginPath(); g.roundRect(20, y + 7, 175 * pct, 13, 6); g.fill();
+      }
+    };
+    drawMiniBar(`SHIELD ${Math.round(state.shield)}/${state.maxShield}`, state.shield, state.maxShield, 66, "#00e5ff");
+    drawMiniBar(`HULL ${Math.round(state.hull)}%`, state.hull, state.maxHull, 112, state.hull > 35 ? "#38ef7d" : "#ff4d5a");
+    drawMiniBar(`LASER MK ${state.laserLvl}`, state.laserLvl, 5, 158, "#d580ff");
+    drawMiniBar(`TRACTOR MK ${state.tractorLvl}`, state.tractorLvl, 5, 204, "#38ef7d");
+
+    g.fillStyle = "#8ab6dd";
+    g.font = "600 14px 'Segoe UI', sans-serif";
+    g.fillText(`SECTOR ${state.sector}: ${SECTOR_THEMES[(state.sector - 1) % SECTOR_THEMES.length].name}`, 20, 260);
+
+    // Mini Radar on right half
+    const rx = 288, ry = 152, rr = 72;
+    g.strokeStyle = "rgba(0, 229, 255, 0.35)";
+    g.lineWidth = 2;
+    g.beginPath(); g.arc(rx, ry, rr, 0, Math.PI * 2); g.stroke();
+    g.beginPath(); g.arc(rx, ry, rr * 0.5, 0, Math.PI * 2); g.stroke();
+
+    // Sweep line
+    const sw = time * 2.4;
+    g.strokeStyle = "rgba(0, 229, 255, 0.6)";
+    g.beginPath();
+    g.moveTo(rx, ry);
+    g.lineTo(rx + Math.cos(sw) * rr, ry + Math.sin(sw) * rr);
+    g.stroke();
+
+    // Plot asteroids & meteoroids in rig local XZ
+    const invRig = _qInvRig.copy(rig.quaternion).invert();
+    for (const a of asteroids) {
+      if (!a.active) continue;
+      _tmpA.copy(a.group.position).sub(rig.position).applyQuaternion(invRig);
+      const px = THREE.MathUtils.clamp(_tmpA.x / 48, -0.95, 0.95) * rr;
+      const py = THREE.MathUtils.clamp(_tmpA.z / 48, -0.95, 0.95) * rr;
+      g.fillStyle = a.tier >= 2 ? "#ffd23f" : "#00e5ff";
+      g.fillRect(rx + px - 2, ry + py - 2, 4, 4);
+    }
+    for (const m of meteoroids) {
+      if (!m.active) continue;
+      _tmpA.copy(m.group.position).sub(rig.position).applyQuaternion(invRig);
+      const px = THREE.MathUtils.clamp(_tmpA.x / 52, -0.95, 0.95) * rr;
+      const py = THREE.MathUtils.clamp(_tmpA.z / 52, -0.95, 0.95) * rr;
+      g.fillStyle = "#ff3b4e";
+      g.beginPath();
+      g.arc(rx + px, ry + py, 5.5, 0, Math.PI * 2);
+      g.fill();
+    }
+    // Pod center triangle
+    g.fillStyle = "#ffffff";
+    g.beginPath();
+    g.moveTo(rx, ry - 6);
+    g.lineTo(rx - 5, ry + 5);
+    g.lineTo(rx + 5, ry + 5);
+    g.closePath();
+    g.fill();
+
+    leftMFD.tex.needsUpdate = true;
+  }
+
+  // RIGHT MFD: Credits, Cargo Assay & Best Score
+  {
+    const g = rightMFD.ctx;
+    const W = 384, H = 288;
+    g.clearRect(0, 0, W, H);
+    g.fillStyle = "rgba(6, 16, 32, 0.86)";
+    g.strokeStyle = "#ffd23f";
+    g.lineWidth = 3;
+    g.beginPath(); g.roundRect(6, 6, W - 12, H - 12, 16); g.fill(); g.stroke();
+
+    g.fillStyle = "#ffd23f";
+    g.font = "900 20px 'Segoe UI', sans-serif";
+    g.fillText("💎 CARGO BAY & CREDITS", 20, 34);
+
+    g.fillStyle = "#ffffff";
+    g.font = "900 28px 'Segoe UI', sans-serif";
+    g.fillText(`💰 ${state.credits} CR`, 20, 72);
+
+    g.textAlign = "right";
+    g.fillStyle = "#7fe7ff";
+    g.font = "700 17px 'Segoe UI', sans-serif";
+    g.fillText(`CARGO: ${state.cargoCount}`, W - 20, 70);
+    g.textAlign = "left";
+
+    const rows = [
+      ["🪨 Iron Cluster (+15)", state.oreCounts.iron, "#b8c7d8"],
+      ["⚙️ Titanium Geode (+35)", state.oreCounts.titanium, "#5ce1ff"],
+      ["💎 Void Emerald (+80)", state.oreCounts.emerald, "#2cff95"],
+      ["🌟 Quantum Core (+180)", state.oreCounts.quantum, "#ffd23f"]
+    ];
+    rows.forEach(([label, cnt, col], idx) => {
+      const y = 112 + idx * 34;
+      g.fillStyle = col;
+      g.font = "700 17px 'Segoe UI', sans-serif";
+      g.fillText(label, 20, y);
+      g.textAlign = "right";
+      g.fillStyle = "#ffffff";
+      g.fillText(`×${cnt}`, W - 22, y);
+      g.textAlign = "left";
+    });
+
+    g.fillStyle = "#9ec6e6";
+    g.font = "700 16px 'Segoe UI', sans-serif";
+    g.fillText(`SCORE: ${state.score}   •   BEST: ${Math.max(state.score, state.best)}`, 20, 262);
+
+    rightMFD.tex.needsUpdate = true;
+  }
+}
+
+/* ============================================================================
+   TACTILE 3D SPACESHIP UPGRADE CONSOLE (4 Physical Glowing 3D Buttons)
+   ============================================================================ */
+const upgradeButtons = [];
+const BUTTON_DEFS = [
+  { kind: "laser", title: "⚡ LASER MK+", x: -0.42, accent: "#00e5ff", hex: 0x00e5ff },
+  { kind: "tractor", title: "🧲 TRACTOR+", x: -0.14, accent: "#38ef7d", hex: 0x38ef7d },
+  { kind: "shield", title: "🛡️ SHIELD+", x: 0.14, accent: "#4dabff", hex: 0x4dabff },
+  { kind: "warp", title: "🚀 WARP SECTOR", x: 0.42, accent: "#d580ff", hex: 0xd580ff }
+];
+
+function paintUpgradeButton(btn) {
+  const { ctx, canvas, tex, def } = btn;
+  const W = canvas.width, H = canvas.height;
+  const cost = getUpgradeCost(def.kind);
+  const canAfford = cost !== null && state.credits >= cost && !state.warping && !state.gameOver;
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = canAfford ? "rgba(8, 24, 46, 0.96)" : "rgba(10, 14, 24, 0.92)";
+  ctx.strokeStyle = canAfford ? def.accent : "rgba(140, 165, 195, 0.38)";
+  ctx.lineWidth = canAfford ? 7 : 4;
+  ctx.beginPath();
+  ctx.roundRect(6, 6, W - 12, H - 12, 22);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  ctx.font = "900 26px 'Segoe UI', sans-serif";
+  ctx.fillStyle = canAfford ? "#ffffff" : "#96abc2";
+  ctx.fillText(def.title, W / 2, 42);
+
+  let subLine = "";
+  if (def.kind === "laser") subLine = `MK ${state.laserLvl}` + (state.laserLvl >= 5 ? " (MAX)" : ` → MK ${state.laserLvl + 1}`);
+  if (def.kind === "tractor") subLine = `MK ${state.tractorLvl}` + (state.tractorLvl >= 5 ? " (MAX)" : ` → MK ${state.tractorLvl + 1}`);
+  if (def.kind === "shield") subLine = `RECHARGE + MAX ${state.maxShield + 30}`;
+  if (def.kind === "warp") subLine = `TO SECTOR ${state.sector + 1}`;
+
+  ctx.font = "700 18px 'Segoe UI', sans-serif";
+  ctx.fillStyle = canAfford ? def.accent : "#6f86a0";
+  ctx.fillText(subLine, W / 2, 82);
+
+  ctx.font = "900 24px 'Segoe UI', sans-serif";
+  if (cost === null) {
+    ctx.fillStyle = "#ffd23f";
+    ctx.fillText("MAXED ★", W / 2, 122);
+  } else {
+    ctx.fillStyle = canAfford ? "#4cff9a" : "#ff7b88";
+    ctx.fillText(`${cost} CR`, W / 2, 122);
+  }
+
+  tex.needsUpdate = true;
+  btn.capMat.emissiveIntensity = canAfford ? 0.55 : 0.12;
+}
+
+function activateUpgrade(kind) {
+  if (state.gameOver || state.warping) return;
+  const cost = getUpgradeCost(kind);
+  if (cost === null) {
+    vr.sfx.click();
+    vr.toast("SYSTEM AT MAX MK!", "#ffd23f", 1.2);
+    return;
+  }
+  if (state.credits < cost) {
+    vr.sfx.error();
+    vr.toast(`NEED ${cost} CR (${cost - state.credits} MORE)`, "#ff5c6c", 1.3);
+    return;
+  }
+
+  state.credits -= cost;
+  state.uiClickGuard = 0.25;
+
+  if (kind === "laser") {
+    state.laserLvl++;
+    vr.sfx.powerup();
+    vr.vibrate(35);
+    vr.toast(`⚡ PLASMA LASER MK ${state.laserLvl} ONLINE!`, "#00e5ff", 1.6);
+  } else if (kind === "tractor") {
+    state.tractorLvl++;
+    vr.sfx.powerup();
+    vr.vibrate(35);
+    vr.toast(`🧲 TRACTOR BEAM MK ${state.tractorLvl} WIDENED!`, "#38ef7d", 1.6);
+  } else if (kind === "shield") {
+    state.shieldLvl++;
+    state.maxShield += 30;
+    state.shield = state.maxShield;
+    state.hull = Math.min(state.maxHull, state.hull + 25);
+    state.shieldFlash = 1.0;
+    vr.sfx.shield();
+    vr.vibrate(35);
+    vr.toast(`🛡️ SHIELDS ${state.maxShield} & HULL REPAIRED!`, "#4dabff", 1.6);
+  } else if (kind === "warp") {
+    startHyperspaceWarp();
+  }
+
+  refreshUpgradeButtons();
+}
+
+function refreshUpgradeButtons() {
+  for (const b of upgradeButtons) paintUpgradeButton(b);
+}
+
+function buildUpgradeConsole() {
+  for (const def of BUTTON_DEFS) {
+    const group = new THREE.Group();
+    group.position.set(def.x, -0.31, -0.71);
+    group.lookAt(0, -0.04, 0);
+
+    // Bezel housing
+    const bezel = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.145, 0.032),
+      new THREE.MeshStandardMaterial({ color: 0x101c30, roughness: 0.3, metalness: 0.85 })
+    );
+    bezel.position.z = -0.015;
+    group.add(bezel);
+
+    // Depressible glowing physical button cap
+    const capGroup = new THREE.Group();
+    group.add(capGroup);
+
+    const capMat = new THREE.MeshStandardMaterial({
+      color: 0x132640,
+      emissive: def.hex,
+      emissiveIntensity: 0.3,
+      roughness: 0.22,
+      metalness: 0.6
+    });
+    const capMesh = new THREE.Mesh(new THREE.BoxGeometry(0.222, 0.128, 0.026), capMat);
+    capGroup.add(capMesh);
+
+    const canvas = document.createElement("canvas");
+    canvas.width = 256;
+    canvas.height = 156;
+    const ctx = canvas.getContext("2d");
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+
+    const face = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.214, 0.122),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false })
+    );
+    face.position.z = 0.0145;
+    capGroup.add(face);
+
+    // Generous invisible collider pad for effortless raycast, hand poke & gaze-dwell
+    const hitPad = new THREE.Mesh(
+      new THREE.BoxGeometry(0.245, 0.155, 0.065),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+    );
+    group.add(hitPad);
+
+    cockpitGroup.add(group);
+
+    const btnObj = { def, group, capGroup, capMat, canvas, ctx, tex, pressAnim: 0, hoverAnim: 0 };
+    upgradeButtons.push(btnObj);
+    paintUpgradeButton(btnObj);
+
+    vr.registerInteractive(group, {
+      label: def.title,
+      radius: 0.16,
+      dwell: true,
+      dwellTime: 0.85,
+      onHover: () => {
+        btnObj.hoverAnim = 0.15;
+      },
+      onActivate: (hand) => {
+        // Ignore right-click camera drag on desktop so panning view doesn't press console buttons
+        if (hand && !hand.tracked && vr.mouse.downR && !vr.mouse.downL && !vr.keys.KeyF && !vr.keys.KeyG) {
+          return;
+        }
+        btnObj.pressAnim = 1.0;
+        activateUpgrade(def.kind);
+      }
+    });
+  }
+}
+buildUpgradeConsole();
+
+/* -------------------- 3D Emergency Relaunch Switch (Hull Breach) -------------------- */
+const relaunchGroup = new THREE.Group();
+relaunchGroup.position.set(0, -0.05, -0.68);
+relaunchGroup.visible = false;
+cockpitGroup.add(relaunchGroup);
+
+const relaunchCanvas = document.createElement("canvas");
+relaunchCanvas.width = 512;
+relaunchCanvas.height = 320;
+const relaunchCtx = relaunchCanvas.getContext("2d");
+const relaunchTex = new THREE.CanvasTexture(relaunchCanvas);
+relaunchTex.colorSpace = THREE.SRGBColorSpace;
+
+{
+  const housing = new THREE.Mesh(
+    new THREE.BoxGeometry(0.56, 0.36, 0.04),
+    new THREE.MeshStandardMaterial({ color: 0x1a0b14, emissive: 0x661122, emissiveIntensity: 0.6, roughness: 0.3, metalness: 0.8 })
+  );
+  housing.position.z = -0.022;
+  relaunchGroup.add(housing);
+
+  const screen = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.53, 0.33),
+    new THREE.MeshBasicMaterial({ map: relaunchTex, transparent: true, toneMapped: false })
+  );
+  relaunchGroup.add(screen);
+
+  // Physical glowing emergency push-switch at bottom of panel
+  const switchBtn = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.068, 0.076, 0.04, 24),
+    new THREE.MeshStandardMaterial({ color: 0xff3355, emissive: 0xff2244, emissiveIntensity: 0.9, roughness: 0.2, metalness: 0.4 })
+  );
+  switchBtn.rotation.x = Math.PI * 0.5;
+  switchBtn.position.set(0, -0.095, 0.025);
+  relaunchGroup.add(switchBtn);
+
+  const switchRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.082, 0.008, 8, 28),
+    new THREE.MeshBasicMaterial({ color: 0x00e5ff })
+  );
+  switchRing.position.set(0, -0.095, 0.015);
+  relaunchGroup.add(switchRing);
+
+  vr.registerInteractive(relaunchGroup, {
+    label: "Emergency Relaunch",
+    radius: 0.32,
+    dwell: true,
+    dwellTime: 0.85,
+    onActivate: (hand) => {
+      if (hand && !hand.tracked && vr.mouse.downR && !vr.mouse.downL && !vr.keys.KeyF && !vr.keys.KeyG) return;
+      if (state.gameOver) resetGame();
+    }
+  });
+}
+
+function paintRelaunchPanel(isNewBest) {
+  const g = relaunchCtx;
+  const W = 512, H = 320;
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = "rgba(18, 6, 14, 0.94)";
+  g.strokeStyle = "#ff4d5a";
+  g.lineWidth = 6;
+  g.beginPath(); g.roundRect(8, 8, W - 16, H - 16, 24); g.fill(); g.stroke();
+
+  g.textAlign = "center";
+  g.fillStyle = "#ff5c6c";
+  g.font = "900 32px 'Segoe UI', sans-serif";
+  g.fillText("🚨 CANOPY HULL BREACH", W / 2, 48);
+
+  g.fillStyle = "#ffffff";
+  g.font = "800 26px 'Segoe UI', sans-serif";
+  g.fillText(`FINAL SCORE: ${state.score}`, W / 2, 94);
+
+  g.fillStyle = isNewBest ? "#4cff9a" : "#ffd23f";
+  g.font = "800 20px 'Segoe UI', sans-serif";
+  g.fillText(isNewBest ? `★ NEW HIGH SCORE! (${state.best}) ★` : `HIGH SCORE: ${state.best}`, W / 2, 128);
+
+  g.fillStyle = "#a8d4f8";
+  g.font = "600 18px 'Segoe UI', sans-serif";
+  g.fillText(`Sector ${state.sector}  •  Cargo Mined: ${state.cargoCount}`, W / 2, 162);
+
+  g.fillStyle = "#00e5ff";
+  g.font = "900 21px 'Segoe UI', sans-serif";
+  g.fillText("PRESS OR GAZE SWITCH TO RELAUNCH POD", W / 2, 292);
+
+  relaunchTex.needsUpdate = true;
+}
+
+/* ============================================================================
+   3D PLASMA MINING TOOL, TWIN-CORE LASER BEAM & CYAN TRACTOR CONE
+   ============================================================================ */
+
+/* 1. 3D Plasma Mining Tool Mesh (follows Primary Hand in world space; +Z points forward along lookAt) */
+const miningTool = new THREE.Group();
+scene.add(miningTool);
+
+const toolCoilMat = new THREE.MeshBasicMaterial({ color: 0x00e5ff });
+const toolProngs = new THREE.Group();
+{
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x202c40, roughness: 0.25, metalness: 0.88 });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.036, 0.17, 12), bodyMat);
+  body.rotation.x = -Math.PI * 0.5;
+  body.position.z = 0.04;
+  miningTool.add(body);
+
+  for (let c = 0; c < 3; c++) {
+    const coil = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.0045, 8, 20), toolCoilMat);
+    coil.position.z = 0.01 + c * 0.038;
+    miningTool.add(coil);
+  }
+
+  // Triple rotating emitter prongs pointing forward (+Z)
+  toolProngs.position.z = 0.13;
+  for (let p = 0; p < 3; p++) {
+    const a = (p / 3) * Math.PI * 2;
+    const prong = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.014, 0.075), bodyMat);
+    prong.position.set(Math.cos(a) * 0.024, Math.sin(a) * 0.024, 0.025);
+    toolProngs.add(prong);
+
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.007, 8, 6), toolCoilMat);
+    tip.position.set(Math.cos(a) * 0.022, Math.sin(a) * 0.022, 0.062);
+    toolProngs.add(tip);
+  }
+  miningTool.add(toolProngs);
+
+  const muzzleGlow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture("#00f0ff"),
+      transparent: true,
+      opacity: 0.8,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  muzzleGlow.position.z = 0.19;
+  muzzleGlow.scale.set(0.11, 0.11, 1);
+  miningTool.add(muzzleGlow);
+  miningTool.userData.muzzleGlow = muzzleGlow;
+  miningTool.traverse((o) => { o.raycast = noRaycast; });
+}
+
+/* 2. Continuous Twin-Core 3D Mining Laser Beam */
+const laserGroup = new THREE.Group();
+laserGroup.visible = false;
+scene.add(laserGroup);
+
+const laserCoreGeo = new THREE.CylinderGeometry(0.011, 0.014, 1, 8);
+laserCoreGeo.translate(0, 0.5, 0);
+laserCoreGeo.rotateX(Math.PI * 0.5);
+
+const laserSheathGeo = new THREE.CylinderGeometry(0.042, 0.055, 1, 10, 1, true);
+laserSheathGeo.translate(0, 0.5, 0);
+laserSheathGeo.rotateX(Math.PI * 0.5);
+
+const laserCoreMat = new THREE.MeshBasicMaterial({
+  color: 0xffffff,
+  transparent: true,
+  opacity: 0.96,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false
+});
+const laserSheathMat = new THREE.MeshBasicMaterial({
+  color: 0x00e5ff,
+  transparent: true,
+  opacity: 0.52,
+  blending: THREE.AdditiveBlending,
+  side: THREE.DoubleSide,
+  depthWrite: false
+});
+
+const laserCoreL = new THREE.Mesh(laserCoreGeo, laserCoreMat);
+const laserCoreR = new THREE.Mesh(laserCoreGeo, laserCoreMat);
+const laserCoreMid = new THREE.Mesh(laserCoreGeo, laserCoreMat);
+const laserSheath = new THREE.Mesh(laserSheathGeo, laserSheathMat);
+laserCoreL.position.x = -0.022;
+laserCoreR.position.x = 0.022;
+laserCoreMid.visible = false;
+laserGroup.add(laserCoreL, laserCoreR, laserCoreMid, laserSheath);
+
+// Pulsing plasma rings traveling down beam
+const laserPulseRings = [];
+for (let i = 0; i < 4; i++) {
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.052, 0.008, 6, 18),
+    new THREE.MeshBasicMaterial({
+      color: 0x80f8ff,
+      transparent: true,
+      opacity: 0.75,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  laserGroup.add(ring);
+  laserPulseRings.push(ring);
+}
+
+const laserHitSprite = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: vr.gfx.glowTexture("#ffaa33"),
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+laserHitSprite.scale.set(0.95, 0.95, 1);
+laserHitSprite.visible = false;
+laserHitSprite.raycast = noRaycast;
+scene.add(laserHitSprite);
+laserGroup.traverse((o) => { o.raycast = noRaycast; });
+
+/* 3. Shimmering Cyan Tractor-Beam Collector Cone */
+const tractorGroup = new THREE.Group();
+tractorGroup.visible = false;
+scene.add(tractorGroup);
+
+function makeTractorTexture() {
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 256;
+  const g = c.getContext("2d");
+  const grad = g.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, "rgba(0, 245, 255, 0.55)");
+  grad.addColorStop(0.7, "rgba(0, 210, 255, 0.22)");
+  grad.addColorStop(1, "rgba(0, 210, 255, 0.0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 256);
+
+  g.fillStyle = "rgba(180, 255, 255, 0.45)";
+  for (let y = 0; y < 256; y += 32) {
+    g.fillRect(0, y, 128, 5);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+const tractorTex = makeTractorTexture();
+
+// Narrow tip (0.05) at z=0 expanding forward along +Z to wide mouth (1.45) at z=+1
+const tractorConeGeo = new THREE.CylinderGeometry(1.45, 0.05, 1, 20, 1, true);
+tractorConeGeo.translate(0, 0.5, 0);
+tractorConeGeo.rotateX(Math.PI * 0.5);
+const tractorConeMesh = new THREE.Mesh(
+  tractorConeGeo,
+  new THREE.MeshBasicMaterial({
+    map: tractorTex,
+    color: 0x00f0ff,
+    transparent: true,
+    opacity: 0.36,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  })
+);
+tractorGroup.add(tractorConeMesh);
+
+const tractorRings = [];
+for (let i = 0; i < 4; i++) {
+  const tr = new THREE.Mesh(
+    new THREE.TorusGeometry(1, 0.022, 6, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0x66ffff,
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  tractorGroup.add(tr);
+  tractorRings.push(tr);
+}
+tractorGroup.traverse((o) => { o.raycast = noRaycast; });
+
+/* 4. 3D Target Lock & Fracture Progress Ring (Billboards around targeted asteroid) */
+const targetHudGroup = new THREE.Group();
+targetHudGroup.visible = false;
+scene.add(targetHudGroup);
+
+const targetOuterRing = new THREE.Mesh(
+  new THREE.RingGeometry(1.05, 1.13, 32),
+  new THREE.MeshBasicMaterial({ color: 0x00e5ff, side: THREE.DoubleSide, transparent: true, opacity: 0.72, depthTest: false })
+);
+targetOuterRing.renderOrder = 950;
+const targetHeatArc = new THREE.Mesh(
+  new THREE.RingGeometry(1.18, 1.3, 32, 1, Math.PI * 0.5, 0.01),
+  new THREE.MeshBasicMaterial({ color: 0xffaa22, side: THREE.DoubleSide, transparent: true, opacity: 0.95, depthTest: false })
+);
+targetHeatArc.renderOrder = 951;
+targetHudGroup.add(targetOuterRing, targetHeatArc);
+targetHudGroup.traverse((o) => { o.raycast = noRaycast; });
+let _lastArcStep = -1;
+
+/* 5. Stereo-Safe 3D Visor Threat Direction Chevron (Points to off-center inbound meteoroids) */
+const threatIndicator = new THREE.Group();
+threatIndicator.position.set(0, 0, -1.15);
+threatIndicator.visible = false;
+{
+  const arrowShape = new THREE.ConeGeometry(0.024, 0.056, 3);
+  arrowShape.rotateZ(-Math.PI * 0.5); // tip points +X
+  const arrowMesh = new THREE.Mesh(
+    arrowShape,
+    new THREE.MeshBasicMaterial({ color: 0xff3b4e, transparent: true, opacity: 0.92, depthTest: false })
+  );
+  arrowMesh.position.x = 0.29;
+  arrowMesh.renderOrder = 995;
+  arrowMesh.raycast = noRaycast;
+  threatIndicator.add(arrowMesh);
+  threatIndicator.userData.arrowMesh = arrowMesh;
+}
+cam.add(threatIndicator);
+const _camInvMat = new THREE.Matrix4();
+
+/* ============================================================================
+   PROCEDURAL ROCKY & CRYSTAL-VEINED ASTEROIDS, METEOROIDS & RARE ORE CHUNKS
+   ============================================================================ */
+const rockTex = vr.gfx.noiseTexture("#525866", "#272b35", 720);
+rockTex.repeat.set(2, 2);
+const meteorTex = vr.gfx.noiseTexture("#3d1616", "#ff4518", 520);
+meteorTex.repeat.set(2, 2);
+
+// Pre-bake 6 displaced rocky BufferGeometries (zero runtime GC!)
+const rockGeos = [];
+for (let v = 0; v < 6; v++) {
+  const geo = new THREE.IcosahedronGeometry(1, 2);
+  const pos = geo.attributes.position;
+  const s1 = 1.7 + v * 0.63;
+  const s2 = 2.9 + v * 0.41;
+  const s3 = 4.3 - v * 0.27;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const n1 = Math.sin(x * s1 + v) * Math.cos(y * s2 - v) * Math.sin(z * s1 + 0.7);
+    const n2 = Math.cos(x * s3 - y * s1) * Math.sin(z * s2 + y * 1.9);
+    const crater = Math.max(0, Math.sin(x * 2.2 + z * 2.2 + v * 1.4)) * 0.14;
+    const disp = 0.88 + n1 * 0.22 + n2 * 0.11 - crater;
+    pos.setXYZ(i, x * disp, y * disp * 0.9, z * disp);
+  }
+  geo.computeVertexNormals();
+  rockGeos.push(geo);
+}
+
+const crystalSpireGeo = new THREE.ConeGeometry(0.18, 0.62, 6);
+const crystalGemGeo = new THREE.OctahedronGeometry(0.26, 0);
+const oreRockGeo = new THREE.DodecahedronGeometry(1, 0);
+const oreCrystalGeo = new THREE.OctahedronGeometry(1, 0);
+
+const asteroids = [];
+const meteoroids = [];
+const oreChunks = [];
+const targetHitMeshes = [];
+
+function rebuildHitMeshList() {
+  targetHitMeshes.length = 0;
+  for (const a of asteroids) {
+    if (a.active) targetHitMeshes.push(a.hitMesh);
+  }
+  for (const m of meteoroids) {
+    if (m.active) targetHitMeshes.push(m.hitMesh);
+  }
+}
+
+function chooseAsteroidTier() {
+  const r = Math.random();
+  const s = state.sector;
+  const qChance = Math.min(0.32, 0.04 + (s - 1) * 0.08);
+  const eChance = Math.min(0.42, 0.14 + (s - 1) * 0.09);
+  const tChance = 0.34;
+  if (r < qChance) return 3;
+  if (r < qChance + eChance) return 2;
+  if (r < qChance + eChance + tChance) return 1;
+  return 0;
+}
+
+function randomAsteroidPos(forwardBias = true) {
+  // Concentrate 75% in panoramic front/side canopy view (-115°..+115°), 25% full 360° belt
+  const front = forwardBias && Math.random() < 0.76;
+  const yawOffset = front
+    ? (Math.random() - 0.5) * Math.PI * 1.28
+    : (Math.random() - 0.5) * Math.PI * 2;
+  const dist = 11.5 + Math.random() * 28;
+  const elev = (Math.random() - 0.38) * 0.62;
+
+  _tmpA.set(
+    Math.sin(yawOffset) * Math.cos(elev) * dist,
+    Math.sin(elev) * dist,
+    -Math.cos(yawOffset) * Math.cos(elev) * dist
+  );
+  _tmpA.applyQuaternion(rig.quaternion).add(rig.position);
+  return _tmpA.clone();
+}
+
+function spawnAsteroid(forwardBias = true) {
+  const tierIdx = chooseAsteroidTier();
+  const tier = ASTEROID_TIERS[tierIdx];
+  const radius = 1.05 + Math.random() * 1.35 + (tierIdx === 3 ? 0.3 : 0);
+
+  const group = new THREE.Group();
+  group.position.copy(randomAsteroidPos(forwardBias));
+
+  const rockMat = new THREE.MeshStandardMaterial({
+    map: rockTex,
+    bumpMap: rockTex,
+    bumpScale: 0.06,
+    color: tierIdx === 3 ? 0x675b50 : 0x7c8494,
+    roughness: 0.82,
+    metalness: 0.2,
+    emissive: 0xff4500,
+    emissiveIntensity: 0
+  });
+
+  const rockMesh = new THREE.Mesh(rockGeos[Math.floor(Math.random() * rockGeos.length)], rockMat);
+  rockMesh.scale.setScalar(radius);
+  rockMesh.raycast = noRaycast;
+  group.add(rockMesh);
+
+  // Embedded glowing crystal veins protruding from rock surface
+  const veinMat = new THREE.MeshStandardMaterial({
+    color: tier.veinCol,
+    emissive: tier.veinEmissive,
+    emissiveIntensity: 0.95,
+    roughness: 0.16,
+    metalness: 0.45
+  });
+  const veinCount = 4 + tierIdx * 2;
+  for (let k = 0; k < veinCount; k++) {
+    const phi = Math.acos(2 * Math.random() - 1);
+    const theta = Math.random() * Math.PI * 2;
+    const dir = new THREE.Vector3(
+      Math.sin(phi) * Math.cos(theta),
+      Math.cos(phi),
+      Math.sin(phi) * Math.sin(theta)
+    );
+    const crystal = new THREE.Mesh(k % 2 === 0 ? crystalSpireGeo : crystalGemGeo, veinMat);
+    crystal.position.copy(dir).multiplyScalar(radius * 0.82);
+    crystal.quaternion.setFromUnitVectors(_up, dir);
+    crystal.scale.setScalar(radius * (0.45 + Math.random() * 0.35));
+    crystal.raycast = noRaycast;
+    group.add(crystal);
+  }
+
+  // Soft crystal aura glow for rare asteroids
+  if (tierIdx >= 1) {
+    const aura = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: vr.gfx.glowTexture(tier.glow),
+        transparent: true,
+        opacity: 0.22 + tierIdx * 0.1,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    aura.scale.setScalar(radius * 3.4);
+    aura.raycast = noRaycast;
+    group.add(aura);
+  }
+
+  // Generous invisible sphere collider for smooth VR / mobile / gaze aiming
+  const hitMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(radius * 1.24, 10, 8),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  group.add(hitMesh);
+
+  scene.add(group);
+
+  const entry = {
+    kind: "asteroid",
+    active: true,
+    tier: tierIdx,
+    tierDef: tier,
+    radius,
+    heat: 0,
+    maxHp: tier.hp * (0.85 + radius * 0.35),
+    group,
+    rockMesh,
+    rockMat,
+    veinMat,
+    hitMesh,
+    basePos: group.position.clone(),
+    vel: new THREE.Vector3((Math.random() - 0.5) * 0.55, (Math.random() - 0.5) * 0.35, (Math.random() - 0.5) * 0.55),
+    rotVel: new THREE.Vector3((Math.random() - 0.5) * 0.65, (Math.random() - 0.5) * 0.75, (Math.random() - 0.5) * 0.5)
+  };
+  hitMesh.userData.target = entry;
+  asteroids.push(entry);
+  rebuildHitMeshList();
+  return entry;
+}
+
+function removeAsteroid(a) {
+  a.active = false;
+  scene.remove(a.group);
+  a.rockMat.dispose();
+  a.veinMat.dispose();
+  a.hitMesh.geometry.dispose();
+}
+
+function populateSectorAsteroids(count = 24) {
+  for (const a of asteroids) {
+    if (a.active) removeAsteroid(a);
+  }
+  asteroids.length = 0;
+  for (let i = 0; i < count; i++) {
+    spawnAsteroid(true);
+  }
+  rebuildHitMeshList();
+}
+
+/* -------------------- Volatile Red Molten Meteoroids (Hazards) -------------------- */
+function spawnMeteoroid() {
+  if (state.warping || state.gameOver) return;
+  const radius = 0.85 + Math.random() * 0.35;
+  const group = new THREE.Group();
+
+  // Spawn clearly inside forward panoramic canopy cone so pilot can see & intercept it
+  const spawnLocal = new THREE.Vector3(
+    (Math.random() - 0.5) * 24,
+    (Math.random() - 0.25) * 11,
+    -(46 + Math.random() * 12)
+  );
+  group.position.copy(spawnLocal).applyQuaternion(rig.quaternion).add(rig.position);
+
+  const mat = new THREE.MeshStandardMaterial({
+    map: meteorTex,
+    color: 0xff5522,
+    emissive: 0xff2200,
+    emissiveIntensity: 1.55,
+    roughness: 0.55,
+    metalness: 0.2
+  });
+  const mesh = new THREE.Mesh(rockGeos[Math.floor(Math.random() * rockGeos.length)], mat);
+  mesh.scale.setScalar(radius);
+  mesh.raycast = noRaycast;
+  group.add(mesh);
+
+  const fireHalo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture("#ff3311"),
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  fireHalo.scale.setScalar(radius * 4.2);
+  fireHalo.raycast = noRaycast;
+  group.add(fireHalo);
+
+  const hitMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(radius * 1.55, 10, 8),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  group.add(hitMesh);
+
+  scene.add(group);
+
+  const speed = 5.2 + Math.min(4.2, (state.sector - 1) * 0.85);
+  const entry = {
+    kind: "meteoroid",
+    active: true,
+    radius,
+    heat: 0,
+    maxHp: 0.82 + state.sector * 0.12,
+    speed,
+    group,
+    mesh,
+    mat,
+    fireHalo,
+    hitMesh,
+    trailTimer: 0,
+    rotVel: new THREE.Vector3(1.8, -2.1, 1.4)
+  };
+  hitMesh.userData.target = entry;
+  meteoroids.push(entry);
+  rebuildHitMeshList();
+
+  vr.sfx.tone(640, 0.12, "sawtooth", 0.08, 0.75);
+  setTimeout(() => vr.sfx.tone(880, 0.14, "sawtooth", 0.08, 0.75), 130);
+  vr.toast("☄️ VOLATILE METEOROID INBOUND!", "#ff4d5a", 1.5);
+}
+
+function removeMeteoroid(m) {
+  m.active = false;
+  scene.remove(m.group);
+  m.mat.dispose();
+  m.fireHalo.material.dispose();
+  m.hitMesh.geometry.dispose();
+}
+
+/* -------------------- Sparkling Rare Ore Chunks -------------------- */
+function pickWeightedOre(weights) {
+  const r = Math.random();
+  let acc = 0;
+  for (let i = 0; i < weights.length; i++) {
+    acc += weights[i];
+    if (r <= acc) return i;
+  }
+  return 0;
+}
+
+function spawnOreChunk(pos, oreIdx) {
+  const def = ORE_TYPES[oreIdx];
+  const group = new THREE.Group();
+  group.position.copy(pos);
+
+  const mat = new THREE.MeshStandardMaterial({
+    color: def.color,
+    emissive: def.emissive,
+    emissiveIntensity: def.crystal ? 1.15 : 0.45,
+    roughness: def.crystal ? 0.12 : 0.38,
+    metalness: def.crystal ? 0.55 : 0.85
+  });
+  const gem = new THREE.Mesh(def.crystal ? oreCrystalGeo : oreRockGeo, mat);
+  gem.scale.setScalar(def.scale * (def.id === "emerald" ? 1.25 : 1.0));
+  if (def.id === "emerald") gem.scale.y *= 1.45;
+  gem.raycast = noRaycast;
+  group.add(gem);
+
+  if (def.id === "quantum") {
+    const orbit = new THREE.Mesh(
+      new THREE.TorusGeometry(def.scale * 1.65, 0.018, 6, 20),
+      new THREE.MeshBasicMaterial({ color: 0xffe47a })
+    );
+    orbit.raycast = noRaycast;
+    group.add(orbit);
+    group.userData.orbit = orbit;
+  }
+
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture(def.glow),
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  sprite.scale.setScalar(def.scale * 6.5);
+  sprite.raycast = noRaycast;
+  group.add(sprite);
+
+  // Tether line when pulled by Tractor Beam
+  const tetherGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+  const tether = new THREE.Line(
+    tetherGeo,
+    new THREE.LineBasicMaterial({ color: 0x44f6ff, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending })
+  );
+  tether.visible = false;
+  tether.frustumCulled = false;
+  tether.raycast = noRaycast;
+  scene.add(tether);
+
+  scene.add(group);
+
+  // Burst outward + gentle drift slightly toward mining pod range so gems stay reachable
+  _tmpA.copy(rig.position).sub(pos).normalize().multiplyScalar(1.35);
+  const vel = new THREE.Vector3(
+    (Math.random() - 0.5) * 4.2 + _tmpA.x,
+    (Math.random() - 0.5) * 3.6 + _tmpA.y,
+    (Math.random() - 0.5) * 4.2 + _tmpA.z
+  );
+
+  oreChunks.push({
+    active: true,
+    oreIdx,
+    def,
+    group,
+    mat,
+    sprite,
+    tether,
+    vel,
+    age: 0,
+    life: 28,
+    reeled: false
+  });
+}
+
+function removeOreChunk(c) {
+  c.active = false;
+  scene.remove(c.group);
+  scene.remove(c.tether);
+  c.mat.dispose();
+  c.sprite.material.dispose();
+  c.tether.geometry.dispose();
+  c.tether.material.dispose();
+}
+
+function fractureTarget(target) {
+  const pos = target.group.position.clone();
+  vr.sfx.explosion();
+  vr.vibrate(40);
+
+  if (target.kind === "meteoroid") {
+    vr.particles.emit({ pos, count: 34, color: 0xff5522, speed: 6.5, spread: 1.3, life: 0.85, gravity: 0 });
+    vr.particles.emit({ pos, count: 20, color: 0xffd23f, speed: 4.5, spread: 1.1, life: 0.7, gravity: 0 });
+
+    const bonus = 120 + (state.sector - 1) * 30;
+    addScore(bonus);
+    // Drop 2 high-grade rare chunks from shattered volatile meteoroid
+    const count = 2;
+    for (let i = 0; i < count; i++) {
+      const oreIdx = Math.random() < 0.35 ? 3 : Math.random() < 0.65 ? 2 : 1;
+      spawnOreChunk(pos, oreIdx);
+    }
+    vr.toast(`☄️ HAZARD VAPORIZED! +${bonus}`, "#4cff9a", 1.3);
+    removeMeteoroid(target);
+  } else {
+    vr.particles.emit({ pos, count: 28, color: 0x99aabb, speed: 5.2, spread: 1.25, life: 0.8, gravity: 0 });
+    vr.particles.emit({ pos, count: 24, color: target.tierDef.veinCol, speed: 5.8, spread: 1.3, life: 0.9, gravity: 0 });
+
+    const count = 3 + Math.floor(Math.random() * 3); // 3 to 5 sparkling Rare Ore Chunks!
+    for (let i = 0; i < count; i++) {
+      const oreIdx = pickWeightedOre(target.tierDef.weights);
+      spawnOreChunk(pos, oreIdx);
+    }
+    addScore(40 + target.tier * 35);
+
+    removeAsteroid(target);
+    // Respawn fresh asteroid in the belt to keep field rich
+    spawnAsteroid(true);
+  }
+
+  if (state.lockedTarget === target) state.lockedTarget = null;
+  if (state.gazeTarget === target) state.gazeTarget = null;
+  rebuildHitMeshList();
+}
+
+function addScore(pts) {
+  state.score += Math.round(pts * (1 + (state.sector - 1) * 0.25));
+  if (state.score > state.best) {
+    state.best = state.score;
+    vr.saveBest(state.score);
+  }
+}
+
+function collectOreChunk(chunk) {
+  const def = chunk.def;
+  const sectorBonus = Math.round(def.credits * (1 + (state.sector - 1) * 0.2));
+  state.credits += sectorBonus;
+  state.cargoCount++;
+  state.oreCounts[def.id]++;
+  addScore(def.score);
+
+  vr.sfx.coin();
+  vr.vibrate(20);
+
+  cockpitGroup.userData.hopperGroup.getWorldPosition(_hopperFxPos);
+  vr.particles.emit({ pos: _hopperFxPos, count: 14, color: def.color, speed: 2.2, spread: 0.8, life: 0.45, gravity: 0 });
+
+  if (chunk.oreIdx >= 2) {
+    vr.toast(`${chunk.oreIdx === 3 ? "🌟 QUANTUM CORE" : "💎 VOID EMERALD"} +${sectorBonus} CR!`, def.glow, 1.2);
+  }
+
+  removeOreChunk(chunk);
+  refreshUpgradeButtons();
+}
+
+/* ============================================================================
+   HYPERSPACE WARP, DAMAGE & RESET FLOW
+   ============================================================================ */
+function applySectorTheme(sectorNum) {
+  const theme = SECTOR_THEMES[(sectorNum - 1) % SECTOR_THEMES.length];
+  const env = vr.gfx.makeEnvMap(theme.envTop, theme.envMid, theme.envBot);
+  if (env) scene.environment = env;
+  sunLight.color.setHex(theme.sunCol);
+  paintGasGiant(theme.bandHue);
+  planetHalo.material.color.set(theme.nebulaA);
+  nebulaSprites.forEach((sp, i) => {
+    sp.material.map = vr.gfx.glowTexture(i % 2 === 0 ? theme.nebulaA : theme.nebulaB);
+    sp.material.needsUpdate = true;
+  });
+}
+
+function startHyperspaceWarp() {
+  state.warping = true;
+  state.warpTimer = 2.3;
+  state.warpSwitched = false;
+  state.lockedTarget = null;
+  state.gazeTarget = null;
+
+  // Clear inbound hazards & auto-bank any drifting ore chunks during warp jump!
+  for (const m of meteoroids) {
+    if (m.active) removeMeteoroid(m);
+  }
+  meteoroids.length = 0;
+  for (const c of oreChunks) {
+    if (c.active) {
+      state.credits += c.def.credits;
+      state.cargoCount++;
+      state.oreCounts[c.def.id]++;
+      removeOreChunk(c);
+    }
+  }
+  oreChunks.length = 0;
+  rebuildHitMeshList();
+
+  vr.sfx.tone(140, 1.1, "sawtooth", 0.14, 4.2);
+  vr.sfx.noise(1.2, 1600, 1.2, 0.16, "bandpass");
+  vr.vibrate([35, 25, 60]);
+  vr.toast(`🚀 WARPING TO SECTOR ${state.sector + 1}...`, "#d580ff", 2.0);
+}
+
+function applyPodDamage(amount) {
+  if (state.gameOver || state.warping) return;
+  state.shieldRegenDelay = 5.0;
+  state.shake = 0.42;
+  vr.vibrate([55, 30, 75]);
+
+  let rem = amount;
+  if (state.shield > 0) {
+    const absorbed = Math.min(state.shield, rem);
+    state.shield -= absorbed;
+    rem -= absorbed;
+    state.shieldFlash = 1.0;
+    vr.sfx.shield();
+  }
+  if (rem > 0) {
+    state.hull = Math.max(0, state.hull - rem);
+    state.hullFlash = 1.0;
+  }
+  vr.sfx.hit();
+
+  if (state.hull <= 0) {
+    triggerHullBreach();
+  } else {
+    vr.toast("☄️ METEOROID IMPACT! BLAST RED ROCKS!", "#ff4d5a", 1.4);
+  }
+}
+
+function triggerHullBreach() {
+  state.gameOver = true;
+  state.hull = 0;
+  laserGroup.visible = false;
+  laserHitSprite.visible = false;
+  tractorGroup.visible = false;
+  targetHudGroup.visible = false;
+  threatIndicator.visible = false;
+  impactLight.intensity = 0;
+
+  const isNewBest = vr.saveBest(state.score);
+  state.best = Math.max(state.best, state.score);
+
+  vr.sfx.explosion();
+  vr.vibrate([80, 40, 120]);
+  paintRelaunchPanel(isNewBest);
+  relaunchGroup.visible = true;
+  refreshUpgradeButtons();
+}
+
+function resetGame() {
+  state.credits = 40;
+  state.score = 0;
+  state.best = vr.getBest();
+  state.cargoCount = 0;
+  state.oreCounts = { iron: 0, titanium: 0, emerald: 0, quantum: 0 };
+  state.sector = 1;
+  state.laserLvl = 1;
+  state.tractorLvl = 1;
+  state.shieldLvl = 1;
+  state.maxShield = 100;
+  state.shield = 100;
+  state.maxHull = 100;
+  state.hull = 100;
+  state.shieldRegenDelay = 0;
+  state.shieldFlash = 0.6;
+  state.hullFlash = 0;
+  state.shake = 0;
+  state.warping = false;
+  state.warpTimer = 0;
+  state.gameOver = false;
+  state.meteorTimer = 8.0;
+  state.uiClickGuard = 0.3;
+  state.lockedTarget = null;
+  state.gazeTarget = null;
+
+  relaunchGroup.visible = false;
+
+  for (const m of meteoroids) if (m.active) removeMeteoroid(m);
+  meteoroids.length = 0;
+  for (const c of oreChunks) if (c.active) removeOreChunk(c);
+  oreChunks.length = 0;
+
+  applySectorTheme(1);
+  populateSectorAsteroids(24);
+  refreshUpgradeButtons();
+  vr.sfx.success();
+  vr.toast("🚀 MINING POD RELAUNCHED!", "#00e5ff", 1.5);
+}
+
+// Track recent desktop mouse motion so Gaze-Lock assists hands-free / VR headset play seamlessly
+let lastMouseNX = 0, lastMouseNY = 0, mouseIdleTime = 2.0;
+
+// Initial asteroid belt spawn
+populateSectorAsteroids(24);
+updateMFDs(0);
+
+/* ============================================================================
+   MAIN VR GAME LOOP
+   ============================================================================ */
+vr.start((dt, time) => {
+  // Keyboard quick relaunch on hull breach
+  if (state.gameOver && (vr.keys.Enter || vr.keys.Space) && state.uiClickGuard <= 0) {
+    resetGame();
+    return;
+  }
+  if (state.uiClickGuard > 0) state.uiClickGuard -= dt;
+
+  // Track mouse idle time for hands-free Gaze-Lock fallback
+  if (Math.abs(vr.mouse.nx - lastMouseNX) > 0.002 || Math.abs(vr.mouse.ny - lastMouseNY) > 0.002) {
+    lastMouseNX = vr.mouse.nx;
+    lastMouseNY = vr.mouse.ny;
+    mouseIdleTime = 0;
+  } else {
+    mouseIdleTime += dt;
+  }
+
+  // Optional WASD Attitude Thrusters (smoothly turns pod in 360° belt)
+  if (!state.gameOver) {
+    const turnSpd = 0.95;
+    if (vr.keys.KeyA) rig.rotation.y += turnSpd * dt;
+    if (vr.keys.KeyD) rig.rotation.y -= turnSpd * dt;
+  }
+
+  // Subtle zero-G pod hover + impact shake
+  if (state.shake > 0) {
+    state.shake = Math.max(0, state.shake - dt * 1.4);
+    rig.position.set(
+      (Math.random() - 0.5) * state.shake * 0.14,
+      Math.sin(time * 1.3) * 0.03 + (Math.random() - 0.5) * state.shake * 0.14,
+      (Math.random() - 0.5) * state.shake * 0.14
+    );
+  } else {
+    rig.position.set(0, Math.sin(time * 1.2) * 0.03, 0);
+  }
+  rig.updateMatrixWorld(true);
+
+  // Keep skyGroup centered on rig
+  skyGroup.position.copy(rig.position);
+  planetMesh.rotation.y = time * 0.035;
+  cockpitGroup.userData.hopperVortex.rotation.z = time * 3.8;
+  cockpitGroup.userData.reactorCore.scale.setScalar(1 + Math.sin(time * 4) * 0.04);
+
+  // Animate 3D dashboard buttons (press & hover spring)
+  for (const b of upgradeButtons) {
+    if (b.pressAnim > 0) b.pressAnim = Math.max(0, b.pressAnim - dt * 5.5);
+    if (b.hoverAnim > 0) b.hoverAnim = Math.max(0, b.hoverAnim - dt);
+    b.capGroup.position.z = -b.pressAnim * 0.016 + (b.hoverAnim > 0 ? 0.005 : 0);
+  }
+
+  // Shield dome flash & passive shield regeneration
+  if (state.shieldFlash > 0) state.shieldFlash = Math.max(0, state.shieldFlash - dt * 2.1);
+  if (state.hullFlash > 0) state.hullFlash = Math.max(0, state.hullFlash - dt * 2.2);
+  cockpitGroup.userData.shieldDome.material.opacity = state.shieldFlash * 0.42;
+
+  const activeMeteorCount = meteoroids.reduce((n, m) => n + (m.active ? 1 : 0), 0);
+  if (state.hullFlash > 0 || activeMeteorCount > 0 || state.gameOver) {
+    const pulse = 0.5 + 0.5 * Math.sin(time * 12);
+    alertLedMat.color.setRGB(1, 0.15 + pulse * 0.2, 0.25);
+  } else {
+    alertLedMat.color.setHex(0x00e5ff);
+  }
+
+  if (!state.gameOver && !state.warping) {
+    if (state.shieldRegenDelay > 0) {
+      state.shieldRegenDelay -= dt;
+    } else if (state.shield < state.maxShield) {
+      state.shield = Math.min(state.maxShield, state.shield + (3.5 + state.shieldLvl * 1.5) * dt);
+    }
+  }
+
+  /* -------------------- Hyperspace Star-Streak Tunnel -------------------- */
+  let warpFactor = 0;
+  if (state.warping) {
+    state.warpTimer -= dt;
+    const progress = 1 - Math.max(0, state.warpTimer) / 2.3;
+    warpFactor = Math.sin(Math.min(1, progress) * Math.PI);
+
+    const targetFov = 76 + warpFactor * 14;
+    if (Math.abs(cam.fov - targetFov) > 0.05) {
+      cam.fov = targetFov;
+      cam.updateProjectionMatrix();
+    }
+
+    if (!state.warpSwitched && progress >= 0.55) {
+      state.warpSwitched = true;
+      state.sector++;
+      const clearBonus = 60 + state.sector * 25;
+      state.credits += clearBonus;
+      addScore(200 * state.sector);
+      applySectorTheme(state.sector);
+      populateSectorAsteroids(24 + Math.min(8, state.sector * 2));
+      refreshUpgradeButtons();
+      vr.sfx.powerup();
+    }
+
+    if (state.warpTimer <= 0) {
+      state.warping = false;
+      cam.fov = 76;
+      cam.updateProjectionMatrix();
+      state.meteorTimer = 6.0;
+      vr.toast(`✨ ARRIVED IN SECTOR ${state.sector}: ${SECTOR_THEMES[(state.sector - 1) % SECTOR_THEMES.length].name}!`, "#4cff9a", 1.8);
+      refreshUpgradeButtons();
+    }
+  }
+
+  for (const ws of warpStreaks) {
+    const spd = ws.speed * (state.warping ? 4.8 + warpFactor * 5.5 : 0.32);
+    ws.mesh.position.z += spd * dt;
+    if (ws.mesh.position.z > 14) {
+      ws.mesh.position.z = -92 - Math.random() * 18;
+    }
+    const len = state.warping ? 2.5 + warpFactor * 9.5 : 0.22;
+    ws.mesh.scale.set(state.warping ? 1.6 : 0.85, state.warping ? 1.6 : 0.85, len);
+  }
+
+  /* -------------------- Update Asteroids & Meteoroids -------------------- */
+  for (const a of asteroids) {
+    if (!a.active) continue;
+    a.group.rotation.x += a.rotVel.x * dt;
+    a.group.rotation.y += a.rotVel.y * dt;
+    a.group.rotation.z += a.rotVel.z * dt;
+
+    // Gentle orbital drift bounded safely between 10m and 44m from pod
+    a.basePos.addScaledVector(a.vel, dt);
+    _tmpA.copy(a.basePos).sub(rig.position);
+    const d = _tmpA.length();
+    if (d < 10.5) {
+      a.basePos.addScaledVector(_tmpA.normalize(), (10.5 - d) * 2 * dt);
+      a.vel.reflect(_tmpA);
+    } else if (d > 44) {
+      a.basePos.addScaledVector(_tmpA.normalize(), (44 - d) * 2 * dt);
+      a.vel.negate();
+    }
+
+    // Cool down un-lasered heat slowly
+    if (a !== state.lockedTarget && a.heat > 0) {
+      a.heat = Math.max(0, a.heat - dt * 0.22);
+    }
+    const heatRatio = THREE.MathUtils.clamp(a.heat / a.maxHp, 0, 1);
+    a.rockMat.emissiveIntensity = heatRatio * 2.2;
+    if (heatRatio > 0.05) {
+      const jit = heatRatio * 0.06;
+      a.group.position.set(
+        a.basePos.x + (Math.random() - 0.5) * jit,
+        a.basePos.y + (Math.random() - 0.5) * jit,
+        a.basePos.z + (Math.random() - 0.5) * jit
+      );
+    } else {
+      a.group.position.copy(a.basePos);
+    }
+  }
+
+  // Spawn & advance volatile red meteoroids
+  if (!state.gameOver && !state.warping) {
+    state.meteorTimer -= dt;
+    if (state.meteorTimer <= 0) {
+      const maxConcurrent = Math.min(3, 1 + Math.floor(state.sector / 2));
+      if (activeMeteorCount < maxConcurrent) {
+        spawnMeteoroid();
+      }
+      state.meteorTimer = Math.max(4.5, 10.5 - state.sector * 1.1) + Math.random() * 3.0;
+    }
+  }
+
+  for (let i = meteoroids.length - 1; i >= 0; i--) {
+    const m = meteoroids[i];
+    if (!m.active) {
+      meteoroids.splice(i, 1);
+      continue;
+    }
+    m.mesh.rotation.x += m.rotVel.x * dt;
+    m.mesh.rotation.y += m.rotVel.y * dt;
+
+    _tmpA.copy(rig.position).sub(m.group.position);
+    const dist = _tmpA.length();
+    if (dist < 2.15) {
+      // Impact against pod canopy / deflector shields!
+      vr.particles.emit({ pos: m.group.position, count: 30, color: 0xff4422, speed: 5.0, spread: 1.4, life: 0.7, gravity: 0 });
+      removeMeteoroid(m);
+      meteoroids.splice(i, 1);
+      rebuildHitMeshList();
+      applyPodDamage(26 + state.sector * 4);
+      continue;
+    }
+
+    _tmpA.normalize();
+    m.group.position.addScaledVector(_tmpA, m.speed * dt);
+    const pulse = 1.4 + Math.sin(time * 14) * 0.45 + (m.heat / m.maxHp) * 1.8;
+    m.mat.emissiveIntensity = pulse;
+
+    m.trailTimer -= dt;
+    if (m.trailTimer <= 0) {
+      m.trailTimer = 0.06;
+      vr.particles.emit({ pos: m.group.position, count: 2, color: 0xff5511, speed: 1.2, spread: 0.7, life: 0.4, gravity: 0 });
+    }
+  }
+
+  // Update 3D Visor Threat Chevron toward closest off-axis volatile meteoroid
+  let closestMeteor = null;
+  let closestMeteorDist = Infinity;
+  for (const m of meteoroids) {
+    if (!m.active) continue;
+    const d = m.group.position.distanceToSquared(rig.position);
+    if (d < closestMeteorDist) {
+      closestMeteorDist = d;
+      closestMeteor = m;
+    }
+  }
+  if (closestMeteor && !state.gameOver && !state.warping) {
+    _camInvMat.copy(cam.matrixWorld).invert();
+    _tmpA.copy(closestMeteor.group.position).applyMatrix4(_camInvMat);
+    const offAxis = _tmpA.z > -0.1 || Math.hypot(_tmpA.x, _tmpA.y) / Math.max(0.5, -_tmpA.z) > 0.34;
+    threatIndicator.visible = offAxis;
+    if (offAxis) {
+      const ang = Math.atan2(_tmpA.y, _tmpA.x);
+      threatIndicator.rotation.z = ang;
+      const pulse = 0.85 + 0.3 * Math.sin(time * 16);
+      threatIndicator.userData.arrowMesh.scale.setScalar(pulse);
+    }
+  } else {
+    threatIndicator.visible = false;
+  }
+
+  /* ============================================================================
+     HANDS: PLASMA MINING LASER + GAZE-LOCK + CYAN TRACTOR BEAM COLLECTOR
+     ============================================================================ */
+  const h0 = vr.primaryHand;
+  const h1 = vr.hands[1];
+
+  // Position 3D Plasma Mining Tool on Primary Hand
+  const laserColors = [0x00e5ff, 0x00ffaa, 0xd566ff, 0xffcc22, 0xff55aa];
+  const lCol = laserColors[Math.min(laserColors.length - 1, state.laserLvl - 1)];
+  toolCoilMat.color.setHex(lCol);
+  laserSheathMat.color.setHex(lCol);
+  impactLight.color.setHex(lCol);
+
+  miningTool.visible = !state.gameOver;
+  miningTool.position.copy(h0.worldPos);
+  _aimTargetPt.copy(h0.worldPos).add(h0.forward);
+  miningTool.lookAt(_aimTargetPt);
+  miningTool.rotateZ(-h0.roll);
+  miningTool.updateMatrixWorld(true);
+
+  // Determine manual Mining Laser trigger vs Right-Click Tractor on desktop
+  const desktopRightClickOnly = !h0.tracked && vr.mouse.downR && !vr.mouse.downL && !vr.keys.KeyF && !vr.keys.KeyG;
+  const manualLaser =
+    !state.gameOver &&
+    !state.warping &&
+    state.uiClickGuard <= 0 &&
+    ((h0.action && !desktopRightClickOnly) || !!vr.keys.KeyF || !!vr.keys.KeyG);
+
+  // Check if hand ray is hovering a dashboard button so clicking console doesn't fire laser
+  let aimingAtConsole = false;
+  if (manualLaser) {
+    const btnGroups = upgradeButtons.map((b) => b.group);
+    if (h0.raycaster.intersectObjects(btnGroups, true).length > 0) {
+      aimingAtConsole = true;
+    }
+  }
+
+  // Gaze-Lock system for Closed-Front VR Headsets & Hands-Free Gaze Mode
+  let gazeFire = false;
+  _camOrigin.setFromMatrixPosition(cam.matrixWorld);
+  _camDir.set(0, 0, -1).transformDirection(cam.matrixWorld);
+
+  if (!state.gameOver && !state.warping && !manualLaser && !vr.dwellTarget) {
+    const gazeEligible = vr.stereo || vr.gyroEnabled || (!h0.tracked && mouseIdleTime > 0.45);
+    if (gazeEligible && targetHitMeshes.length > 0) {
+      _raycaster.set(_camOrigin, _camDir);
+      const ghits = _raycaster.intersectObjects(targetHitMeshes, false);
+      const hitTarget = ghits.length ? ghits[0].object.userData.target : null;
+      if (hitTarget && hitTarget.active) {
+        if (state.gazeTarget !== hitTarget) {
+          state.gazeTarget = hitTarget;
+          state.gazeLockTime = 0;
+        }
+        const needed = hitTarget.kind === "meteoroid" ? 0.14 : 0.26;
+        state.gazeLockTime += dt;
+        if (state.gazeLockTime >= needed) {
+          gazeFire = true;
+        }
+      } else {
+        state.gazeTarget = null;
+        state.gazeLockTime = 0;
+      }
+    } else {
+      state.gazeTarget = null;
+      state.gazeLockTime = 0;
+    }
+  }
+
+  const firingLaser = (manualLaser && !aimingAtConsole) || gazeFire;
+  toolProngs.rotation.z += (firingLaser ? 18 : 2.2) * dt;
+  miningTool.userData.muzzleGlow.scale.setScalar(firingLaser ? 0.22 + Math.sin(time * 35) * 0.04 : 0.09);
+
+  // Aim ray (primary hand when manual, gaze ray when gaze-locked)
+  const aimRayOrigin = gazeFire ? _camOrigin : h0.raycaster.ray.origin;
+  const aimRayDir = gazeFire ? _camDir : h0.forward;
+  _raycaster.set(aimRayOrigin, aimRayDir);
+
+  let aimedTarget = null;
+  let hitDist = 46;
+  _hitPoint.copy(aimRayOrigin).addScaledVector(aimRayDir, hitDist);
+
+  if (!state.gameOver && !state.warping && targetHitMeshes.length > 0) {
+    const hits = _raycaster.intersectObjects(targetHitMeshes, false);
+    if (hits.length > 0 && hits[0].distance <= 52) {
+      aimedTarget = hits[0].object.userData.target;
+      hitDist = hits[0].distance;
+      _hitPoint.copy(hits[0].point);
+    }
+  }
+
+  state.lockedTarget = firingLaser ? aimedTarget : null;
+
+  // Render Continuous Twin-Core 3D Mining Laser Beam
+  if (firingLaser) {
+    // Muzzle world origin at front (+Z) of 3D Plasma Mining Tool
+    _muzzlePos.set(0, 0, 0.18).applyMatrix4(miningTool.matrixWorld);
+    _beamVec.copy(_hitPoint).sub(_muzzlePos);
+    const beamLen = Math.max(0.25, _beamVec.length());
+
+    laserGroup.visible = true;
+    laserGroup.position.copy(_muzzlePos);
+    laserGroup.lookAt(_hitPoint);
+    laserGroup.rotateZ(time * 7.5);
+
+    const pulse = 1 + Math.sin(time * 42) * 0.22;
+    const widthBoost = 1 + (state.laserLvl - 1) * 0.22;
+    const spread = 0.028 + (state.laserLvl - 1) * 0.006;
+    laserCoreL.position.x = -spread;
+    laserCoreR.position.x = spread;
+    laserCoreL.scale.set(pulse * widthBoost, pulse * widthBoost, beamLen);
+    laserCoreR.scale.set(pulse * widthBoost, pulse * widthBoost, beamLen);
+    laserCoreMid.visible = state.laserLvl >= 3;
+    if (laserCoreMid.visible) {
+      laserCoreMid.scale.set(pulse * widthBoost * 1.15, pulse * widthBoost * 1.15, beamLen);
+    }
+    laserSheath.scale.set(pulse * widthBoost, pulse * widthBoost, beamLen);
+
+    for (let i = 0; i < laserPulseRings.length; i++) {
+      const r = laserPulseRings[i];
+      const t = ((time * 3.4 + i / laserPulseRings.length) % 1);
+      r.position.z = t * beamLen;
+      const rs = (0.7 + Math.sin(t * Math.PI) * 0.7) * widthBoost;
+      r.scale.set(rs, rs, 1);
+    }
+
+    state.laserSfxTimer -= dt;
+    if (state.laserSfxTimer <= 0) {
+      state.laserSfxTimer = 0.11;
+      vr.sfx.tone(185 + state.laserLvl * 32, 0.1, "sawtooth", 0.038, 1.08);
+      if (aimedTarget) vr.sfx.noise(0.07, 2400, 1.8, 0.055, "bandpass");
+    }
+
+    if (aimedTarget && aimedTarget.active) {
+      // Heat & fracture target!
+      const dps = 1.05 + (state.laserLvl - 1) * 0.58;
+      aimedTarget.heat += dps * dt;
+
+      laserHitSprite.visible = true;
+      laserHitSprite.position.copy(_hitPoint);
+      const hs = 0.75 + Math.sin(time * 50) * 0.22;
+      laserHitSprite.scale.set(hs, hs, 1);
+
+      impactLight.position.copy(_hitPoint).addScaledVector(aimRayDir, -0.4);
+      impactLight.intensity = 3.2;
+
+      // Impact spark shower
+      if (Math.random() < 0.75) {
+        vr.particles.emit({
+          pos: _hitPoint,
+          count: 3,
+          color: aimedTarget.kind === "meteoroid" ? 0xff4422 : 0xffaa33,
+          speed: 3.4,
+          spread: 1.0,
+          life: 0.36,
+          gravity: 0
+        });
+      }
+
+      if (aimedTarget.heat >= aimedTarget.maxHp) {
+        fractureTarget(aimedTarget);
+        aimedTarget = null;
+      }
+    } else {
+      laserHitSprite.visible = false;
+      impactLight.intensity = 0;
+    }
+  } else {
+    laserGroup.visible = false;
+    laserHitSprite.visible = false;
+    impactLight.intensity = 0;
+  }
+
+  // Update 3D Target Reticle & Fracture Progress Ring
+  const hudTarget = aimedTarget || state.gazeTarget;
+  if (hudTarget && hudTarget.active && !state.gameOver && !state.warping) {
+    targetHudGroup.visible = true;
+    targetHudGroup.position.copy(hudTarget.group.position);
+    targetHudGroup.quaternion.copy(cam.getWorldQuaternion(_q1));
+    targetHudGroup.scale.setScalar(hudTarget.radius * 1.15);
+
+    const isMeteor = hudTarget.kind === "meteoroid";
+    targetOuterRing.material.color.setHex(isMeteor ? 0xff3b4e : 0x00e5ff);
+
+    const pct = THREE.MathUtils.clamp(hudTarget.heat / hudTarget.maxHp, 0.02, 1);
+    const step = Math.round(pct * 28);
+    if (step !== _lastArcStep) {
+      _lastArcStep = step;
+      targetHeatArc.geometry.dispose();
+      targetHeatArc.geometry = new THREE.RingGeometry(1.17, 1.31, 28, 1, Math.PI * 0.5, (step / 28) * Math.PI * 2);
+    }
+    targetHeatArc.material.color.setHex(isMeteor ? 0xff5522 : 0xffbe33);
+  } else {
+    targetHudGroup.visible = false;
+  }
+
+  /* -------------------- Tractor-Beam Collector & Magnet Scoop -------------------- */
+  const h1Tractor = h1.active && (h1.openPalm || h1.action);
+  const h0Tractor = h0.openPalm || desktopRightClickOnly || !!vr.keys.KeyC || !!vr.keys.KeyE;
+  const activeTractorButton = !state.gameOver && !state.warping && (h1Tractor || h0Tractor);
+
+  // Choose which hand projects the tractor cone (secondary hand if active, else primary hand)
+  const tractorHand = h1Tractor ? h1 : h0;
+  _tractorOrigin.copy(tractorHand.worldPos);
+  _tractorDir.copy(tractorHand.forward);
+
+  const coneRange = 24 + (state.tractorLvl - 1) * 5.5;
+  const activeCosAngle = Math.cos(THREE.MathUtils.degToRad(22 + (state.tractorLvl - 1) * 5.5));
+  const sweepCosAngle = Math.cos(THREE.MathUtils.degToRad(11 + (state.tractorLvl - 1) * 3.5));
+  const passiveRadius = 4.2 + (state.tractorLvl - 1) * 2.1;
+
+  cockpitGroup.userData.hopperGroup.getWorldPosition(_hopperWorld);
+
+  let reelingAny = false;
+
+  for (let i = oreChunks.length - 1; i >= 0; i--) {
+    const c = oreChunks[i];
+    if (!c.active) {
+      oreChunks.splice(i, 1);
+      continue;
+    }
+
+    c.age += dt;
+    if (c.age >= c.life) {
+      removeOreChunk(c);
+      oreChunks.splice(i, 1);
+      continue;
+    }
+
+    c.group.rotation.x += 1.4 * dt;
+    c.group.rotation.y += 2.1 * dt;
+    if (c.group.userData.orbit) c.group.userData.orbit.rotation.x += 3.5 * dt;
+
+    // Fade warning in final 3 seconds
+    if (c.life - c.age < 3.0) {
+      c.sprite.material.opacity = 0.35 + 0.4 * Math.sin(time * 14);
+    }
+
+    _toHopper.copy(_hopperWorld).sub(c.group.position);
+    const distHopper = _toHopper.length();
+
+    if (distHopper < 0.55) {
+      collectOreChunk(c);
+      oreChunks.splice(i, 1);
+      continue;
+    }
+
+    // Check Tractor Cone capture OR Hand-Sweep / Gaze Magnet Scoop OR Proximity Magnet
+    let captured = distHopper < passiveRadius;
+
+    if (!captured && distHopper < coneRange && !state.gameOver) {
+      _dirToOre.copy(c.group.position).sub(_tractorOrigin).normalize();
+      const dot = _dirToOre.dot(_tractorDir);
+      if (activeTractorButton && dot >= activeCosAngle) {
+        captured = true;
+      } else if (dot >= sweepCosAngle) {
+        // Sweeping hand over drifting ore chunks automatically reels them in!
+        captured = true;
+      } else if (h1.active) {
+        const dot2 = _tmpB.copy(c.group.position).sub(h1.worldPos).normalize().dot(h1.forward);
+        if (dot2 >= sweepCosAngle) captured = true;
+      }
+      if (!captured && (vr.stereo || vr.gyroEnabled || (!h0.tracked && mouseIdleTime > 0.45))) {
+        const gazeDot = _tmpB.copy(c.group.position).sub(_camOrigin).normalize().dot(_camDir);
+        if (gazeDot >= sweepCosAngle) captured = true;
+      }
+    }
+
+    if (captured && !state.gameOver) {
+      c.reeled = true;
+      reelingAny = true;
+      const pullSpeed = (activeTractorButton ? 16.5 : 11.5) + state.tractorLvl * 2.6;
+      _toHopper.normalize();
+      c.vel.lerp(_toHopper.multiplyScalar(pullSpeed), Math.min(1, dt * 8.5));
+      c.group.position.addScaledVector(c.vel, dt);
+
+      // Update glowing cyan tether beam into cargo intake hopper
+      c.tether.visible = true;
+      const tp = c.tether.geometry.attributes.position;
+      tp.setXYZ(0, c.group.position.x, c.group.position.y, c.group.position.z);
+      tp.setXYZ(1, _hopperWorld.x, _hopperWorld.y, _hopperWorld.z);
+      tp.needsUpdate = true;
+    } else {
+      c.tether.visible = false;
+      c.vel.multiplyScalar(Math.max(0, 1 - dt * 0.85));
+      c.group.position.addScaledVector(c.vel, dt);
+    }
+  }
+
+  // Show Shimmering Cyan Tractor Cone when holding Open Palm / Right-Click / Space or actively reeling
+  const showCone = !state.gameOver && !state.warping && (activeTractorButton || (reelingAny && oreChunks.length > 0));
+  if (showCone) {
+    tractorGroup.visible = true;
+    tractorGroup.position.copy(_tractorOrigin);
+    _tractorLook.copy(_tractorOrigin).add(_tractorDir);
+    tractorGroup.lookAt(_tractorLook);
+
+    const coneLen = activeTractorButton ? 13 + state.tractorLvl * 2.2 : 8.5;
+    const coneWidth = (activeTractorButton ? 1.0 : 0.65) * (1 + (state.tractorLvl - 1) * 0.22);
+    tractorConeMesh.scale.set(coneWidth, coneWidth, coneLen);
+    tractorTex.offset.y = (time * 1.8) % 1;
+
+    for (let i = 0; i < tractorRings.length; i++) {
+      const tr = tractorRings[i];
+      const t = 1 - ((time * 1.45 + i / tractorRings.length) % 1);
+      tr.position.z = t * coneLen;
+      const rScale = (0.06 + t * 1.4) * coneWidth;
+      tr.scale.set(rScale, rScale, 1);
+      tr.material.opacity = (1 - t) * 0.75;
+    }
+
+    state.tractorSfxTimer -= dt;
+    if (state.tractorSfxTimer <= 0) {
+      state.tractorSfxTimer = 0.16;
+      vr.sfx.tone(320 + Math.sin(time * 10) * 45, 0.14, "sine", 0.035, 0.88);
+    }
+  } else {
+    tractorGroup.visible = false;
+  }
+
+  /* -------------------- 3D Stereo-Safe Visor HUD & MFDs -------------------- */
+  state.mfdTimer -= dt;
+  if (state.mfdTimer <= 0) {
+    state.mfdTimer = 0.16;
+    updateMFDs(time);
+  }
+
+  const totalIntegrity = (state.shield + state.hull) / (state.maxShield + state.maxHull);
+  const barCol =
+    state.hull <= 30
+      ? "#ff4d5a"
+      : state.shield > 10
+      ? "#00e5ff"
+      : "#38ef7d";
+
+  let subText = `Laser MK${state.laserLvl} • Tractor MK${state.tractorLvl} • Ore Drifting: ${oreChunks.length}`;
+  if (state.gameOver) {
+    subText = "CANOPY BREACHED — Activate 3D Emergency Relaunch Switch!";
+  } else if (state.warping) {
+    subText = `Hyperspace Jump → Sector ${state.sector + 1}...`;
+  } else if (activeMeteorCount > 0) {
+    subText = `⚠️ BLAST ${activeMeteorCount} RED METEOROID${activeMeteorCount > 1 ? "S" : ""}!`;
+  } else if (hudTarget && hudTarget.active) {
+    const pct = Math.min(100, Math.round((hudTarget.heat / hudTarget.maxHp) * 100));
+    const tName = hudTarget.kind === "meteoroid" ? "Volatile Meteoroid" : hudTarget.tierDef.name;
+    subText = `${tName} — Fracture ${pct}%`;
+  }
+
+  vr.setHUD({
+    left: `💰 ${state.credits} CR • 📦 ${state.cargoCount}`,
+    center: state.gameOver
+      ? "🚨 HULL BREACH"
+      : activeMeteorCount > 0
+      ? "⚠️ HAZARD ALERT"
+      : state.warping
+      ? "🚀 WARP DRIVE"
+      : `SECTOR ${state.sector}`,
+    right: `SCORE ${state.score}`,
+    sub: subText,
+    bar: totalIntegrity,
+    barColor: barCol,
+    barLabel: `SHIELD ${Math.round(state.shield)}/${state.maxShield}  •  HULL ${Math.round(state.hull)}%`,
+    alert: activeMeteorCount > 0 || state.hull <= 30 || state.gameOver
+  });
+});
+</script>
+</body>
+</html>

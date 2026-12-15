@@ -1,0 +1,2545 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Robot Factory VR – VR Arcade</title>
+</head>
+<body>
+<script type="module">
+import * as THREE from "../../lib/three.module.min.js";
+import { VREngine } from "../../engine/vr-engine.js";
+
+// ============================================================================
+// 1. VR ENGINE INITIALIZATION
+// ============================================================================
+const vr = new VREngine({
+  id: "robot-factory",
+  title: "Robot Factory VR",
+  icon: "🤖",
+  subtitle: "Grab & twist-align 3D mech components, wire chest fusion nodes, and pull the Test Lever to watch your robot come alive!",
+  accent: "#00e5ff",
+  eyeHeight: 1.6,
+  fov: 76,
+  far: 220,
+  numHands: 2,
+  ambientPreset: "cyber",
+  instructions: [
+    ["👌 Pinch / Click", "Grab 3D parts from bins & wire chest nodes"],
+    ["🔄 Twist / Q-E / Wheel", "Rotate held part (or tap ↻ 45° Holo-Pad)"],
+    ["⚡ Align & Snap", "Match socket ring angle for welding bonus"],
+    ["🕹️ Pull Test Lever", "Launch robot movement & laser target test!"]
+  ]
+});
+
+// ============================================================================
+// 2. PROCEDURAL TEXTURES & SHARED PBR MATERIALS
+// ============================================================================
+const envMap = vr.gfx.makeEnvMap(0x3af0ff, 0x162947, 0x070a12);
+vr.scene.environment = envMap;
+vr.scene.fog = new THREE.FogExp2(0x060b16, 0.018);
+vr.scene.add(vr.gfx.skyDome(0x040914, 0x0d1e38, 0x04060c, 220, 120));
+
+function makeHazardTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d");
+  g.fillStyle = "#f7b500";
+  g.fillRect(0, 0, 128, 128);
+  g.fillStyle = "#141820";
+  for (let i = -128; i < 256; i += 32) {
+    g.beginPath();
+    g.moveTo(i, 0);
+    g.lineTo(i + 16, 0);
+    g.lineTo(i - 48, 128);
+    g.lineTo(i - 64, 128);
+    g.closePath();
+    g.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeBullseyeTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d");
+  g.fillStyle = "#0a1324";
+  g.fillRect(0, 0, 256, 256);
+  const rings = [
+    [116, "#ff3d5a"],
+    [88, "#101b30"],
+    [62, "#ffb300"],
+    [36, "#101b30"],
+    [18, "#00f5ff"]
+  ];
+  for (const [r, col] of rings) {
+    g.fillStyle = col;
+    g.beginPath();
+    g.arc(128, 128, r, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.strokeStyle = "rgba(255,255,255,0.45)";
+  g.lineWidth = 3;
+  g.beginPath();
+  g.moveTo(128, 12); g.lineTo(128, 244);
+  g.moveTo(12, 128); g.lineTo(244, 128);
+  g.stroke();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeLabelTexture(title, sub = "", borderCol = "#00e5ff", bgCol = "rgba(7,16,32,0.9)") {
+  const c = document.createElement("canvas");
+  c.width = 384;
+  c.height = 128;
+  const g = c.getContext("2d");
+  g.fillStyle = bgCol;
+  g.strokeStyle = borderCol;
+  g.lineWidth = 5;
+  g.beginPath();
+  g.roundRect(8, 8, 368, 112, 18);
+  g.fill();
+  g.stroke();
+
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillStyle = "#ffffff";
+  g.font = "900 30px 'Segoe UI', sans-serif";
+  g.fillText(title, 192, sub ? 48 : 64);
+  if (sub) {
+    g.fillStyle = borderCol;
+    g.font = "700 21px 'Segoe UI', sans-serif";
+    g.fillText(sub, 192, 88);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return { canvas: c, ctx: g, tex };
+}
+
+const hazardTex = makeHazardTexture();
+const hazardTexLong = hazardTex.clone();
+hazardTexLong.needsUpdate = true;
+hazardTexLong.repeat.set(8, 1);
+
+const bullseyeTex = makeBullseyeTexture();
+const floorGridTex = vr.gfx.gridTexture("#0b1220", "#17375a", 16, 2);
+floorGridTex.repeat.set(22, 22);
+const arenaGridTex = vr.gfx.gridTexture("#091525", "#00a8cc", 12, 2);
+arenaGridTex.repeat.set(8, 8);
+const metalNoiseTex = vr.gfx.noiseTexture("#363d4a", "#232833", 420);
+metalNoiseTex.repeat.set(4, 4);
+
+const MAT = {
+  darkSteel: new THREE.MeshStandardMaterial({ color: 0x1e2532, metalness: 0.82, roughness: 0.32, map: metalNoiseTex }),
+  midSteel: new THREE.MeshStandardMaterial({ color: 0x455266, metalness: 0.85, roughness: 0.25 }),
+  chrome: new THREE.MeshStandardMaterial({ color: 0xd9e4f0, metalness: 0.96, roughness: 0.12 }),
+  gold: new THREE.MeshStandardMaterial({ color: 0xffc845, metalness: 0.9, roughness: 0.2, emissive: 0x332100 }),
+  hazard: new THREE.MeshStandardMaterial({ map: hazardTex, metalness: 0.45, roughness: 0.42 }),
+  hazardLong: new THREE.MeshStandardMaterial({ map: hazardTexLong, metalness: 0.45, roughness: 0.42 }),
+  glass: new THREE.MeshStandardMaterial({
+    color: 0x88e8ff,
+    metalness: 0.9,
+    roughness: 0.08,
+    transparent: true,
+    opacity: 0.2,
+    depthWrite: false
+  }),
+  cyanGlow: new THREE.MeshStandardMaterial({ color: 0x00e5ff, emissive: 0x00e5ff, emissiveIntensity: 1.5, roughness: 0.2 }),
+  amberGlow: new THREE.MeshStandardMaterial({ color: 0xff9100, emissive: 0xff9100, emissiveIntensity: 1.5, roughness: 0.2 }),
+  greenGlow: new THREE.MeshStandardMaterial({ color: 0x38ef7d, emissive: 0x38ef7d, emissiveIntensity: 1.5, roughness: 0.2 }),
+  redGlow: new THREE.MeshStandardMaterial({ color: 0xff3d5a, emissive: 0xff3d5a, emissiveIntensity: 1.4, roughness: 0.2 }),
+  invisibleHit: new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.001, depthWrite: false })
+};
+
+// ============================================================================
+// 3. BLUEPRINT DEFINITIONS (5 DISTINCT ROBOTS + OVERDRIVE PRESTIGE)
+// ============================================================================
+const PART_ORDER = ["legs", "core", "couplings", "leftArm", "rightArm", "head"];
+
+const PART_META = {
+  legs: { short: "SERVO BASE", slotOffset: new THREE.Vector3(0, 0.31, 0), parent: "root" },
+  core: { short: "FUSION CORE", slotOffset: new THREE.Vector3(0, 0.24, 0.10), parent: "torso" },
+  couplings: { short: "COUPLINGS", slotOffset: new THREE.Vector3(0, 0.45, -0.07), parent: "torso" },
+  leftArm: { short: "LEFT ARM", slotOffset: new THREE.Vector3(-0.44, 0.30, 0.02), parent: "torso" },
+  rightArm: { short: "RIGHT ARM", slotOffset: new THREE.Vector3(0.44, 0.30, 0.02), parent: "torso" },
+  head: { short: "SENSOR HEAD", slotOffset: new THREE.Vector3(0, 0.58, 0.02), parent: "torso" }
+};
+
+const BLUEPRINTS = [
+  {
+    code: "BP-01",
+    name: "MK-I HELPER BOT",
+    role: "Utility Assembly Droid",
+    style: "helper",
+    locomotion: "biped",
+    primary: 0xe3eef8,
+    secondary: 0x1e88e5,
+    glow: 0x00e5ff,
+    glowHex: "#00e5ff",
+    parTime: 58,
+    toleranceDeg: 30,
+    targets: 3,
+    partNames: {
+      legs: "SERVO LEGS",
+      core: "FUSION CORE",
+      couplings: "POWER COUPLINGS",
+      leftArm: "GRIPPER ARM (L)",
+      rightArm: "WELDER LASER (R)",
+      head: "OPTICAL HEAD"
+    },
+    anglesDeg: { legs: 45, core: -90, couplings: 90, leftArm: -45, rightArm: 45, head: -45 }
+  },
+  {
+    code: "BP-02",
+    name: "MK-II SCOUT MECH",
+    role: "Agile Recon Walker",
+    style: "scout",
+    locomotion: "biped",
+    primary: 0x1f9d78,
+    secondary: 0x23303d,
+    glow: 0x38ef7d,
+    glowHex: "#38ef7d",
+    parTime: 55,
+    toleranceDeg: 28,
+    targets: 3,
+    partNames: {
+      legs: "SPRINTER LEGS",
+      core: "REACTOR CORE",
+      couplings: "FLUX COUPLINGS",
+      leftArm: "SENSOR SHIELD (L)",
+      rightArm: "PULSE CARBINE (R)",
+      head: "TACTICAL VISOR"
+    },
+    anglesDeg: { legs: -90, core: 90, couplings: -45, leftArm: 90, rightArm: -90, head: 45 }
+  },
+  {
+    code: "BP-03",
+    name: "MK-III HEAVY LOADER",
+    role: "Armored Industrial Exo-Bot",
+    style: "loader",
+    locomotion: "treads",
+    primary: 0xf5ab00,
+    secondary: 0x2b313c,
+    glow: 0xff6d00,
+    glowHex: "#ff6d00",
+    parTime: 54,
+    toleranceDeg: 26,
+    targets: 4,
+    partNames: {
+      legs: "HEAVY TREADS",
+      core: "TURBINE CORE",
+      couplings: "HV COUPLINGS",
+      leftArm: "POWER CLAW (L)",
+      rightArm: "PLASMA TORCH (R)",
+      head: "CAGE OPTICS"
+    },
+    anglesDeg: { legs: 90, core: -135, couplings: 45, leftArm: -90, rightArm: 135, head: -90 }
+  },
+  {
+    code: "BP-04",
+    name: "MK-IV QUAD-SENTINEL",
+    role: "Aerial Defense Drone-Mech",
+    style: "quad",
+    locomotion: "hover",
+    primary: 0x1c2d4a,
+    secondary: 0xc9d6e4,
+    glow: 0xb388ff,
+    glowHex: "#b388ff",
+    parTime: 52,
+    toleranceDeg: 25,
+    targets: 4,
+    partNames: {
+      legs: "QUAD ROTORS",
+      core: "CRYO-GYRO CORE",
+      couplings: "AERO COUPLINGS",
+      leftArm: "ROTARY POD (L)",
+      rightArm: "ROTARY POD (R)",
+      head: "HALO SENSOR"
+    },
+    anglesDeg: { legs: -135, core: 135, couplings: -90, leftArm: 135, rightArm: -135, head: 90 }
+  },
+  {
+    code: "BP-05",
+    name: "MK-V PLASMA TITAN",
+    role: "Flagship Vanguard Battle-Mech",
+    style: "titan",
+    locomotion: "biped",
+    primary: 0x9c162c,
+    secondary: 0x191f2b,
+    glow: 0x00f5ff,
+    glowHex: "#00f5ff",
+    parTime: 52,
+    toleranceDeg: 24,
+    targets: 5,
+    partNames: {
+      legs: "GOLIATH LEGS",
+      core: "SUPERNOVA CORE",
+      couplings: "HYPER PAULDRONS",
+      leftArm: "RAIL CANNON (L)",
+      rightArm: "SOLARIS LANCE (R)",
+      head: "CROWN OPTICS"
+    },
+    anglesDeg: { legs: 135, core: -90, couplings: 135, leftArm: -135, rightArm: 90, head: 180 }
+  }
+];
+
+// ============================================================================
+// 4. LIGHTING & HIGH-TECH ROBOTICS ASSEMBLY BAY ARCHITECTURE
+// ============================================================================
+const hemiLight = new THREE.HemisphereLight(0x9be7ff, 0x1a2236, 0.9);
+vr.scene.add(hemiLight);
+
+const keyLight = new THREE.DirectionalLight(0xffffff, 1.45);
+keyLight.position.set(3.5, 8.5, 4.0);
+vr.scene.add(keyLight);
+
+const pedestalLight = new THREE.PointLight(0x00e5ff, 2.2, 9);
+pedestalLight.position.set(0, 2.5, -1.5);
+vr.scene.add(pedestalLight);
+
+const leverWarmLight = new THREE.PointLight(0xffaa33, 1.5, 7);
+leverWarmLight.position.set(1.6, 2.0, -1.1);
+vr.scene.add(leverWarmLight);
+
+const arenaLight = new THREE.PointLight(0x38ef7d, 2.0, 14);
+arenaLight.position.set(0, 3.6, -5.2);
+vr.scene.add(arenaLight);
+
+const weldFlashLight = new THREE.PointLight(0xffdd66, 0, 5.5);
+weldFlashLight.position.set(0, 1.4, -1.6);
+vr.scene.add(weldFlashLight);
+
+const PEDESTAL_POS = new THREE.Vector3(0, 0, -1.88);
+const PEDESTAL_TOP_Y = 0.48;
+const ARENA_STAGE_POS = new THREE.Vector3(0, 0.08, -4.85);
+
+const factoryGroup = new THREE.Group();
+vr.scene.add(factoryGroup);
+
+// Main Factory Floor & Workstation Deck
+const floorMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(36, 36),
+  new THREE.MeshStandardMaterial({
+    map: floorGridTex,
+    metalness: 0.72,
+    roughness: 0.28
+  })
+);
+floorMesh.rotation.x = -Math.PI / 2;
+factoryGroup.add(floorMesh);
+
+// Player workstation platform ring
+const playerDeck = new THREE.Mesh(
+  new THREE.CylinderGeometry(1.18, 1.28, 0.04, 32),
+  MAT.darkSteel
+);
+playerDeck.position.set(0, 0.02, 0);
+factoryGroup.add(playerDeck);
+
+const playerDeckRim = new THREE.Mesh(
+  new THREE.TorusGeometry(1.22, 0.022, 10, 48),
+  MAT.cyanGlow
+);
+playerDeckRim.rotation.x = Math.PI / 2;
+playerDeckRim.position.set(0, 0.04, 0);
+factoryGroup.add(playerDeckRim);
+
+// Glowing floor power conduits leading from bins -> pedestal -> test arena
+for (const xOff of [-0.55, 0, 0.55]) {
+  const strip = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.05, 5.6),
+    new THREE.MeshBasicMaterial({ color: xOff === 0 ? 0x38ef7d : 0x00e5ff, transparent: true, opacity: 0.55 })
+  );
+  strip.rotation.x = -Math.PI / 2;
+  strip.position.set(xOff, 0.008, -3.2);
+  factoryGroup.add(strip);
+}
+
+// Structural Steel Columns, Ceiling Trusses & Skylight Strips
+for (let z = 3; z >= -12; z -= 3.75) {
+  for (const side of [-1, 1]) {
+    const col = new THREE.Mesh(new THREE.BoxGeometry(0.45, 7.4, 0.45), MAT.darkSteel);
+    col.position.set(side * 6.2, 3.7, z);
+    factoryGroup.add(col);
+
+    const accentStrip = new THREE.Mesh(
+      new THREE.BoxGeometry(0.05, 5.4, 0.08),
+      z < -2 ? MAT.greenGlow : MAT.cyanGlow
+    );
+    accentStrip.position.set(side * 5.95, 3.3, z);
+    factoryGroup.add(accentStrip);
+  }
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(12.8, 0.34, 0.32), MAT.midSteel);
+  beam.position.set(0, 7.25, z);
+  factoryGroup.add(beam);
+
+  const lightFixture = new THREE.Mesh(
+    new THREE.BoxGeometry(3.4, 0.07, 0.18),
+    new THREE.MeshBasicMaterial({ color: 0xd6f7ff })
+  );
+  lightFixture.position.set(0, 7.05, z);
+  factoryGroup.add(lightFixture);
+}
+
+// Crane Rails along X = +-5.6
+for (const side of [-1, 1]) {
+  const rail = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.28, 18), MAT.hazardLong);
+  rail.position.set(side * 5.6, 6.25, -4.5);
+  factoryGroup.add(rail);
+}
+
+// Background Decorative Drone/Chassis Pods on Factory Side Walls
+for (let i = 0; i < 4; i++) {
+  for (const side of [-1, 1]) {
+    const pod = new THREE.Group();
+    pod.position.set(side * 5.3, 1.4, 1.5 - i * 2.8);
+    const frame = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.48, 2.2, 12, 1, true), MAT.glass);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.56, 0.18, 12), MAT.darkSteel);
+    base.position.y = -1.1;
+    const cap = base.clone();
+    cap.position.y = 1.1;
+    const dummyTorso = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.42, 6, 10), MAT.midSteel);
+    const dummyEye = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.22), MAT.cyanGlow);
+    dummyEye.position.y = 0.35;
+    pod.add(frame, base, cap, dummyTorso, dummyEye);
+    factoryGroup.add(pod);
+  }
+}
+
+// ============================================================================
+// 5. MOVING OVERHEAD GANTRY CRANES (2 ANIMATED BRIDGE CRANES)
+// ============================================================================
+function createGantryCrane(zBase, carryPod = false) {
+  const crane = new THREE.Group();
+  crane.position.set(0, 6.35, zBase);
+
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(11.3, 0.32, 0.44), MAT.hazardLong);
+  crane.add(bridge);
+
+  const trolley = new THREE.Group();
+  const car = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.42, 0.72), MAT.darkSteel);
+  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.18, 10), MAT.amberGlow);
+  beacon.position.y = 0.28;
+  trolley.add(car, beacon);
+
+  const cableL = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.65, 6), MAT.chrome);
+  cableL.position.set(-0.22, -0.95, 0);
+  const cableR = cableL.clone();
+  cableR.position.x = 0.22;
+  trolley.add(cableL, cableR);
+
+  const hookGroup = new THREE.Group();
+  hookGroup.position.y = -1.8;
+  const spreader = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.14, 0.32), MAT.hazard);
+  const clawL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.34, 0.12), MAT.chrome);
+  clawL.position.set(-0.26, -0.2, 0);
+  const clawR = clawL.clone();
+  clawR.position.x = 0.26;
+  hookGroup.add(spreader, clawL, clawR);
+
+  if (carryPod) {
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.56, 0.56), MAT.midSteel);
+    crate.position.y = -0.5;
+    const coreBand = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.1, 0.6), MAT.cyanGlow);
+    coreBand.position.y = -0.5;
+    hookGroup.add(crate, coreBand);
+  }
+
+  trolley.add(hookGroup);
+  crane.add(trolley);
+  factoryGroup.add(crane);
+  return { crane, trolley, hookGroup, beacon, zBase };
+}
+
+const craneFront = createGantryCrane(-2.0, false);
+const craneRear = createGantryCrane(-6.6, true);
+
+// ============================================================================
+// 6. CENTRAL ROTATING ASSEMBLY PEDESTAL & SAFETY GLASS PARTITION + TEST ARENA
+// ============================================================================
+const pedestalGroup = new THREE.Group();
+pedestalGroup.position.copy(PEDESTAL_POS);
+factoryGroup.add(pedestalGroup);
+
+// Tiered base + hazard collar + rotating turntable
+const pedBase = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 1.14, 0.22, 32), MAT.darkSteel);
+pedBase.position.y = 0.11;
+const pedHazard = new THREE.Mesh(new THREE.CylinderGeometry(0.90, 0.96, 0.14, 32), MAT.hazardLong);
+pedHazard.position.y = 0.29;
+pedestalGroup.add(pedBase, pedHazard);
+
+const turntable = new THREE.Group();
+turntable.position.y = 0.36;
+pedestalGroup.add(turntable);
+
+const tableDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.86, 0.12, 32), MAT.midSteel);
+tableDisc.position.y = 0.06;
+const tableGlowRing = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.022, 10, 48), MAT.cyanGlow);
+tableGlowRing.rotation.x = Math.PI / 2;
+tableGlowRing.position.y = 0.125;
+turntable.add(tableDisc, tableGlowRing);
+
+// 4 articulated hydraulic clamps around pedestal
+const pedClamps = [];
+for (let i = 0; i < 4; i++) {
+  const a = (i * Math.PI) / 2 + Math.PI / 4;
+  const clampPivot = new THREE.Group();
+  clampPivot.position.set(Math.cos(a) * 0.78, 0.1, Math.sin(a) * 0.78);
+  clampPivot.rotation.y = -a + Math.PI / 2;
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.28, 0.16), MAT.hazard);
+  arm.position.set(0, 0.12, -0.06);
+  arm.rotation.x = 0.32;
+  const tip = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, 0.12), MAT.cyanGlow);
+  tip.position.set(0, 0.26, -0.12);
+  clampPivot.add(arm, tip);
+  turntable.add(clampPivot);
+  pedClamps.push(clampPivot);
+}
+
+// Rear Magnetic Spine Jig (supports floating skeleton chassis during assembly, folds back on test!)
+const spineJigPivot = new THREE.Group();
+spineJigPivot.position.set(0, 0.12, -0.52);
+turntable.add(spineJigPivot);
+
+const jigPost = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.22, 0.12), MAT.darkSteel);
+jigPost.position.y = 0.61;
+const jigYoke = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.09, 0.32), MAT.midSteel);
+jigYoke.position.set(0, 0.88, 0.18);
+const jigLaser = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.015, 0.015, 0.26, 8),
+  new THREE.MeshBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.7 })
+);
+jigLaser.rotation.x = Math.PI / 2;
+jigLaser.position.set(0, 0.88, 0.36);
+spineJigPivot.add(jigPost, jigYoke, jigLaser);
+
+// Safety Glass Blast Partition & Railing between Assembly Bay and Test Arena (z = -2.88)
+const partitionGroup = new THREE.Group();
+partitionGroup.position.set(0, 0, -2.88);
+factoryGroup.add(partitionGroup);
+
+for (const side of [-1, 1]) {
+  // Side fixed safety glass wings + hazard railings
+  const wingGlass = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.7, 0.05), MAT.glass);
+  wingGlass.position.set(side * 3.1, 1.45, 0);
+  const railTop = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.09, 0.12), MAT.hazardLong);
+  railTop.position.set(side * 3.1, 1.05, 0.06);
+  const railBot = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.18, 0.16), MAT.darkSteel);
+  railBot.position.set(side * 3.1, 0.09, 0);
+  const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.9, 0.18), MAT.midSteel);
+  pillar.position.set(side * 1.18, 1.45, 0);
+  partitionGroup.add(wingGlass, railTop, railBot, pillar);
+}
+const gateHeader = new THREE.Mesh(new THREE.BoxGeometry(2.56, 0.22, 0.22), MAT.hazardLong);
+gateHeader.position.set(0, 2.84, 0);
+partitionGroup.add(gateHeader);
+
+// Sliding Central Safety Glass Blast Doors (open during robot test!)
+const blastDoorL = new THREE.Group();
+const blastDoorR = new THREE.Group();
+for (const [door, dir] of [[blastDoorL, -1], [blastDoorR, 1]]) {
+  const pane = new THREE.Mesh(new THREE.BoxGeometry(1.12, 2.68, 0.04), MAT.glass);
+  pane.position.set(dir * 0.56, 1.36, 0);
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.08, 0.07), MAT.hazard);
+  bar.position.set(dir * 0.56, 1.05, 0);
+  const edge = new THREE.Mesh(new THREE.BoxGeometry(0.03, 2.68, 0.06), MAT.cyanGlow);
+  edge.position.set(dir * 0.02, 1.36, 0);
+  door.add(pane, bar, edge);
+  partitionGroup.add(door);
+}
+
+// Retractable Transfer Ramp from Pedestal to Test Arena Stage
+const transferRamp = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.06, 1.75), MAT.midSteel);
+transferRamp.position.set(0, 0.26, -2.72);
+transferRamp.rotation.x = 0.23;
+const rampStripL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.08, 1.75), MAT.greenGlow);
+rampStripL.position.x = -0.43;
+const rampStripR = rampStripL.clone();
+rampStripR.position.x = 0.43;
+transferRamp.add(rampStripL, rampStripR);
+factoryGroup.add(transferRamp);
+
+// Test Arena Stage Deck (z = -4.85)
+const arenaGroup = new THREE.Group();
+arenaGroup.position.copy(ARENA_STAGE_POS);
+factoryGroup.add(arenaGroup);
+
+const arenaDeck = new THREE.Mesh(
+  new THREE.CylinderGeometry(2.9, 3.1, 0.16, 8),
+  new THREE.MeshStandardMaterial({ map: arenaGridTex, metalness: 0.68, roughness: 0.26 })
+);
+arenaDeck.position.y = -0.04;
+const arenaRim = new THREE.Mesh(new THREE.TorusGeometry(2.92, 0.045, 8, 48), MAT.greenGlow);
+arenaRim.rotation.x = Math.PI / 2;
+arenaRim.position.y = 0.04;
+const arenaInnerRing = new THREE.Mesh(new THREE.RingGeometry(0.85, 0.96, 36), new THREE.MeshBasicMaterial({ color: 0x00e5ff, side: THREE.DoubleSide }));
+arenaInnerRing.rotation.x = -Math.PI / 2;
+arenaInnerRing.position.y = 0.045;
+arenaGroup.add(arenaDeck, arenaRim, arenaInnerRing);
+
+// 5 Pop-Up Factory Bullseye Targets around the Test Arena perimeter
+const TARGET_COORDS = [
+  new THREE.Vector3(-2.15, 0.08, -5.55),
+  new THREE.Vector3(-1.12, 0.08, -6.22),
+  new THREE.Vector3(0.0, 0.08, -6.46),
+  new THREE.Vector3(1.12, 0.08, -6.22),
+  new THREE.Vector3(2.15, 0.08, -5.55)
+];
+
+const popupTargets = TARGET_COORDS.map((pos) => {
+  const root = new THREE.Group();
+  root.position.copy(pos);
+  root.lookAt(0, 0.08, -4.85);
+
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.1, 0.34), MAT.hazard);
+  base.position.y = 0.05;
+  root.add(base);
+
+  const hinge = new THREE.Group();
+  hinge.position.y = 0.1;
+  hinge.rotation.x = -Math.PI / 2; // folded flat when inactive
+
+  const post = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.85, 0.06), MAT.midSteel);
+  post.position.y = 0.42;
+
+  const disc = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.38, 0.38, 0.06, 24),
+    new THREE.MeshStandardMaterial({ map: bullseyeTex, roughness: 0.3, metalness: 0.25, emissive: 0x112233 })
+  );
+  disc.rotation.x = Math.PI / 2;
+  disc.position.set(0, 0.95, 0.03);
+
+  const halo = new THREE.Mesh(
+    new THREE.TorusGeometry(0.4, 0.022, 8, 28),
+    new THREE.MeshBasicMaterial({ color: 0xff3d5a })
+  );
+  halo.position.set(0, 0.95, 0.04);
+
+  hinge.add(post, disc, halo);
+  root.add(hinge);
+  factoryGroup.add(root);
+
+  return {
+    root,
+    hinge,
+    disc,
+    halo,
+    active: false,
+    hit: false,
+    targetAngle: -Math.PI / 2,
+    curAngle: -Math.PI / 2,
+    hitWorldPos: new THREE.Vector3()
+  };
+});
+
+// ============================================================================
+// 7. HOLOGRAPHIC BLUEPRINT DISPLAY SCREEN & TELEMETRY BOARD
+// ============================================================================
+const bpCanvas = document.createElement("canvas");
+bpCanvas.width = 512;
+bpCanvas.height = 420;
+const bpCtx = bpCanvas.getContext("2d");
+const bpTex = new THREE.CanvasTexture(bpCanvas);
+bpTex.colorSpace = THREE.SRGBColorSpace;
+
+const bpScreenGroup = new THREE.Group();
+bpScreenGroup.position.set(-2.05, 1.56, -2.12);
+bpScreenGroup.lookAt(0, 1.52, 0);
+factoryGroup.add(bpScreenGroup);
+
+const bpFrame = new THREE.Mesh(new THREE.BoxGeometry(1.26, 1.05, 0.05), MAT.darkSteel);
+bpFrame.position.z = -0.03;
+const bpPlane = new THREE.Mesh(
+  new THREE.PlaneGeometry(1.18, 0.97),
+  new THREE.MeshBasicMaterial({ map: bpTex, transparent: true })
+);
+const bpRim = new THREE.Mesh(
+  new THREE.BoxGeometry(1.28, 1.07, 0.02),
+  new THREE.MeshBasicMaterial({ color: 0x00e5ff, wireframe: true, transparent: true, opacity: 0.45 })
+);
+bpScreenGroup.add(bpFrame, bpPlane, bpRim);
+
+function updateBlueprintScreen() {
+  const bp = currentBP();
+  const g = bpCtx;
+  g.clearRect(0, 0, 512, 420);
+
+  // Translucent cyber blueprint background + grid
+  g.fillStyle = "rgba(5, 16, 34, 0.92)";
+  g.strokeStyle = bp.glowHex;
+  g.lineWidth = 4;
+  g.beginPath();
+  g.roundRect(6, 6, 500, 408, 18);
+  g.fill();
+  g.stroke();
+
+  g.strokeStyle = "rgba(0, 229, 255, 0.11)";
+  g.lineWidth = 1;
+  for (let x = 32; x < 500; x += 28) { g.beginPath(); g.moveTo(x, 12); g.lineTo(x, 408); g.stroke(); }
+  for (let y = 32; y < 408; y += 28) { g.beginPath(); g.moveTo(12, y); g.lineTo(500, y); g.stroke(); }
+
+  // Header
+  g.fillStyle = bp.glowHex;
+  g.font = "900 22px 'Segoe UI', sans-serif";
+  g.textAlign = "left";
+  g.fillText(`ORDER ${roundNum}: ${bp.name}`, 24, 38);
+
+  g.fillStyle = "#9ec6e6";
+  g.font = "600 16px 'Segoe UI', sans-serif";
+  g.fillText(`${bp.role}  •  BEST: ${Math.round(vr.getBest())}`, 24, 62);
+
+  g.strokeStyle = "rgba(0,229,255,0.35)";
+  g.lineWidth = 2;
+  g.beginPath();
+  g.moveTo(22, 74);
+  g.lineTo(490, 74);
+  g.stroke();
+
+  // Left side: Wireframe Schematic Silhouette of the 6 modules
+  const cx = 112, cy = 225;
+  const drawModuleBox = (id, x, y, w, h, round = 6) => {
+    const done = installedParts.has(id);
+    const held = carriedPart && carriedPart.partId === id;
+    g.fillStyle = done ? "rgba(56,239,125,0.30)" : held ? "rgba(255,202,40,0.32)" : "rgba(0,229,255,0.08)";
+    g.strokeStyle = done ? "#38ef7d" : held ? "#ffd54f" : "#00b8d4";
+    g.lineWidth = held ? 3 : 2;
+    g.beginPath();
+    g.roundRect(x - w / 2, y - h / 2, w, h, round);
+    g.fill();
+    g.stroke();
+  };
+
+  drawModuleBox("head", cx, cy - 96, 46, 34, 10);
+  drawModuleBox("couplings", cx, cy - 54, 86, 20, 6);
+  drawModuleBox("core", cx, cy - 12, 64, 58, 10);
+  drawModuleBox("leftArm", cx - 58, cy - 10, 32, 72, 8);
+  drawModuleBox("rightArm", cx + 58, cy - 10, 32, 72, 8);
+  drawModuleBox("legs", cx, cy + 68, 76, 78, 8);
+
+  // Chest wire indicators on schematic
+  g.strokeStyle = wiresDone.cyan ? "#00e5ff" : "rgba(0,229,255,0.28)";
+  g.lineWidth = 3;
+  g.beginPath(); g.moveTo(cx - 22, cy - 24); g.lineTo(cx + 16, cy - 18); g.stroke();
+  g.strokeStyle = wiresDone.amber ? "#ff9100" : "rgba(255,145,0,0.28)";
+  g.beginPath(); g.moveTo(cx + 22, cy + 4); g.lineTo(cx - 16, cy + 8); g.stroke();
+
+  // Right side: Component Checklist + Wiring + Lever Status
+  let y = 104;
+  for (const pid of PART_ORDER) {
+    const done = installedParts.has(pid);
+    const held = carriedPart && carriedPart.partId === pid;
+    g.fillStyle = done ? "#38ef7d" : held ? "#ffd54f" : "#d8eeff";
+    g.font = done || held ? "800 18px 'Segoe UI', sans-serif" : "600 18px 'Segoe UI', sans-serif";
+    const icon = done ? "✓" : held ? "▶" : "○";
+    const deg = bp.anglesDeg[pid];
+    g.fillText(`${icon} ${bp.partNames[pid]}`, 214, y);
+    g.textAlign = "right";
+    g.fillStyle = done ? "#38ef7d" : "#7fb6d9";
+    g.font = "700 15px 'Segoe UI', monospace";
+    g.fillText(done ? "LOCKED" : `${deg > 0 ? "+" : ""}${deg}°`, 488, y);
+    g.textAlign = "left";
+    y += 34;
+  }
+
+  // Wiring & Test status rows
+  y += 8;
+  const wireCount = (wiresDone.cyan ? 1 : 0) + (wiresDone.amber ? 1 : 0);
+  g.fillStyle = wireCount === 2 ? "#38ef7d" : installedParts.size === 6 ? "#ffd54f" : "#89a8c4";
+  g.font = "800 18px 'Segoe UI', sans-serif";
+  g.fillText(`${wireCount === 2 ? "✓" : "⚡"} CORE WIRING: ${wireCount}/2 NODES`, 214, y);
+
+  y += 32;
+  g.fillStyle = gamePhase === "testing" ? "#38ef7d" : wireCount === 2 ? "#ffca28" : "#89a8c4";
+  g.fillText(
+    gamePhase === "testing"
+      ? "▶ SYSTEMS TEST ACTIVE!"
+      : wireCount === 2
+      ? "▶ PULL TEST LEVER!"
+      : "○ PULL TEST LEVER",
+    214,
+    y
+  );
+
+  // Footer Score
+  g.fillStyle = "rgba(0, 229, 255, 0.14)";
+  g.beginPath();
+  g.roundRect(18, 366, 476, 36, 10);
+  g.fill();
+  g.fillStyle = "#ffffff";
+  g.font = "800 18px 'Segoe UI', sans-serif";
+  g.textAlign = "center";
+  g.fillText(`SCORE: ${score}   •   PRECISION WELDS: ${precisionCount}/6`, 256, 390);
+
+  bpTex.needsUpdate = true;
+}
+
+// ============================================================================
+// 8. PROCEDURAL 3D ROBOT & COMPONENT MESH BUILDERS
+// ============================================================================
+function makePartMaterials(bp, isGhost = false, ghostColor = null) {
+  if (isGhost) {
+    const col = ghostColor || bp.glow;
+    const holo = new THREE.MeshBasicMaterial({
+      color: col,
+      transparent: true,
+      opacity: 0.24,
+      wireframe: false,
+      depthWrite: false
+    });
+    const wire = new THREE.MeshBasicMaterial({
+      color: col,
+      transparent: true,
+      opacity: 0.62,
+      wireframe: true,
+      depthWrite: false
+    });
+    return { pri: holo, sec: wire, glow: wire, chrome: holo, dark: holo };
+  }
+  return {
+    pri: new THREE.MeshStandardMaterial({ color: bp.primary, metalness: 0.68, roughness: 0.26 }),
+    sec: new THREE.MeshStandardMaterial({ color: bp.secondary, metalness: 0.78, roughness: 0.3 }),
+    glow: new THREE.MeshStandardMaterial({ color: bp.glow, emissive: bp.glow, emissiveIntensity: 1.6, roughness: 0.18 }),
+    chrome: MAT.chrome,
+    dark: MAT.darkSteel
+  };
+}
+
+// Builds the internal Chassis Spine Frame always mounted on the robot root
+function buildChassisSpine(bp) {
+  const g = new THREE.Group();
+  const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.12, 0.24), MAT.darkSteel);
+  pelvis.position.y = 0.58;
+  const spine = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.08, 0.52, 10), MAT.chrome);
+  spine.position.y = 0.86;
+  const ribCage = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.34, 0.26), MAT.midSteel);
+  ribCage.position.y = 0.90;
+  const shoulderBar = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.86, 10), MAT.darkSteel);
+  shoulderBar.rotation.z = Math.PI / 2;
+  shoulderBar.position.y = 0.94;
+  const neckMount = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.12, 12), MAT.chrome);
+  neckMount.position.y = 1.13;
+  g.add(pelvis, spine, ribCage, shoulderBar, neckMount);
+  return g;
+}
+
+// Builds each of the 6 modular 3D components with animated sub-parts & alignment key fin!
+function buildComponentMesh(bp, partId, isGhost = false, showAlignKey = isGhost) {
+  const m = makePartMaterials(bp, isGhost);
+  const root = new THREE.Group();
+  const anim = { leftLeg: null, rightLeg: null, rotors: [], wheels: [], muzzle: null, coreRings: [] };
+
+  // Glowing Bayonet Alignment Arrow on ghost sockets & held parts so twist angle is crystal-clear
+  if (showAlignKey) {
+    const keyGroup = new THREE.Group();
+    const keyStem = new THREE.Mesh(
+      new THREE.BoxGeometry(0.022, 0.14, 0.022),
+      isGhost
+        ? new THREE.MeshBasicMaterial({ color: 0xffea00, transparent: true, opacity: 0.75 })
+        : MAT.gold
+    );
+    keyStem.position.set(0, 0.16, 0.16);
+    const keyPin = new THREE.Mesh(
+      new THREE.ConeGeometry(0.04, 0.09, 6),
+      isGhost
+        ? new THREE.MeshBasicMaterial({ color: 0xffea00, transparent: true, opacity: 0.9 })
+        : MAT.gold
+    );
+    keyPin.position.set(0, 0.25, 0.16);
+    keyGroup.add(keyStem, keyPin);
+    root.add(keyGroup);
+  }
+
+  if (partId === "legs") {
+    if (bp.style === "loader") {
+      // Heavy Caterpillar Dual Treads
+      const axle = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.12, 0.26), m.sec);
+      axle.position.y = 0.22;
+      root.add(axle);
+      for (const s of [-1, 1]) {
+        const track = new THREE.Group();
+        track.position.set(s * 0.27, 0, 0);
+        const housing = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.24, 0.56), m.dark);
+        housing.position.y = -0.14;
+        const armor = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.14, 0.48), m.pri);
+        armor.position.y = -0.06;
+        track.add(housing, armor);
+        for (let w = -1; w <= 1; w++) {
+          const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.2, 12), m.chrome);
+          wheel.rotation.z = Math.PI / 2;
+          wheel.position.set(0, -0.18, w * 0.17);
+          track.add(wheel);
+          anim.wheels.push(wheel);
+        }
+        root.add(track);
+      }
+    } else if (bp.style === "quad") {
+      // Quad-Rotor Hover Struts + 4 Spinning Ducted Fans
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.18, 12), m.pri);
+      hub.position.y = 0.16;
+      root.add(hub);
+      const offsets = [[-0.32, 0.24], [0.32, 0.24], [-0.32, -0.24], [0.32, -0.24]];
+      for (const [ox, oz] of offsets) {
+        const strut = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.05, 0.07), m.sec);
+        strut.position.set(ox * 0.55, 0.08, oz * 0.55);
+        strut.rotation.y = Math.atan2(-oz, ox);
+        const duct = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.026, 8, 20), m.pri);
+        duct.rotation.x = Math.PI / 2;
+        duct.position.set(ox, 0.05, oz);
+        const rotor = new THREE.Group();
+        rotor.position.set(ox, 0.05, oz);
+        const b1 = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.012, 0.035), m.glow);
+        const b2 = b1.clone();
+        b2.rotation.y = Math.PI / 2;
+        rotor.add(b1, b2);
+        anim.rotors.push(rotor);
+
+        const skid = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.28, 6), m.chrome);
+        skid.position.set(ox * 0.85, -0.14, oz * 0.85);
+        root.add(strut, duct, rotor, skid);
+      }
+    } else {
+      // Articulated Bipedal Servo Legs (Helper / Scout / Titan)
+      const hipBar = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, 0.18), m.sec);
+      hipBar.position.y = 0.26;
+      root.add(hipBar);
+      const thick = bp.style === "titan" ? 1.24 : bp.style === "scout" ? 0.92 : 1.0;
+      for (const s of [-1, 1]) {
+        const legPivot = new THREE.Group();
+        legPivot.position.set(s * 0.17, 0.24, 0);
+
+        const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.13 * thick, 0.26, 0.15 * thick), m.pri);
+        thigh.position.y = -0.13;
+        const knee = new THREE.Mesh(new THREE.SphereGeometry(0.075 * thick, 10, 8), m.glow);
+        knee.position.y = -0.26;
+        const shin = new THREE.Mesh(new THREE.BoxGeometry(0.14 * thick, 0.26, 0.16 * thick), m.sec);
+        shin.position.set(0, -0.39, bp.style === "scout" ? -0.03 : 0);
+        const foot = new THREE.Mesh(new THREE.BoxGeometry(0.17 * thick, 0.07, 0.26 * thick), m.pri);
+        foot.position.set(0, -0.52, 0.04);
+
+        legPivot.add(thigh, knee, shin, foot);
+        root.add(legPivot);
+        if (s < 0) anim.leftLeg = legPivot;
+        else anim.rightLeg = legPivot;
+      }
+    }
+  } else if (partId === "core") {
+    // Chest Armor + Glowing Fusion Core Reactor
+    const chestPlate = new THREE.Mesh(
+      new THREE.BoxGeometry(bp.style === "titan" ? 0.56 : 0.48, 0.36, 0.24),
+      m.pri
+    );
+    const bezel = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.025, 10, 24), m.chrome);
+    bezel.position.z = 0.12;
+    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 1), m.glow);
+    orb.position.z = 0.12;
+    const spinRing = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.012, 8, 20), m.chrome);
+    spinRing.position.z = 0.13;
+    anim.coreRings.push(orb, spinRing);
+
+    const ventL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.22, 0.26), m.sec);
+    ventL.position.x = -0.21;
+    const ventR = ventL.clone();
+    ventR.position.x = 0.21;
+    root.add(chestPlate, bezel, orb, spinRing, ventL, ventR);
+  } else if (partId === "couplings") {
+    // Dorsal Flux Coils & Shoulder Power Couplings
+    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.22, 0.18), m.sec);
+    root.add(pack);
+    for (const s of [-1, 1]) {
+      const pylon = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.07, 0.28, 12), m.pri);
+      pylon.position.set(s * 0.22, 0.08, 0);
+      pylon.rotation.z = -s * 0.28;
+      const coil1 = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.016, 8, 18), m.glow);
+      coil1.rotation.x = Math.PI / 2;
+      coil1.position.set(s * 0.24, 0.14, 0);
+      const coil2 = coil1.clone();
+      coil2.position.y = 0.06;
+      root.add(pylon, coil1, coil2);
+
+      if (bp.style === "titan" || bp.style === "quad") {
+        const wing = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.08, 0.04), m.pri);
+        wing.position.set(s * 0.36, 0.12, -0.04);
+        wing.rotation.z = s * 0.35;
+        root.add(wing);
+      }
+    }
+  } else if (partId === "leftArm" || partId === "rightArm") {
+    const isRight = partId === "rightArm";
+    const s = isRight ? 1 : -1;
+    const pauldron = new THREE.Mesh(
+      new THREE.SphereGeometry(bp.style === "titan" ? 0.15 : 0.12, 12, 10),
+      m.pri
+    );
+    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.05, 0.24, 10), m.sec);
+    upper.position.y = -0.14;
+    const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.24, 0.16), m.pri);
+    forearm.position.set(0, -0.30, 0.05);
+    root.add(pauldron, upper, forearm);
+
+    if (isRight || bp.style === "quad" || bp.style === "titan") {
+      // Laser / Plasma / Rotary Cannon emitter with muzzle point
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.044, 0.26, 10), m.chrome);
+      barrel.rotation.x = Math.PI / 2;
+      barrel.position.set(0, -0.34, 0.20);
+      const tip = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.013, 8, 16), m.glow);
+      tip.position.set(0, -0.34, 0.33);
+      const muzzle = new THREE.Object3D();
+      muzzle.position.set(0, -0.34, 0.36);
+      anim.muzzle = muzzle;
+      root.add(barrel, tip, muzzle);
+    } else {
+      // Articulated Industrial Pincer / Claw / Shield Manipulator
+      const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.08, 10), m.chrome);
+      wrist.rotation.x = Math.PI / 2;
+      wrist.position.set(0, -0.34, 0.15);
+      const clawA = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.09, 0.14), m.glow);
+      clawA.position.set(-0.045 * s, -0.34, 0.23);
+      const clawB = clawA.clone();
+      clawB.position.x = 0.045 * s;
+      const muzzle = new THREE.Object3D();
+      muzzle.position.set(0, -0.34, 0.28);
+      anim.muzzle = muzzle;
+      root.add(wrist, clawA, clawB, muzzle);
+    }
+  } else if (partId === "head") {
+    // Optical Sensor Head tailored to blueprint style
+    if (bp.style === "helper") {
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.15, 16, 12), m.pri);
+      const eyeL = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.05, 12), m.glow);
+      eyeL.rotation.x = Math.PI / 2;
+      eyeL.position.set(-0.055, 0.02, 0.13);
+      const eyeR = eyeL.clone();
+      eyeR.position.x = 0.055;
+      const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.14, 6), m.chrome);
+      ant.position.set(0.09, 0.17, 0);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 8), m.glow);
+      tip.position.set(0.09, 0.24, 0);
+      root.add(dome, eyeL, eyeR, ant, tip);
+    } else if (bp.style === "scout") {
+      const helm = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.20, 0.26), m.pri);
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.05), m.glow);
+      visor.position.set(0, 0.02, 0.125);
+      const finL = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.18, 0.08), m.sec);
+      finL.position.set(-0.13, 0.10, -0.03);
+      const finR = finL.clone();
+      finR.position.x = 0.13;
+      root.add(helm, visor, finL, finR);
+    } else if (bp.style === "loader") {
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.22, 0.24), m.sec);
+      const cage = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.25, 0.27), new THREE.MeshStandardMaterial({ color: bp.primary, wireframe: true }));
+      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.06, 14), m.glow);
+      lamp.rotation.x = Math.PI / 2;
+      lamp.position.set(0, 0.01, 0.12);
+      const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.07, 10), m.glow);
+      beacon.position.y = 0.15;
+      root.add(cab, cage, lamp, beacon);
+    } else if (bp.style === "quad") {
+      const pod = new THREE.Mesh(new THREE.OctahedronGeometry(0.15, 1), m.pri);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), m.glow);
+      eye.position.z = 0.12;
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.015, 8, 24), m.chrome);
+      halo.rotation.x = Math.PI / 2.3;
+      halo.position.y = 0.06;
+      root.add(pod, eye, halo);
+    } else {
+      // Mk-V Plasma Titan Crowned Head
+      const helm = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.23, 0.26), m.pri);
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.055, 0.05), m.glow);
+      visor.position.set(0, 0.02, 0.13);
+      const crestL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.04, 0.03), MAT.gold);
+      crestL.position.set(-0.08, 0.15, 0.11);
+      crestL.rotation.z = -0.42;
+      const crestR = crestL.clone();
+      crestR.position.x = 0.08;
+      crestR.rotation.z = 0.42;
+      root.add(helm, visor, crestL, crestR);
+    }
+  }
+
+  root.userData.anim = anim;
+  return root;
+}
+
+// ============================================================================
+// 9. PARTS DISPENSER RACKS (LEFT & RIGHT, 6 INTERACTIVE GLOWING BINS)
+// ============================================================================
+const BIN_LAYOUT = [
+  { partId: "legs", pos: new THREE.Vector3(-1.34, 0.92, -1.46) },
+  { partId: "core", pos: new THREE.Vector3(-1.46, 1.36, -1.36) },
+  { partId: "couplings", pos: new THREE.Vector3(-1.32, 1.78, -1.48) },
+  { partId: "leftArm", pos: new THREE.Vector3(1.34, 0.92, -1.46) },
+  { partId: "rightArm", pos: new THREE.Vector3(1.46, 1.36, -1.36) },
+  { partId: "head", pos: new THREE.Vector3(1.32, 1.78, -1.48) }
+];
+
+// Industrial Rack Frames behind left & right bins
+for (const side of [-1, 1]) {
+  const rack = new THREE.Group();
+  rack.position.set(side * 1.52, 0, -1.48);
+  rack.lookAt(0, 0, 0);
+  const postL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.18, 0.08), MAT.darkSteel);
+  postL.position.set(-0.34, 1.09, -0.14);
+  const postR = postL.clone();
+  postR.position.x = 0.34;
+  const header = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.1, 0.24), MAT.hazard);
+  header.position.set(0, 2.15, -0.06);
+  const backPanel = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.66, 1.85),
+    new THREE.MeshBasicMaterial({ color: 0x091c34, transparent: true, opacity: 0.55, side: THREE.DoubleSide })
+  );
+  backPanel.position.set(0, 1.18, -0.15);
+  rack.add(postL, postR, header, backPanel);
+  factoryGroup.add(rack);
+}
+
+const partBins = BIN_LAYOUT.map((cfg) => {
+  const group = new THREE.Group();
+  group.position.copy(cfg.pos);
+  group.lookAt(0, cfg.pos.y, 0);
+  factoryGroup.add(group);
+
+  const tray = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.27, 0.05, 20), MAT.darkSteel);
+  tray.position.y = -0.13;
+  const holoDisc = new THREE.Mesh(
+    new THREE.RingGeometry(0.15, 0.23, 24),
+    new THREE.MeshBasicMaterial({ color: 0x00e5ff, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+  );
+  holoDisc.rotation.x = -Math.PI / 2;
+  holoDisc.position.y = -0.10;
+
+  const previewHolder = new THREE.Group();
+  previewHolder.scale.setScalar(0.52);
+
+  const lbl = makeLabelTexture(PART_META[cfg.partId].short, "PINCH TO GRAB");
+  const labelMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.42, 0.14),
+    new THREE.MeshBasicMaterial({ map: lbl.tex, transparent: true })
+  );
+  labelMesh.position.set(0, -0.22, 0.13);
+
+  // Invisible raycast/gaze collider sphere so hand ray & gaze dwell hit reliably
+  const hitSphere = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), MAT.invisibleHit);
+
+  group.add(tray, holoDisc, previewHolder, labelMesh, hitSphere);
+
+  const binObj = {
+    partId: cfg.partId,
+    group,
+    holoDisc,
+    previewHolder,
+    lbl,
+    installed: false
+  };
+
+  vr.registerInteractive(group, {
+    radius: 0.38,
+    dwell: true,
+    dwellTime: 0.76,
+    onActivate: (hand) => grabPartFromBin(binObj, hand)
+  });
+
+  return binObj;
+});
+
+// ============================================================================
+// 10. FLOATING ↻ ROTATE 45° HOLO-PADS & PEDESTAL TURNTABLE BUTTON
+// ============================================================================
+function createHoloPad(pos, title, sub, accentHex, onTrigger) {
+  const group = new THREE.Group();
+  group.position.copy(pos);
+  group.lookAt(0, 1.48, 0);
+  factoryGroup.add(group);
+
+  const lbl = makeLabelTexture(title, sub, accentHex, "rgba(8,22,42,0.88)");
+  const plate = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.44, 0.16),
+    new THREE.MeshBasicMaterial({ map: lbl.tex, transparent: true })
+  );
+  const backing = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.18, 0.03), MAT.darkSteel);
+  backing.position.z = -0.02;
+  const hit = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.22, 0.14), MAT.invisibleHit);
+  group.add(backing, plate, hit);
+
+  vr.registerInteractive(group, {
+    radius: 0.32,
+    dwell: true,
+    dwellTime: 0.62,
+    onActivate: (hand) => onTrigger(hand),
+    onHover: () => { lastRotatePadHover = vr.time; }
+  });
+  return { group, plate };
+}
+
+let lastRotatePadHover = -10;
+
+const padRotCCW = createHoloPad(
+  new THREE.Vector3(-0.66, 1.02, -1.36),
+  "↶ ROTATE 45°",
+  "CCW • Q / WHEEL",
+  "#00e5ff",
+  () => rotateCarriedStep(Math.PI / 4)
+);
+
+const padRotCW = createHoloPad(
+  new THREE.Vector3(0.66, 1.02, -1.36),
+  "↻ ROTATE 45°",
+  "CW • E / WHEEL",
+  "#00e5ff",
+  () => rotateCarriedStep(-Math.PI / 4)
+);
+
+const padSpinPedestal = createHoloPad(
+  new THREE.Vector3(0, 0.62, -1.26),
+  "🔄 INSPECT 90°",
+  "SPIN TURNTABLE",
+  "#38ef7d",
+  () => {
+    if (gamePhase === "testing") return;
+    targetPedestalYaw += Math.PI / 2;
+    vr.sfx.click();
+    vr.toast("TURNTABLE ROTATED 90°", "#38ef7d", 1.0);
+  }
+);
+
+// ============================================================================
+// 11. BIG YELLOW-AND-BLACK 3D TEST ACTIVATE LEVER
+// ============================================================================
+const leverConsole = new THREE.Group();
+leverConsole.position.set(0.92, 0, -1.16);
+leverConsole.lookAt(0, 0, 0);
+factoryGroup.add(leverConsole);
+
+const consolePillar = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.88, 0.34), MAT.hazard);
+consolePillar.position.y = 0.44;
+const consoleTop = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.12, 0.42), MAT.darkSteel);
+consoleTop.position.y = 0.90;
+consoleTop.rotation.x = 0.35;
+
+const leverSlot = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 0.24), MAT.midSteel);
+leverSlot.position.set(0, 0.96, 0.02);
+leverSlot.rotation.x = 0.35;
+
+const leverBeaconMat = new THREE.MeshStandardMaterial({
+  color: 0xff5252,
+  emissive: 0xff3d5a,
+  emissiveIntensity: 1.2,
+  roughness: 0.2
+});
+const leverBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 10), leverBeaconMat);
+leverBeacon.position.set(-0.14, 0.99, -0.06);
+
+const leverPivot = new THREE.Group();
+leverPivot.position.set(0, 0.95, 0.0);
+leverPivot.rotation.x = -0.45; // Upright ready angle
+
+const leverShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.36, 10), MAT.chrome);
+leverShaft.position.y = 0.18;
+const leverGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.28, 12), MAT.hazard);
+leverGrip.rotation.z = Math.PI / 2;
+leverGrip.position.y = 0.36;
+const leverCapL = new THREE.Mesh(new THREE.SphereGeometry(0.046, 10, 8), MAT.amberGlow);
+leverCapL.position.set(-0.14, 0.36, 0);
+const leverCapR = leverCapL.clone();
+leverCapR.position.x = 0.14;
+const leverHit = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), MAT.invisibleHit);
+leverHit.position.y = 0.28;
+leverPivot.add(leverShaft, leverGrip, leverCapL, leverCapR, leverHit);
+
+const leverLbl = makeLabelTexture("🕹️ TEST LEVER", "LOCKED • BUILD FIRST", "#ffb300");
+const leverSign = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.46, 0.15),
+  new THREE.MeshBasicMaterial({ map: leverLbl.tex, transparent: true })
+);
+leverSign.position.set(0, 1.42, 0);
+
+leverConsole.add(consolePillar, consoleTop, leverSlot, leverBeacon, leverPivot, leverSign);
+
+vr.registerInteractive(leverPivot, {
+  radius: 0.44,
+  dwell: true,
+  dwellTime: 0.78,
+  onActivate: () => triggerTestLever()
+});
+
+// ============================================================================
+// 12. CHEST COLOR-CODED ENERGY NODES & PLASMA WIRING CONDUITS
+// ============================================================================
+const chestWiringGroup = new THREE.Group();
+vr.scene.add(chestWiringGroup);
+chestWiringGroup.visible = false;
+
+const WIRE_DEFS = [
+  {
+    key: "cyan",
+    name: "CYAN FLUX",
+    hex: 0x00e5ff,
+    css: "#00e5ff",
+    mat: MAT.cyanGlow,
+    srcPos: new THREE.Vector3(-0.34, 1.48, -1.52),
+    dstPos: new THREE.Vector3(0.18, 1.50, -1.50)
+  },
+  {
+    key: "amber",
+    name: "SOLAR PLASMA",
+    hex: 0xff9100,
+    css: "#ff9100",
+    mat: MAT.amberGlow,
+    srcPos: new THREE.Vector3(0.34, 1.16, -1.52),
+    dstPos: new THREE.Vector3(-0.18, 1.14, -1.50)
+  }
+];
+
+const wireNodes = [];
+const lockedWireMeshes = [];
+
+for (const wd of WIRE_DEFS) {
+  for (const role of ["src", "dst"]) {
+    const nodeGroup = new THREE.Group();
+    nodeGroup.position.copy(role === "src" ? wd.srcPos : wd.dstPos);
+
+    const socketBase = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.068, 0.04, 16), MAT.darkSteel);
+    socketBase.rotation.x = Math.PI / 2;
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.046, 14, 12), wd.mat);
+    orb.position.z = 0.025;
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.062, 0.085, 24),
+      new THREE.MeshBasicMaterial({ color: wd.hex, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+    );
+    ring.position.z = 0.03;
+    const hit = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), MAT.invisibleHit);
+
+    nodeGroup.add(socketBase, orb, ring, hit);
+    chestWiringGroup.add(nodeGroup);
+
+    const entry = { key: wd.key, role, def: wd, group: nodeGroup, ring, orb };
+    wireNodes.push(entry);
+
+    vr.registerInteractive(nodeGroup, {
+      radius: 0.24,
+      dwell: true,
+      dwellTime: 0.62,
+      onActivate: (hand) => onWireNodeActivated(entry, hand)
+    });
+  }
+}
+
+// Reusable 14-bead live plasma cable while stretching a wire
+const LIVE_BEAD_COUNT = 14;
+const liveWireGroup = new THREE.Group();
+liveWireGroup.visible = false;
+vr.scene.add(liveWireGroup);
+const liveBeadMat = new THREE.MeshBasicMaterial({ color: 0x00e5ff });
+const liveBeads = [];
+for (let i = 0; i < LIVE_BEAD_COUNT; i++) {
+  const b = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), liveBeadMat);
+  liveWireGroup.add(b);
+  liveBeads.push(b);
+}
+
+// ============================================================================
+// 13. SHIFT-COMPLETE / OVERDRIVE 3D HOLO-PEDESTAL CONSOLE
+// ============================================================================
+const victoryGroup = new THREE.Group();
+victoryGroup.position.set(0, 1.24, -1.28);
+victoryGroup.visible = false;
+vr.scene.add(victoryGroup);
+
+const vicBannerLbl = makeLabelTexture("🏆 SHIFT COMPLETE!", "ALL 5 MECHS CERTIFIED", "#ffd54f");
+const vicBanner = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.84, 0.26),
+  new THREE.MeshBasicMaterial({ map: vicBannerLbl.tex, transparent: true })
+);
+vicBanner.position.y = 0.26;
+victoryGroup.add(vicBanner);
+
+function makeVictoryBtn(xOff, title, sub, col, cb) {
+  const g = new THREE.Group();
+  g.position.set(xOff, -0.06, 0);
+  const lbl = makeLabelTexture(title, sub, col);
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.18), new THREE.MeshBasicMaterial({ map: lbl.tex, transparent: true }));
+  const hit = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.22, 0.14), MAT.invisibleHit);
+  g.add(plane, hit);
+  victoryGroup.add(g);
+  vr.registerInteractive(g, {
+    radius: 0.34,
+    dwell: true,
+    dwellTime: 0.8,
+    onActivate: () => {
+      if (!victoryGroup.visible) return;
+      cb();
+    }
+  });
+}
+
+makeVictoryBtn(-0.30, "🚀 OVERDRIVE +", "CONTINUE ROUND 6+", "#00e5ff", () => {
+  victoryGroup.visible = false;
+  startBlueprintRound(roundNum + 1);
+});
+
+makeVictoryBtn(0.30, "🔄 NEW SHIFT", "RESTART ROUND 1", "#38ef7d", () => {
+  victoryGroup.visible = false;
+  score = 0;
+  startBlueprintRound(1);
+});
+
+// ============================================================================
+// 14. ACTIVE ROBOT SKELETON, GHOST SOCKETS & ALIGNMENT DIAL RING
+// ============================================================================
+const robotRoot = new THREE.Group();
+robotRoot.position.set(PEDESTAL_POS.x, PEDESTAL_TOP_Y, PEDESTAL_POS.z);
+vr.scene.add(robotRoot);
+
+let torsoPivot = new THREE.Group();
+let chassisSpineMesh = null;
+const ghostSockets = {};
+const snappedParts = {}; // partId -> { group, settleT }
+
+// Single ultra-clear 3D Target Alignment Ring positioned on whichever socket matches carriedPart!
+const alignDial = new THREE.Group();
+alignDial.visible = false;
+vr.scene.add(alignDial);
+
+const dialOuterMat = new THREE.MeshBasicMaterial({ color: 0x00e5ff, side: THREE.DoubleSide, transparent: true, opacity: 0.85 });
+const dialOuterRing = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.275, 40), dialOuterMat);
+alignDial.add(dialOuterRing);
+
+// Target Angle Sector Arc + Gold Chevron Notch
+const dialTargetGroup = new THREE.Group();
+const targetArcMat = new THREE.MeshBasicMaterial({
+  color: 0x38ef7d,
+  side: THREE.DoubleSide,
+  transparent: true,
+  opacity: 0.55
+});
+const targetArc = new THREE.Mesh(new THREE.RingGeometry(0.21, 0.29, 20, 1, Math.PI / 2 - 0.44, 0.88), targetArcMat);
+const targetNotch = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.09, 4), new THREE.MeshBasicMaterial({ color: 0xffea00 }));
+targetNotch.position.set(0, 0.30, 0.01);
+targetNotch.rotation.z = Math.PI;
+dialTargetGroup.add(targetArc, targetNotch);
+alignDial.add(dialTargetGroup);
+
+// Current Held Part Angle Needle
+const dialNeedleGroup = new THREE.Group();
+const needleMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const needleBar = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.11, 0.015), needleMat);
+needleBar.position.set(0, 0.22, 0.015);
+const needleTip = new THREE.Mesh(new THREE.ConeGeometry(0.034, 0.07, 4), needleMat);
+needleTip.position.set(0, 0.28, 0.015);
+dialNeedleGroup.add(needleBar, needleTip);
+alignDial.add(dialNeedleGroup);
+
+// Servo-assist progress ring (fills smoothly if held steady on socket)
+const assistBarBg = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.36, 0.035),
+  new THREE.MeshBasicMaterial({ color: 0x091829, transparent: true, opacity: 0.8 })
+);
+assistBarBg.position.set(0, -0.33, 0.01);
+const assistBarFill = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.34, 0.022),
+  new THREE.MeshBasicMaterial({ color: 0x38ef7d })
+);
+assistBarFill.position.set(0, -0.33, 0.015);
+assistBarFill.scale.x = 0.001;
+alignDial.add(assistBarBg, assistBarFill);
+
+// Active Test Laser Bolts pool
+const activeLasers = [];
+
+// ============================================================================
+// 15. GAME STATE & CORE HELPERS
+// ============================================================================
+let roundNum = 1;
+let score = 0;
+let gamePhase = "assembly"; // "assembly" | "wiring" | "ready_lever" | "testing" | "victory"
+let roundStartTime = 0;
+let precisionCount = 0;
+
+const installedParts = new Set();
+const wiresDone = { cyan: false, amber: false };
+
+let carriedPart = null; // { partId, bin, group, angle, targetAngle, grabHand, grabAt, lastHandRoll, sticky, hoverTime, wasAligned }
+let activeWire = null;  // { key, startRole, startPos, def, hand }
+
+let pedestalYaw = 0;
+let targetPedestalYaw = 0;
+let leverPullAnim = 0; // 0..1
+
+const testState = {
+  t: 0,
+  shotIdx: 0,
+  nextShotAt: 3.95,
+  stepTick: 0,
+  scored: false
+};
+
+function currentBP() {
+  return BLUEPRINTS[(roundNum - 1) % BLUEPRINTS.length];
+}
+
+function wrapAngle(a) {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+// Track mouse pointer movement so gaze-dwell works identically in Stereo AND Single-Screen modes
+let lastPointerMoveAt = -10;
+window.addEventListener("pointermove", () => {
+  lastPointerMoveAt = vr.time;
+}, { passive: true });
+
+// Unbounded mouse wheel assist so scrolling never hits vr-engine's +-PI roll clamp
+window.addEventListener("wheel", (e) => {
+  if (carriedPart) {
+    carriedPart.angle = wrapAngle(carriedPart.angle - e.deltaY * 0.0032);
+  }
+}, { passive: true });
+
+function clearGroupChildren(grp) {
+  while (grp.children.length) {
+    grp.remove(grp.children[0]);
+  }
+}
+
+// ============================================================================
+// 16. ROUND INITIALIZATION & BLUEPRINT SETUP
+// ============================================================================
+function startBlueprintRound(num) {
+  roundNum = num;
+  const bp = currentBP();
+  gamePhase = "assembly";
+  roundStartTime = vr.time;
+  precisionCount = 0;
+  installedParts.clear();
+  wiresDone.cyan = false;
+  wiresDone.amber = false;
+  activeWire = null;
+  liveWireGroup.visible = false;
+  chestWiringGroup.visible = false;
+  alignDial.visible = false;
+  leverPullAnim = 0;
+  pedestalYaw = 0;
+  targetPedestalYaw = 0;
+
+  if (carriedPart) {
+    vr.scene.remove(carriedPart.group);
+    carriedPart = null;
+  }
+
+  for (const m of lockedWireMeshes) vr.scene.remove(m);
+  lockedWireMeshes.length = 0;
+
+  // Reset Pop-up targets & Blast doors
+  for (const pt of popupTargets) {
+    pt.active = false;
+    pt.hit = false;
+    pt.targetAngle = -Math.PI / 2;
+    pt.curAngle = -Math.PI / 2;
+    pt.hinge.rotation.x = -Math.PI / 2;
+    pt.halo.material.color.setHex(0xff3d5a);
+  }
+
+  // Unregister old ghost socket interactives & rebuild robot skeleton on pedestal
+  for (const pid of Object.keys(ghostSockets)) {
+    if (ghostSockets[pid]?.hitGroup) {
+      vr.unregisterInteractive(ghostSockets[pid].hitGroup);
+    }
+    delete ghostSockets[pid];
+  }
+  for (const pid of Object.keys(snappedParts)) delete snappedParts[pid];
+
+  clearGroupChildren(robotRoot);
+  robotRoot.position.set(PEDESTAL_POS.x, PEDESTAL_TOP_Y, PEDESTAL_POS.z);
+  robotRoot.rotation.set(0, 0, 0);
+
+  chassisSpineMesh = buildChassisSpine(bp);
+  robotRoot.add(chassisSpineMesh);
+
+  torsoPivot = new THREE.Group();
+  torsoPivot.position.set(0, 0.62, 0);
+  robotRoot.add(torsoPivot);
+
+  // Create translucent Ghost Sockets on the chassis
+  for (const pid of PART_ORDER) {
+    const meta = PART_META[pid];
+    const parentGrp = meta.parent === "root" ? robotRoot : torsoPivot;
+    const targetRad = THREE.MathUtils.degToRad(bp.anglesDeg[pid]);
+
+    const sockGroup = new THREE.Group();
+    sockGroup.position.copy(meta.slotOffset);
+    parentGrp.add(sockGroup);
+
+    const ghostMesh = buildComponentMesh(bp, pid, true);
+    ghostMesh.rotation.z = targetRad;
+    sockGroup.add(ghostMesh);
+
+    // Interactive hit group (enabled ONLY when player is holding this specific part!)
+    const hitGroup = new THREE.Group();
+    const hitSphere = new THREE.Mesh(new THREE.SphereGeometry(0.25, 10, 8), MAT.invisibleHit);
+    hitGroup.add(hitSphere);
+    hitGroup.visible = false;
+    sockGroup.add(hitGroup);
+
+    vr.registerInteractive(hitGroup, {
+      radius: 0.42,
+      dwell: true,
+      dwellTime: 0.85,
+      onActivate: () => {
+        if (carriedPart && carriedPart.partId === pid) {
+          const err = Math.abs(wrapAngle(carriedPart.angle - carriedPart.targetAngle));
+          const tol = THREE.MathUtils.degToRad(bp.toleranceDeg);
+          snapCarriedPart(err <= tol);
+        }
+      }
+    });
+
+    ghostSockets[pid] = {
+      partId: pid,
+      sockGroup,
+      ghostMesh,
+      hitGroup,
+      targetAngle: targetRad
+    };
+  }
+
+  // Populate 6 Glowing Parts Bins with rotating 3D previews
+  for (const bin of partBins) {
+    bin.installed = false;
+    clearGroupChildren(bin.previewHolder);
+    const preview = buildComponentMesh(bp, bin.partId, false);
+    bin.previewHolder.add(preview);
+    bin.previewHolder.visible = true;
+    bin.holoDisc.material.color.setHex(bp.glow);
+
+    const deg = bp.anglesDeg[bin.partId];
+    const updated = makeLabelTexture(
+      bp.partNames[bin.partId],
+      `TARGET ${deg > 0 ? "+" : ""}${deg}°`,
+      bp.glowHex
+    );
+    bin.group.children[3].material.map.dispose();
+    bin.group.children[3].material.map = updated.tex;
+    bin.group.children[3].material.needsUpdate = true;
+  }
+
+  updateLeverSign("🕹️ TEST LEVER", "LOCKED • BUILD FIRST", "#ffb300");
+  leverBeaconMat.color.setHex(0xff3d5a);
+  leverBeaconMat.emissive.setHex(0xff3d5a);
+
+  updateBlueprintScreen();
+  const prestigeTag = roundNum > 5 ? ` (OVERDRIVE Mk-${roundNum})` : "";
+  vr.toast(`ORDER ${roundNum}: ${bp.name}${prestigeTag}`, bp.glowHex, 2.0);
+}
+
+function updateLeverSign(title, sub, col) {
+  const next = makeLabelTexture(title, sub, col);
+  leverSign.material.map.dispose();
+  leverSign.material.map = next.tex;
+  leverSign.material.needsUpdate = true;
+}
+
+// ============================================================================
+// 17. GRABBING, ROTATING & SNAPPING 3D COMPONENTS
+// ============================================================================
+function grabPartFromBin(bin, hand) {
+  if (gamePhase !== "assembly") {
+    if (gamePhase === "wiring") vr.toast("PARTS COMPLETE! WIRE THE 2 CHEST NODES ⚡", "#00e5ff", 1.4);
+    else if (gamePhase === "ready_lever") vr.toast("PULL THE YELLOW/BLACK TEST LEVER! 🕹️", "#38ef7d", 1.4);
+    return;
+  }
+  if (bin.installed) {
+    vr.sfx.click();
+    vr.toast(`${PART_META[bin.partId].short} ALREADY WELDED ✓`, "#38ef7d", 1.1);
+    return;
+  }
+
+  // If already carrying this exact part, ignore duplicate activation
+  if (carriedPart && carriedPart.partId === bin.partId) return;
+
+  // Return previously carried part cleanly to its bin
+  if (carriedPart) {
+    carriedPart.bin.previewHolder.visible = true;
+    ghostSockets[carriedPart.partId].hitGroup.visible = false;
+    vr.scene.remove(carriedPart.group);
+    carriedPart = null;
+  }
+
+  const bp = currentBP();
+  const h = hand || vr.primaryHand;
+  const sock = ghostSockets[bin.partId];
+  bin.previewHolder.visible = false;
+
+  // Spawn held 3D component at a clear intentional offset (90° or 135°) from targetAngle
+  const startOffsets = [Math.PI / 2, -Math.PI / 2, (3 * Math.PI) / 4, -(3 * Math.PI) / 4];
+  const offset = startOffsets[(roundNum + PART_ORDER.indexOf(bin.partId)) % startOffsets.length];
+  const startAngle = wrapAngle(sock.targetAngle + offset);
+
+  const partGroup = buildComponentMesh(bp, bin.partId, false, true);
+  const binWorld = new THREE.Vector3();
+  bin.group.getWorldPosition(binWorld);
+  partGroup.position.copy(binWorld);
+  partGroup.rotation.z = startAngle;
+  vr.scene.add(partGroup);
+
+  // Enable ONLY the matching ghost socket interactive hit target & alignment ring!
+  for (const pid of PART_ORDER) {
+    ghostSockets[pid].hitGroup.visible = pid === bin.partId && !installedParts.has(pid);
+  }
+  targetPedestalYaw = 0; // Face chassis forward for clear alignment
+
+  const gazeActivated = !h.tracked && !h.action;
+  carriedPart = {
+    partId: bin.partId,
+    bin,
+    group: partGroup,
+    angle: startAngle,
+    targetAngle: sock.targetAngle,
+    grabHand: h,
+    grabAt: vr.time,
+    lastHandRoll: h.roll || 0,
+    sticky: !h.action, // Gaze-dwell starts sticky automatically
+    gazeGrabbed: gazeActivated,
+    hoverTime: 0,
+    wasAligned: false
+  };
+
+  vr.sfx.grab();
+  vr.vibrate(25);
+  updateBlueprintScreen();
+  const deg = bp.anglesDeg[bin.partId];
+  vr.toast(`GRABBED ${bp.partNames[bin.partId]} • ALIGN TO ${deg > 0 ? "+" : ""}${deg}°`, bp.glowHex, 1.5);
+}
+
+function rotateCarriedStep(deltaRad) {
+  if (!carriedPart) {
+    vr.sfx.error();
+    vr.toast("GRAB A PART FROM A BIN FIRST!", "#ffb300", 1.2);
+    return;
+  }
+  // Snap cleanly to nearest 45° increment in direction of step so 1-4 taps always hits exact target!
+  const step = Math.PI / 4;
+  const snapped = Math.round((carriedPart.angle + deltaRad) / step) * step;
+  carriedPart.angle = wrapAngle(snapped);
+  vr.sfx.click();
+  vr.vibrate(18);
+}
+
+function snapCarriedPart(isManualPrecision) {
+  if (!carriedPart) return;
+  const bp = currentBP();
+  const pid = carriedPart.partId;
+  const sock = ghostSockets[pid];
+
+  // Remove held mesh & ghost mesh, attach permanent articulated component into robot skeleton!
+  vr.scene.remove(carriedPart.group);
+  sock.hitGroup.visible = false;
+  sock.sockGroup.visible = false;
+  alignDial.visible = false;
+
+  const meta = PART_META[pid];
+  const parentGrp = meta.parent === "root" ? robotRoot : torsoPivot;
+  const mountGroup = new THREE.Group();
+  mountGroup.position.copy(meta.slotOffset);
+
+  const finalMesh = buildComponentMesh(bp, pid, false);
+  // Start at bayonet lock angle and smoothly twist into 0° upright lock!
+  finalMesh.rotation.z = sock.targetAngle;
+  mountGroup.add(finalMesh);
+  parentGrp.add(mountGroup);
+
+  snappedParts[pid] = { mountGroup, mesh: finalMesh, settle: 1.0 };
+  installedParts.add(pid);
+  carriedPart.bin.installed = true;
+
+  // Update bin badge to INSTALLED
+  const doneLbl = makeLabelTexture(bp.partNames[pid], "✓ WELDED", "#38ef7d");
+  carriedPart.bin.group.children[3].material.map.dispose();
+  carriedPart.bin.group.children[3].material.map = doneLbl.tex;
+  carriedPart.bin.group.children[3].material.needsUpdate = true;
+  carriedPart.bin.holoDisc.material.color.setHex(0x38ef7d);
+
+  // Welding sparks burst + flash light + audio
+  const sockWorld = new THREE.Vector3();
+  mountGroup.getWorldPosition(sockWorld);
+  vr.particles.emit({
+    pos: sockWorld,
+    count: 30,
+    color: isManualPrecision ? 0x38ef7d : 0xffbb33,
+    speed: 3.8,
+    spread: 1.1,
+    life: 0.72,
+    gravity: 4.2
+  });
+  vr.particles.emit({
+    pos: sockWorld,
+    count: 16,
+    color: 0xffffff,
+    speed: 2.6,
+    spread: 0.8,
+    life: 0.4,
+    gravity: 2.0
+  });
+  weldFlashLight.position.copy(sockWorld);
+  weldFlashLight.position.z += 0.25;
+  weldFlashLight.intensity = 4.5;
+
+  let pts = 100;
+  if (isManualPrecision) {
+    pts += 75;
+    precisionCount++;
+  }
+  score += pts;
+  vr.saveBest(score);
+
+  vr.sfx.powerup();
+  vr.vibrate([30, 25, 40]);
+
+  carriedPart = null;
+
+  if (installedParts.size === PART_ORDER.length) {
+    // Transition to Phase 2: Core Chest Wiring!
+    gamePhase = "wiring";
+    targetPedestalYaw = 0;
+    chestWiringGroup.visible = true;
+    for (const wn of wireNodes) {
+      wn.group.visible = true;
+      wn.orb.scale.setScalar(1);
+    }
+    vr.toast("CHASSIS ASSEMBLED! WIRE 2 CHEST ENERGY NODES ⚡", "#00e5ff", 2.2);
+  } else {
+    vr.toast(
+      isManualPrecision ? `PERFECT ALIGNMENT WELD! +${pts}` : `SERVO-ASSIST WELD! +${pts}`,
+      isManualPrecision ? "#38ef7d" : "#ffd54f",
+      1.3
+    );
+  }
+
+  updateBlueprintScreen();
+}
+
+// ============================================================================
+// 18. CHEST ENERGY WIRING MECHANICS
+// ============================================================================
+function onWireNodeActivated(nodeEntry, hand) {
+  if (gamePhase !== "wiring") return;
+  if (wiresDone[nodeEntry.key]) {
+    vr.sfx.click();
+    return;
+  }
+
+  // If already holding the opposite terminal of the SAME color -> complete connection!
+  if (activeWire && activeWire.key === nodeEntry.key && activeWire.startRole !== nodeEntry.role) {
+    completeWireConnection(nodeEntry.def);
+    return;
+  }
+
+  // Start stretching glowing plasma conduit from this terminal
+  const startPos = new THREE.Vector3();
+  nodeEntry.group.getWorldPosition(startPos);
+  activeWire = {
+    key: nodeEntry.key,
+    startRole: nodeEntry.role,
+    startPos,
+    def: nodeEntry.def,
+    hand: hand || vr.primaryHand,
+    gazeGrabbed: !(hand || vr.primaryHand).tracked && !(hand || vr.primaryHand).action,
+    grabAt: vr.time
+  };
+  liveBeadMat.color.setHex(nodeEntry.def.hex);
+  liveWireGroup.visible = true;
+  vr.sfx.grab();
+  vr.sfx.bubble();
+  vr.vibrate(22);
+  vr.toast(`CONNECT ${nodeEntry.def.name} CABLE TO MATCHING NODE ⚡`, nodeEntry.def.css, 1.4);
+}
+
+function completeWireConnection(def) {
+  if (wiresDone[def.key]) return;
+  wiresDone[def.key] = true;
+  activeWire = null;
+  liveWireGroup.visible = false;
+
+  // Build permanent curved glowing 3D energy conduit across the robot's chest
+  const mid = def.srcPos.clone().add(def.dstPos).multiplyScalar(0.5);
+  mid.z += 0.11;
+  mid.y += def.key === "cyan" ? 0.05 : -0.05;
+  const curve = new THREE.QuadraticBezierCurve3(def.srcPos.clone(), mid, def.dstPos.clone());
+  const tubeGeo = new THREE.TubeGeometry(curve, 18, 0.02, 8, false);
+  const tubeMesh = new THREE.Mesh(tubeGeo, def.mat);
+  vr.scene.add(tubeMesh);
+  lockedWireMeshes.push(tubeMesh);
+
+  vr.particles.emit({
+    pos: def.dstPos,
+    count: 26,
+    color: def.hex,
+    speed: 3.4,
+    spread: 1.0,
+    life: 0.6,
+    gravity: 2.2
+  });
+  weldFlashLight.position.copy(mid);
+  weldFlashLight.intensity = 4.0;
+
+  score += 125;
+  vr.saveBest(score);
+  vr.sfx.lightning();
+  vr.vibrate([25, 20, 35]);
+
+  if (wiresDone.cyan && wiresDone.amber) {
+    gamePhase = "ready_lever";
+    vr.sfx.shield();
+    setTimeout(() => vr.sfx.powerup(), 160);
+    leverBeaconMat.color.setHex(0x38ef7d);
+    leverBeaconMat.emissive.setHex(0x38ef7d);
+    updateLeverSign("🕹️ PULL TEST LEVER!", "CORE ONLINE • LAUNCH TEST", "#38ef7d");
+    vr.toast("FUSION CORE IGNITED! PULL TEST ACTIVATE LEVER! 🕹️", "#38ef7d", 2.4);
+  } else {
+    vr.toast(`${def.name} LINKED! +125 • WIRE SECOND NODE`, def.css, 1.5);
+  }
+  updateBlueprintScreen();
+}
+
+// ============================================================================
+// 19. PULLING THE 3D TEST ACTIVATE LEVER & MOVEMENT / LASER SHOWCASE
+// ============================================================================
+function triggerTestLever() {
+  if (gamePhase === "testing" || gamePhase === "victory") return;
+  if (gamePhase !== "ready_lever") {
+    vr.sfx.error();
+    vr.vibrate(40);
+    const msg =
+      gamePhase === "assembly"
+        ? `MOUNT ALL 6 PARTS FIRST (${installedParts.size}/6)`
+        : "WIRE BOTH CHEST ENERGY NODES FIRST ⚡";
+    vr.toast(msg, "#ff6470", 1.5);
+    return;
+  }
+
+  // Launch Systems & Movement Test!
+  gamePhase = "testing";
+  leverPullAnim = 1;
+  chestWiringGroup.visible = false;
+  for (const m of lockedWireMeshes) vr.scene.remove(m);
+  lockedWireMeshes.length = 0;
+
+  const bp = currentBP();
+  for (let i = 0; i < popupTargets.length; i++) {
+    const pt = popupTargets[i];
+    pt.active = i < bp.targets;
+    pt.hit = false;
+    pt.targetAngle = pt.active ? 0 : -Math.PI / 2;
+  }
+
+  testState.t = 0;
+  testState.shotIdx = 0;
+  testState.nextShotAt = 3.85;
+  testState.stepTick = 0;
+  testState.scored = false;
+
+  vr.sfx.hit();
+  vr.sfx.powerup();
+  vr.vibrate([45, 30, 60]);
+  updateLeverSign("▶ TESTING ACTIVE", "ARENA CALIBRATION LIVE", "#00e5ff");
+  updateBlueprintScreen();
+  vr.toast(`${bp.name} DEPLOYING TO TEST ARENA!`, "#38ef7d", 1.8);
+}
+
+function fireRobotTestLaser(targetEntry) {
+  const bp = currentBP();
+  // Get rightArm (or leftArm alternating) muzzle world position
+  const useLeft = (bp.style === "quad" || bp.style === "titan") && testState.shotIdx % 2 === 1;
+  const armPart = snappedParts[useLeft ? "leftArm" : "rightArm"] || snappedParts.rightArm;
+  const muzzleObj = armPart?.mesh?.userData?.anim?.muzzle;
+
+  const startPos = new THREE.Vector3();
+  if (muzzleObj) muzzleObj.getWorldPosition(startPos);
+  else {
+    robotRoot.getWorldPosition(startPos);
+    startPos.y += 1.05;
+  }
+
+  const endPos = new THREE.Vector3();
+  targetEntry.disc.getWorldPosition(endPos);
+
+  const dir = endPos.clone().sub(startPos);
+  const len = Math.max(0.1, dir.length());
+  const beamGroup = new THREE.Group();
+  const outerGeo = new THREE.CylinderGeometry(0.036, 0.036, len, 8);
+  outerGeo.rotateX(Math.PI / 2);
+  const outerMat = new THREE.MeshBasicMaterial({
+    color: bp.glow,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const coreGeo = new THREE.CylinderGeometry(0.014, 0.014, len, 6);
+  coreGeo.rotateX(Math.PI / 2);
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.98,
+    depthWrite: false
+  });
+  beamGroup.add(new THREE.Mesh(outerGeo, outerMat), new THREE.Mesh(coreGeo, coreMat));
+  beamGroup.position.copy(startPos).add(endPos).multiplyScalar(0.5);
+  beamGroup.lookAt(endPos);
+  vr.scene.add(beamGroup);
+  activeLasers.push({ group: beamGroup, geos: [outerGeo, coreGeo], mats: [outerMat, coreMat], life: 0.24, maxLife: 0.24 });
+
+  // Muzzle flash sparks
+  vr.particles.emit({
+    pos: startPos,
+    count: 10,
+    color: bp.glow,
+    speed: 2.2,
+    spread: 0.6,
+    life: 0.22,
+    gravity: 0.5
+  });
+
+  // Target impact reaction!
+  targetEntry.hit = true;
+  targetEntry.targetAngle = -Math.PI / 2;
+  targetEntry.halo.material.color.setHex(0x38ef7d);
+
+  vr.particles.emit({
+    pos: endPos,
+    count: 28,
+    color: bp.glow,
+    speed: 4.2,
+    spread: 1.1,
+    life: 0.65,
+    gravity: 3.2
+  });
+  vr.particles.emit({
+    pos: endPos,
+    count: 14,
+    color: 0xffd54f,
+    speed: 3.0,
+    spread: 0.9,
+    life: 0.5,
+    gravity: 2.5
+  });
+
+  score += 100;
+  vr.saveBest(score);
+  vr.sfx.laser();
+  setTimeout(() => vr.sfx.coin(), 65);
+  vr.vibrate(20);
+}
+
+// ============================================================================
+// 20. MAIN 60-90FPS VR UPDATE LOOP
+// ============================================================================
+const tmpVecA = new THREE.Vector3();
+const tmpVecB = new THREE.Vector3();
+const tmpCamPos = new THREE.Vector3();
+const tmpCamDir = new THREE.Vector3();
+
+// Keyboard convenience shortcuts while holding a part (Space to step +45°)
+let prevSpaceKey = false;
+
+startBlueprintRound(1);
+
+vr.start((dt, time) => {
+  const bp = currentBP();
+
+  // Decay dynamic weld flash light
+  if (weldFlashLight.intensity > 0.01) {
+    weldFlashLight.intensity = Math.max(0, weldFlashLight.intensity - dt * 14);
+  }
+
+  // Spacebar quick +45° step on desktop
+  const spaceNow = !!vr.keys.Space;
+  if (spaceNow && !prevSpaceKey && carriedPart) {
+    rotateCarriedStep(Math.PI / 4);
+  }
+  prevSpaceKey = spaceNow;
+
+  // 1. Animate Overhead Gantry Cranes & Rotating Beacons
+  craneFront.trolley.position.x = Math.sin(time * 0.45) * 3.8;
+  craneFront.hookGroup.rotation.z = Math.cos(time * 0.45) * 0.06;
+  craneRear.crane.position.z = -6.4 + Math.sin(time * 0.28) * 1.6;
+  craneRear.trolley.position.x = Math.cos(time * 0.52) * 4.1;
+
+  // 2. Animate Parts Bin Previews & Rotate Holo-Pads
+  for (let i = 0; i < partBins.length; i++) {
+    const bin = partBins[i];
+    if (bin.previewHolder.visible) {
+      bin.previewHolder.rotation.y = time * 1.1 + i * 0.8;
+      bin.previewHolder.position.y = Math.sin(time * 2.2 + i) * 0.03;
+    }
+  }
+  const padPulse = carriedPart ? 1.0 + Math.sin(time * 6) * 0.05 : 0.88;
+  padRotCCW.group.scale.setScalar(padPulse);
+  padRotCW.group.scale.setScalar(padPulse);
+
+  // 3. Smoothly settle newly snapped bayonet components to 0° upright pose & spin core rings
+  for (const pid of PART_ORDER) {
+    const sp = snappedParts[pid];
+    if (!sp) continue;
+    if (sp.settle > 0) {
+      sp.settle = Math.max(0, sp.settle - dt * 5.2);
+      sp.mesh.rotation.z = ghostSockets[pid].targetAngle * sp.settle;
+    }
+    const anim = sp.mesh.userData.anim;
+    if (anim?.coreRings?.length) {
+      const spinSpeed = gamePhase === "ready_lever" || gamePhase === "testing" ? 4.2 : 1.4;
+      for (let r = 0; r < anim.coreRings.length; r++) {
+        anim.coreRings[r].rotation.z += dt * spinSpeed * (r % 2 === 0 ? 1 : -1.4);
+      }
+    }
+    if (anim?.rotors?.length && gamePhase !== "testing") {
+      for (const rot of anim.rotors) rot.rotation.y += dt * 3.5;
+    }
+  }
+
+  // 4. Pedestal Turntable, Clamps & Blast Gate Animations
+  const gateOpen = gamePhase === "testing" ? 1 : 0;
+  blastDoorL.position.x = THREE.MathUtils.lerp(blastDoorL.position.x, -1.18 * gateOpen, Math.min(1, dt * 5));
+  blastDoorR.position.x = THREE.MathUtils.lerp(blastDoorR.position.x, 1.18 * gateOpen, Math.min(1, dt * 5));
+  spineJigPivot.rotation.x = THREE.MathUtils.lerp(spineJigPivot.rotation.x, gateOpen ? -0.95 : 0, Math.min(1, dt * 5));
+  for (const cl of pedClamps) {
+    cl.rotation.x = THREE.MathUtils.lerp(cl.rotation.x, gateOpen ? 0.65 : 0, Math.min(1, dt * 6));
+  }
+
+  if (gamePhase !== "testing") {
+    pedestalYaw = THREE.MathUtils.lerp(pedestalYaw, targetPedestalYaw, Math.min(1, dt * 7));
+    turntable.rotation.y = pedestalYaw;
+    robotRoot.rotation.y = pedestalYaw;
+  }
+
+  // Lever handle angle + physical downward hand-pull support!
+  if (gamePhase === "ready_lever") {
+    leverPivot.getWorldPosition(tmpVecA);
+    tmpVecA.y += 0.25;
+    for (const h of vr.hands) {
+      if (h.active && h.action && h.worldPos.distanceTo(tmpVecA) < 0.44 && h.localVel.y < -0.22) {
+        triggerTestLever();
+        break;
+      }
+    }
+    // Pulsing green beacon prompt
+    leverBeaconMat.emissiveIntensity = 1.3 + Math.sin(time * 8) * 0.7;
+  }
+  const targetLeverX = leverPullAnim > 0.5 ? 0.68 : -0.45;
+  leverPivot.rotation.x = THREE.MathUtils.lerp(leverPivot.rotation.x, targetLeverX, Math.min(1, dt * 10));
+
+  // 5. Update Pop-Up Targets Hinge Smooth Flip
+  for (const pt of popupTargets) {
+    pt.curAngle = THREE.MathUtils.lerp(pt.curAngle, pt.targetAngle, Math.min(1, dt * 11));
+    pt.hinge.rotation.x = pt.curAngle;
+  }
+
+  // 6. Update Active Laser Beams
+  for (let i = activeLasers.length - 1; i >= 0; i--) {
+    const l = activeLasers[i];
+    l.life -= dt;
+    if (l.life <= 0) {
+      vr.scene.remove(l.group);
+      for (const g of l.geos) g.dispose();
+      for (const m of l.mats) m.dispose();
+      activeLasers.splice(i, 1);
+    } else {
+      const k = l.life / l.maxLife;
+      l.mats[0].opacity = 0.72 * k;
+      l.mats[1].opacity = k;
+    }
+  }
+
+  // 7. PHASE A: CARRIED PART MOVEMENT, WRIST-TWIST ROTATION & SOCKET ALIGNMENT SNAP
+  if (carriedPart && gamePhase === "assembly") {
+    const h = carriedPart.grabHand || vr.primaryHand;
+    const sock = ghostSockets[carriedPart.partId];
+    sock.sockGroup.getWorldPosition(tmpVecB);
+
+    if (lastPointerMoveAt > carriedPart.grabAt + 0.05 || h.tracked) {
+      carriedPart.gazeGrabbed = false;
+    }
+
+    // Apply incremental wrist roll twist (real camera hand twist OR Q/E keys OR mouse roll)
+    const curRoll = h.roll || 0;
+    const dRoll = wrapAngle(curRoll - carriedPart.lastHandRoll);
+    carriedPart.lastHandRoll = curRoll;
+    if (Math.abs(dRoll) > 0.0001) {
+      carriedPart.angle = wrapAngle(carriedPart.angle - dRoll * 1.35);
+    }
+
+    // Project carried part along aim ray to the socket plane distance (~1.58m..1.85m)
+    vr.camera.getWorldPosition(tmpCamPos);
+    const gazeMode = carriedPart.gazeGrabbed || (!vr.useCamera && vr.gyroEnabled && vr.stereo);
+    if (gazeMode) {
+      tmpCamDir.set(0, 0, -1).transformDirection(vr.camera.matrixWorld);
+    } else {
+      tmpCamDir.copy(h.forward);
+    }
+
+    const distToSocket = Math.max(1.25, tmpCamPos.distanceTo(tmpVecB) - 0.08);
+    const targetCarryPos = tmpVecA.copy(tmpCamPos).addScaledVector(tmpCamDir, distToSocket);
+
+    // If hovering Rotate 45° Holo-Pad, hold part clearly visible near chassis front so player watches it rotate!
+    if (time - lastRotatePadHover < 0.16) {
+      targetCarryPos.set(0, 1.32, -1.42);
+    }
+
+    const distFromSocket = targetCarryPos.distanceTo(tmpVecB);
+    const nearSocket = distFromSocket < 0.44;
+    if (nearSocket) {
+      // Gentle magnetic pull toward exact socket center when close
+      targetCarryPos.lerp(tmpVecB, 0.55);
+    }
+
+    carriedPart.group.position.lerp(targetCarryPos, Math.min(1, dt * 18));
+    carriedPart.group.rotation.z = carriedPart.angle;
+    carriedPart.group.rotation.y = Math.sin(time * 3) * 0.08;
+
+    // Position & update the 3D Target Alignment Dial Ring right at the active socket!
+    alignDial.visible = true;
+    alignDial.position.copy(tmpVecB);
+    alignDial.position.z += 0.16;
+    alignDial.lookAt(tmpCamPos);
+
+    dialTargetGroup.rotation.z = carriedPart.targetAngle;
+    dialNeedleGroup.rotation.z = carriedPart.angle;
+
+    const tolRad = THREE.MathUtils.degToRad(bp.toleranceDeg);
+    const angleErr = Math.abs(wrapAngle(carriedPart.angle - carriedPart.targetAngle));
+    const isAligned = angleErr <= tolRad;
+
+    if (isAligned && !carriedPart.wasAligned) {
+      vr.sfx.click();
+      vr.vibrate(14);
+    }
+    carriedPart.wasAligned = isAligned;
+
+    const ringCol = isAligned ? 0x38ef7d : nearSocket ? 0xffca28 : 0x00e5ff;
+    dialOuterMat.color.setHex(ringCol);
+    needleMat.color.setHex(isAligned ? 0x38ef7d : 0xffffff);
+
+    // Handle drag-release vs click-carry (sticky) & steady-hold auto-assist
+    if (h.justReleasedAction) {
+      if (nearSocket && isAligned) {
+        snapCarriedPart(true);
+      } else {
+        // Switch smoothly into sticky carry so quick taps or brief camera tracking drops never lose the part!
+        carriedPart.sticky = true;
+      }
+    } else if (carriedPart) {
+      if (carriedPart.sticky && h.justAction && nearSocket && isAligned && time - carriedPart.grabAt > 0.25) {
+        snapCarriedPart(true);
+      } else if (nearSocket && time - lastRotatePadHover > 0.25) {
+        carriedPart.hoverTime += dt;
+        if (isAligned) {
+          assistBarFill.scale.x = Math.min(1, carriedPart.hoverTime / 0.36);
+          assistBarFill.material.color.setHex(0x38ef7d);
+          if (carriedPart.hoverTime >= 0.36) {
+            snapCarriedPart(true);
+          }
+        } else {
+          // Servo-Assist Auto-Align when held steady over matching socket (~1.1s)
+          const assistPct = Math.min(1, carriedPart.hoverTime / 1.12);
+          assistBarFill.scale.x = Math.max(0.01, assistPct);
+          assistBarFill.material.color.setHex(0xffca28);
+          if (carriedPart.hoverTime > 0.32) {
+            const diff = wrapAngle(carriedPart.targetAngle - carriedPart.angle);
+            carriedPart.angle = wrapAngle(carriedPart.angle + diff * Math.min(1, dt * 4.5));
+          }
+          if (assistPct >= 1) {
+            carriedPart.angle = carriedPart.targetAngle;
+            snapCarriedPart(false);
+          }
+        }
+      } else {
+        carriedPart.hoverTime = Math.max(0, carriedPart.hoverTime - dt * 2.5);
+        assistBarFill.scale.x = Math.max(0.001, carriedPart.hoverTime);
+      }
+    }
+  } else {
+    alignDial.visible = false;
+  }
+
+  // 8. PHASE B: CHEST ENERGY NODE LIVE PLASMA CABLE STRETCHING
+  if (gamePhase === "wiring") {
+    for (const wn of wireNodes) {
+      const done = wiresDone[wn.key];
+      wn.group.visible = !done;
+      if (!done) {
+        const pulse = 1 + Math.sin(time * 7 + (wn.role === "src" ? 0 : 1.8)) * 0.14;
+        wn.ring.scale.setScalar(pulse);
+      }
+    }
+
+    if (activeWire) {
+      const h = activeWire.hand || vr.primaryHand;
+      if (lastPointerMoveAt > activeWire.grabAt + 0.05 || h.tracked) {
+        activeWire.gazeGrabbed = false;
+      }
+      vr.camera.getWorldPosition(tmpCamPos);
+      const gazeMode = activeWire.gazeGrabbed || (!vr.useCamera && vr.gyroEnabled && vr.stereo);
+      if (gazeMode) tmpCamDir.set(0, 0, -1).transformDirection(vr.camera.matrixWorld);
+      else tmpCamDir.copy(h.forward);
+
+      const planeDist = Math.max(1.1, tmpCamPos.distanceTo(activeWire.startPos));
+      const endPos = tmpVecA.copy(tmpCamPos).addScaledVector(tmpCamDir, planeDist);
+
+      // Check proximity to matching target terminal!
+      const targetRole = activeWire.startRole === "src" ? "dst" : "src";
+      const targetNode = wireNodes.find((n) => n.key === activeWire.key && n.role === targetRole);
+      if (targetNode) {
+        targetNode.group.getWorldPosition(tmpVecB);
+        if (endPos.distanceTo(tmpVecB) < 0.22) {
+          completeWireConnection(activeWire.def);
+        }
+      }
+
+      if (activeWire) {
+        for (let i = 0; i < LIVE_BEAD_COUNT; i++) {
+          const u = i / (LIVE_BEAD_COUNT - 1);
+          const b = liveBeads[i];
+          b.position.lerpVectors(activeWire.startPos, endPos, u);
+          b.position.y -= Math.sin(u * Math.PI) * 0.08;
+          b.position.z += Math.sin(u * Math.PI) * 0.05;
+          b.scale.setScalar(0.85 + Math.sin(time * 18 + i) * 0.25);
+        }
+      }
+    }
+  }
+
+  // 9. PHASE C: ANIMATED ROBOT MOVEMENT & LASER TARGET TEST IN TEST ARENA
+  if (gamePhase === "testing") {
+    testState.t += dt;
+    const t = testState.t;
+
+    const legsAnim = snappedParts.legs?.mesh?.userData?.anim;
+    const leftArmGrp = snappedParts.leftArm?.mountGroup;
+    const rightArmGrp = snappedParts.rightArm?.mountGroup;
+    const headGrp = snappedParts.head?.mountGroup;
+
+    // Spin Quad-Sentinel rotors or Loader wheels during entire test
+    if (legsAnim?.rotors?.length) {
+      for (const r of legsAnim.rotors) r.rotation.y += dt * 22;
+    }
+
+    if (t < 0.85) {
+      // Stage 1: Blast doors slide open, robot powers up & turns toward Test Arena
+      const p = t / 0.85;
+      robotRoot.rotation.y = THREE.MathUtils.lerp(0, Math.PI, p);
+      if (bp.locomotion === "hover") {
+        robotRoot.position.y = PEDESTAL_TOP_Y + Math.sin(p * Math.PI * 0.5) * 0.22;
+      }
+    } else if (t < 2.55) {
+      // Stage 2: Step off pedestal & walk / roll / hover to Test Arena Stage center!
+      const p = (t - 0.85) / 1.7;
+      const smoothP = p * p * (3 - 2 * p);
+      robotRoot.position.x = 0;
+      robotRoot.position.z = THREE.MathUtils.lerp(PEDESTAL_POS.z, ARENA_STAGE_POS.z, smoothP);
+      const baseY = THREE.MathUtils.lerp(PEDESTAL_TOP_Y, ARENA_STAGE_POS.y, smoothP);
+
+      if (bp.locomotion === "biped") {
+        const stride = Math.sin(t * 11);
+        robotRoot.position.y = baseY + Math.abs(stride) * 0.06;
+        if (legsAnim?.leftLeg) legsAnim.leftLeg.rotation.x = stride * 0.55;
+        if (legsAnim?.rightLeg) legsAnim.rightLeg.rotation.x = -stride * 0.55;
+        if (leftArmGrp) leftArmGrp.rotation.x = -stride * 0.42;
+        if (rightArmGrp) rightArmGrp.rotation.x = stride * 0.42;
+      } else if (bp.locomotion === "treads") {
+        robotRoot.position.y = baseY + Math.sin(t * 28) * 0.008;
+        if (legsAnim?.wheels) {
+          for (const w of legsAnim.wheels) w.rotation.x -= dt * 10;
+        }
+      } else {
+        // Quad-rotor hover flight with forward pitch bank
+        robotRoot.position.y = baseY + 0.28 + Math.sin(t * 5) * 0.05;
+        torsoPivot.rotation.x = 0.16;
+      }
+
+      if (t - testState.stepTick > 0.34) {
+        testState.stepTick = t;
+        vr.sfx.tone(bp.locomotion === "hover" ? 310 : 125, 0.09, "triangle", 0.07, 0.8);
+        vr.particles.emit({
+          pos: robotRoot.position,
+          count: 6,
+          color: bp.glow,
+          speed: 1.4,
+          spread: 0.7,
+          life: 0.35,
+          gravity: 1.5
+        });
+      }
+      robotRoot.rotation.y = Math.PI;
+    } else if (t < 3.75) {
+      // Stage 3: Spin back to face player, rotate torso left/right & wave both arms!
+      const p = Math.min(1, (t - 2.55) / 0.45);
+      robotRoot.rotation.y = THREE.MathUtils.lerp(Math.PI, 0, p);
+      robotRoot.position.y =
+        ARENA_STAGE_POS.y + (bp.locomotion === "hover" ? 0.26 + Math.sin(t * 5) * 0.04 : 0);
+
+      if (legsAnim?.leftLeg) legsAnim.leftLeg.rotation.x = 0;
+      if (legsAnim?.rightLeg) legsAnim.rightLeg.rotation.x = 0;
+
+      const wave = Math.sin((t - 2.55) * 8);
+      torsoPivot.rotation.x = 0;
+      torsoPivot.rotation.y = Math.sin((t - 2.55) * 5.2) * 0.48;
+      if (leftArmGrp) {
+        leftArmGrp.rotation.x = -1.35 + wave * 0.35;
+        leftArmGrp.rotation.z = -0.35 + wave * 0.22;
+      }
+      if (rightArmGrp) {
+        rightArmGrp.rotation.x = -1.35 - wave * 0.35;
+        rightArmGrp.rotation.z = 0.35 - wave * 0.22;
+      }
+      if (headGrp) headGrp.rotation.y = -torsoPivot.rotation.y * 0.5;
+    } else if (t < 5.95) {
+      // Stage 4: Turn toward Pop-Up Factory Targets & fire calibrated Test Laser Salvo!
+      robotRoot.rotation.y = THREE.MathUtils.lerp(robotRoot.rotation.y, Math.PI, Math.min(1, dt * 9));
+      robotRoot.position.y =
+        ARENA_STAGE_POS.y + (bp.locomotion === "hover" ? 0.28 + Math.sin(t * 6) * 0.04 : 0);
+
+      const activeList = popupTargets.filter((pt) => pt.active);
+      const curTarget = activeList[Math.min(testState.shotIdx, activeList.length - 1)];
+      if (curTarget) {
+        const dx = curTarget.root.position.x - robotRoot.position.x;
+        const dz = curTarget.root.position.z - robotRoot.position.z;
+        const aimYaw = Math.atan2(dx, dz) - robotRoot.rotation.y;
+        torsoPivot.rotation.y = THREE.MathUtils.lerp(
+          torsoPivot.rotation.y,
+          wrapAngle(aimYaw),
+          Math.min(1, dt * 14)
+        );
+      }
+      if (leftArmGrp) {
+        leftArmGrp.rotation.x = -0.35;
+        leftArmGrp.rotation.z = 0;
+      }
+      if (rightArmGrp) {
+        rightArmGrp.rotation.x = -0.38;
+        rightArmGrp.rotation.z = 0;
+      }
+
+      if (t >= testState.nextShotAt && testState.shotIdx < activeList.length) {
+        fireRobotTestLaser(activeList[testState.shotIdx]);
+        testState.shotIdx++;
+        testState.nextShotAt = t + 0.40;
+      }
+    } else if (t < 7.15) {
+      // Stage 5: Heroic Victory Salute facing player + Speed & Precision Bonus calculation!
+      robotRoot.rotation.y = THREE.MathUtils.lerp(robotRoot.rotation.y, 0, Math.min(1, dt * 8));
+      torsoPivot.rotation.y = THREE.MathUtils.lerp(torsoPivot.rotation.y, 0, Math.min(1, dt * 8));
+      if (leftArmGrp) {
+        leftArmGrp.rotation.x = -2.2;
+        leftArmGrp.rotation.z = -0.3;
+      }
+      if (rightArmGrp) {
+        rightArmGrp.rotation.x = -2.2;
+        rightArmGrp.rotation.z = 0.3;
+      }
+
+      if (!testState.scored) {
+        testState.scored = true;
+        const elapsed = Math.max(8, time - roundStartTime);
+        const speedBonus = Math.max(100, Math.min(600, Math.round((bp.parTime - elapsed + 18) * 12)));
+        const precBonus = precisionCount === 6 ? 250 : precisionCount * 25;
+        const totalBonus = speedBonus + precBonus;
+        score += totalBonus;
+        vr.saveBest(score);
+
+        vr.sfx.success();
+        vr.particles.emit({
+          pos: new THREE.Vector3(0, 1.8, -4.5),
+          count: 42,
+          color: 0x38ef7d,
+          speed: 4.8,
+          spread: 1.4,
+          life: 1.0,
+          gravity: 2.6
+        });
+        vr.toast(`CERTIFIED! SPEED +${speedBonus} • PRECISION +${precBonus}`, "#38ef7d", 2.2);
+        updateBlueprintScreen();
+      }
+    } else {
+      // Advance to next Blueprint Order (or show Victory / Overdrive Console at Round 5)
+      if (roundNum === 5) {
+        gamePhase = "victory";
+        const isNewBest = vr.saveBest(score);
+        const upd = makeLabelTexture(
+          "🏆 ALL 5 MECHS BUILT!",
+          `SCORE ${score}${isNewBest ? " • NEW BEST!" : ` • BEST ${Math.round(vr.getBest())}`}`,
+          "#ffd54f"
+        );
+        vicBanner.material.map.dispose();
+        vicBanner.material.map = upd.tex;
+        vicBanner.material.needsUpdate = true;
+        victoryGroup.visible = true;
+        vr.toast("MASTER ROBOTICS ENGINEER! CHOOSE NEXT SHIFT 🏆", "#ffd54f", 3.0);
+      } else {
+        startBlueprintRound(roundNum + 1);
+      }
+    }
+  }
+
+  // 10. UPDATE 3D STEREO-SAFE HOLOGRAPHIC VISOR HUD
+  const wireCount = (wiresDone.cyan ? 1 : 0) + (wiresDone.amber ? 1 : 0);
+  const totalSteps = 8; // 6 parts + 2 wires
+  const doneSteps = installedParts.size + wireCount;
+
+  let subText = "";
+  let barPct = doneSteps / totalSteps;
+  let barCol = bp.glowHex;
+  let barLbl = `ASSEMBLY ${installedParts.size}/6 • WIRES ${wireCount}/2`;
+
+  if (gamePhase === "assembly") {
+    if (carriedPart) {
+      const errDeg = Math.round(
+        THREE.MathUtils.radToDeg(Math.abs(wrapAngle(carriedPart.angle - carriedPart.targetAngle)))
+      );
+      const ok = errDeg <= bp.toleranceDeg;
+      subText = ok
+        ? `✓ ALIGNED (${errDeg}°) — MOVE TO GLOWING SOCKET TO WELD!`
+        : `Holding ${bp.partNames[carriedPart.partId]} • Twist / ↻45° Pad (${errDeg}° off)`;
+      barCol = ok ? "#38ef7d" : "#ffca28";
+    } else {
+      const nextPart = PART_ORDER.find((p) => !installedParts.has(p));
+      subText = `Grab ${bp.partNames[nextPart]} from glowing side bins`;
+    }
+  } else if (gamePhase === "wiring") {
+    subText = activeWire
+      ? `Guide ${activeWire.def.name} cable to matching chest node!`
+      : "Connect Cyan & Solar energy nodes across robot chest ⚡";
+    barCol = "#ff9100";
+  } else if (gamePhase === "ready_lever") {
+    subText = "Core Online! Pull the yellow/black TEST ACTIVATE LEVER (right)!";
+    barPct = 1;
+    barCol = "#38ef7d";
+    barLbl = "READY FOR SYSTEMS TEST";
+  } else if (gamePhase === "testing") {
+    subText = `${bp.name} Live Arena Calibration • Targets Hit: ${testState.shotIdx}/${bp.targets}`;
+    barPct = Math.min(1, testState.t / 7.0);
+    barCol = "#38ef7d";
+    barLbl = "SYSTEMS & LASER TEST IN PROGRESS";
+  } else {
+    subText = "Select 🚀 OVERDRIVE + or 🔄 NEW SHIFT on the holo-console!";
+    barPct = 1;
+    barCol = "#ffd54f";
+    barLbl = `SHIFT COMPLETE • BEST ${Math.round(vr.getBest())}`;
+  }
+
+  vr.setHUD({
+    left: `ORDER ${roundNum}${roundNum <= 5 ? "/5" : "+"}`,
+    center: bp.name,
+    right: `SCORE ${score}`,
+    sub: subText,
+    bar: barPct,
+    barColor: barCol,
+    barLabel: barLbl,
+    alert: false
+  });
+});
+</script>
+</body>
+</html>

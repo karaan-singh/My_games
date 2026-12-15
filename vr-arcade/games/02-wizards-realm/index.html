@@ -1,0 +1,2836 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Wizard's Realm – VR Arcade</title>
+</head>
+<body>
+<script type="module">
+import * as THREE from "../../lib/three.module.min.js";
+import { VREngine } from "../../engine/vr-engine.js";
+
+/* ============================================================================
+   WIZARD'S REALM — Flagship 3D Smartphone-VR + Hand-Tracking Arcane Defender
+   ============================================================================ */
+
+const vr = new VREngine({
+  id: "wizards-realm",
+  title: "Wizard's Realm",
+  icon: "🧙‍♂️",
+  subtitle:
+    "Stand atop the floating Sky-Citadel and defend the Mana Core! Hurl blazing Fireballs, arc Chain Lightning, reflect dark bolts with your Hex Shield & unleash Arcane Nova.",
+  accent: "#c084fc",
+  eyeHeight: 1.6,
+  fov: 76,
+  far: 260,
+  numHands: 2,
+  ambientPreset: "magic",
+  instructions: [
+    ["🔥 Pinch / Fist / Flick", "Hurl exploding AoE Fireballs at monsters"],
+    ["⚡ Point / Peace (1/2)", "Arc Chain Lightning across up to 3 foes"],
+    ["🛡️ Open Palm (Space)", "Project Hex Shield to block & reflect bolts"],
+    ["🌟 Clasp Hands / Gold Orb", "100% Mana: Unleash Arcane Nova shockwave!"]
+  ]
+});
+
+// Place Wizard on the elevated Sanctum Dais overlooking the central Mana Core (0, 1.08, 0)
+const DAIS_POS = new THREE.Vector3(0, 0.22, 1.85);
+const CORE_POS = new THREE.Vector3(0, 1.08, 0);
+vr.rig.position.copy(DAIS_POS);
+
+/* ----------------------------------------------------------------------------
+   1. ENVIRONMENT, NEBULA SKY & ZERO-STUTTER FIXED POINT-LIGHT POOL
+   ---------------------------------------------------------------------------- */
+vr.scene.fog = new THREE.FogExp2(0x120826, 0.0082);
+vr.scene.environment = vr.gfx.makeEnvMap(0x9d4edd, 0x2a164d, 0x090514);
+
+const sky = vr.gfx.skyDome(0x160936, 0x3b186e, 0x06030f, 440, 170);
+sky.traverse((c) => {
+  if (c.material) c.material.fog = false;
+});
+vr.scene.add(sky);
+
+// Atmospheric twilight nebula clouds & distant floating citadel spires
+const worldDecor = new THREE.Group();
+vr.scene.add(worldDecor);
+
+const nebulaColors = ["#9d4edd", "#f72585", "#4cc9f0", "#7209b7", "#4361ee"];
+for (let i = 0; i < 9; i++) {
+  const ang = (i / 9) * Math.PI * 2 + 0.3;
+  const spMat = new THREE.SpriteMaterial({
+    map: vr.gfx.glowTexture(nebulaColors[i % nebulaColors.length]),
+    transparent: true,
+    opacity: 0.22 + (i % 3) * 0.06,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false
+  });
+  const sp = new THREE.Sprite(spMat);
+  const dist = 85 + (i % 3) * 18;
+  sp.position.set(Math.cos(ang) * dist, 18 + (i % 4) * 11, Math.sin(ang) * dist);
+  const sc = 38 + (i % 3) * 16;
+  sp.scale.set(sc * 1.4, sc * 0.85, 1);
+  worldDecor.add(sp);
+}
+
+// Distant floating rock islands hovering in the twilight abyss
+const rockTex = vr.gfx.noiseTexture("#2a223d", "#161124", 550);
+const distantRockMat = new THREE.MeshStandardMaterial({
+  map: rockTex,
+  roughness: 0.86,
+  metalness: 0.14
+});
+const floatingIsles = [];
+for (let i = 0; i < 8; i++) {
+  const ang = -Math.PI * 0.85 + (i / 7) * Math.PI * 1.7;
+  const dist = 34 + (i % 3) * 14;
+  const isle = new THREE.Group();
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(2.4 + (i % 3), 3.1 + (i % 2), 1.1, 7), distantRockMat);
+  const spire = new THREE.Mesh(new THREE.ConeGeometry(3.0 + (i % 2), 6.5 + (i % 3) * 2, 7), distantRockMat);
+  spire.rotation.x = Math.PI;
+  spire.position.y = -3.8;
+  const shard = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.75, 0),
+    new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xc084fc : 0x38bdf8 })
+  );
+  shard.position.y = 1.6;
+  isle.add(top, spire, shard);
+  isle.position.set(Math.sin(ang) * dist, -2 + (i % 4) * 3.2, -Math.cos(ang) * dist);
+  worldDecor.add(isle);
+  floatingIsles.push({ mesh: isle, shard, baseY: isle.position.y, phase: i * 1.1 });
+}
+
+// Scene lighting + Pre-allocated dynamic Spell PointLight pool (zero shader recompiles!)
+const hemiLight = new THREE.HemisphereLight(0xc8a2ff, 0x1a0f2e, 0.85);
+const dirLight = new THREE.DirectionalLight(0xe0c3fc, 1.15);
+dirLight.position.set(12, 24, 10);
+const coreLight = new THREE.PointLight(0xc084fc, 3.2, 18, 1.6);
+coreLight.position.copy(CORE_POS);
+vr.scene.add(hemiLight, dirLight, coreLight);
+
+const SPELL_LIGHT_COUNT = 3;
+const spellLights = [];
+for (let i = 0; i < SPELL_LIGHT_COUNT; i++) {
+  const pl = new THREE.PointLight(0xff8833, 0, 14, 1.7);
+  pl.position.set(0, -100, 0);
+  vr.scene.add(pl);
+  spellLights.push({ light: pl, timer: 0, maxTime: 0.25, peak: 0 });
+}
+let spellLightCursor = 0;
+function flashSpellLight(pos, colorHex, intensity = 3.8, duration = 0.28, distance = 14) {
+  const slot = spellLights[spellLightCursor];
+  spellLightCursor = (spellLightCursor + 1) % SPELL_LIGHT_COUNT;
+  slot.light.color.setHex(colorHex);
+  slot.light.distance = distance;
+  slot.light.position.copy(pos);
+  slot.light.intensity = intensity;
+  slot.peak = intensity;
+  slot.maxTime = duration;
+  slot.timer = duration;
+}
+
+/* ----------------------------------------------------------------------------
+   2. PROCEDURAL ARCANE TEXTURE GENERATORS (RUNE CIRCLES, HEX SHIELD, LABELS)
+   ---------------------------------------------------------------------------- */
+function makeRuneCircleTexture(mainCol = "#c084fc", accentCol = "#38bdf8", detail = true) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 512;
+  const g = c.getContext("2d");
+  const cx = 256, cy = 256;
+
+  g.clearRect(0, 0, 512, 512);
+  g.shadowBlur = 14;
+  g.shadowColor = mainCol;
+
+  const ring = (r, w, col) => {
+    g.strokeStyle = col;
+    g.lineWidth = w;
+    g.beginPath();
+    g.arc(cx, cy, r, 0, Math.PI * 2);
+    g.stroke();
+  };
+
+  ring(240, 5, mainCol);
+  ring(222, 2.5, accentCol);
+  ring(184, 4, mainCol);
+  ring(126, 3, accentCol);
+  if (detail) ring(70, 2.5, mainCol);
+
+  // Hexagram / Dual overlapping arcane triangles
+  for (let t = 0; t < 2; t++) {
+    g.strokeStyle = t === 0 ? mainCol : accentCol;
+    g.lineWidth = 3.2;
+    g.beginPath();
+    for (let k = 0; k <= 3; k++) {
+      const a = (k / 3) * Math.PI * 2 + (t * Math.PI) / 3;
+      const x = cx + Math.cos(a) * 182;
+      const y = cy + Math.sin(a) * 182;
+      if (k === 0) g.moveTo(x, y);
+      else g.lineTo(x, y);
+    }
+    g.stroke();
+  }
+
+  // 12 radial spokes & elder-style runic glyphs between r=188..220
+  const glyphs = ["ᚠ", "ᚢ", "ᚦ", "ᚨ", "ᚱ", "ᚲ", "ᚷ", "ᚹ", "ᛉ", "ᛋ", "ᛏ", "ᛞ"];
+  g.font = "700 22px 'Segoe UI Symbol', serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    g.strokeStyle = i % 2 === 0 ? mainCol : accentCol;
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(cx + Math.cos(a) * 126, cy + Math.sin(a) * 126);
+    g.lineTo(cx + Math.cos(a) * 184, cy + Math.sin(a) * 184);
+    g.stroke();
+
+    // Small planetary nodes on vertices
+    const nx = cx + Math.cos(a) * 184;
+    const ny = cy + Math.sin(a) * 184;
+    g.fillStyle = "#ffffff";
+    g.beginPath();
+    g.arc(nx, ny, 4.5, 0, Math.PI * 2);
+    g.fill();
+
+    // Outer rune glyph
+    g.save();
+    const ga = a + Math.PI / 24;
+    g.translate(cx + Math.cos(ga) * 203, cy + Math.sin(ga) * 203);
+    g.rotate(ga + Math.PI / 2);
+    g.fillStyle = i % 2 === 0 ? "#f5d0fe" : "#bae6fd";
+    g.fillText(glyphs[i % glyphs.length], 0, 0);
+    g.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeHexShieldTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 512;
+  const g = c.getContext("2d");
+  const cx = 256, cy = 256;
+
+  // Radial energy field gradient
+  const grd = g.createRadialGradient(cx, cy, 20, cx, cy, 248);
+  grd.addColorStop(0, "rgba(0, 245, 212, 0.16)");
+  grd.addColorStop(0.62, "rgba(56, 189, 248, 0.34)");
+  grd.addColorStop(0.92, "rgba(192, 132, 252, 0.68)");
+  grd.addColorStop(1, "rgba(0, 0, 0, 0)");
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 512, 512);
+
+  // Honeycomb hex lattice clipped inside outer hexagon
+  g.save();
+  g.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const x = cx + Math.cos(a) * 242;
+    const y = cy + Math.sin(a) * 242;
+    if (i === 0) g.moveTo(x, y);
+    else g.lineTo(x, y);
+  }
+  g.closePath();
+  g.clip();
+
+  const hr = 28;
+  const dx = hr * 1.5;
+  const dy = hr * Math.sqrt(3);
+  g.strokeStyle = "rgba(125, 249, 255, 0.55)";
+  g.lineWidth = 2;
+  for (let gx = -2; gx < 14; gx++) {
+    for (let gy = -2; gy < 14; gy++) {
+      const hx = gx * dx;
+      const hy = gy * dy + (gx % 2 ? dy * 0.5 : 0);
+      g.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        const px = hx + Math.cos(a) * (hr - 2);
+        const py = hy + Math.sin(a) * (hr - 2);
+        if (k === 0) g.moveTo(px, py);
+        else g.lineTo(px, py);
+      }
+      g.closePath();
+      g.stroke();
+    }
+  }
+  g.restore();
+
+  // Outer glowing hexagonal ward border
+  g.shadowBlur = 16;
+  g.shadowColor = "#00f5d4";
+  g.strokeStyle = "#a5f3fc";
+  g.lineWidth = 7;
+  g.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const x = cx + Math.cos(a) * 240;
+    const y = cy + Math.sin(a) * 240;
+    if (i === 0) g.moveTo(x, y);
+    else g.lineTo(x, y);
+  }
+  g.closePath();
+  g.stroke();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeBadgeTexture(title, borderCol = "#c084fc", sub = "") {
+  const c = document.createElement("canvas");
+  c.width = 320;
+  c.height = sub ? 112 : 84;
+  const g = c.getContext("2d");
+  g.fillStyle = "rgba(10, 6, 26, 0.84)";
+  g.strokeStyle = borderCol;
+  g.lineWidth = 4;
+  g.beginPath();
+  if (g.roundRect) {
+    g.roundRect(8, 8, c.width - 16, c.height - 16, 20);
+  } else {
+    g.rect(8, 8, c.width - 16, c.height - 16);
+  }
+  g.fill();
+  g.stroke();
+
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.font = "900 28px 'Segoe UI', sans-serif";
+  g.fillStyle = "#ffffff";
+  g.fillText(title, c.width / 2, sub ? 40 : c.height / 2 + 1);
+
+  if (sub) {
+    g.font = "700 19px 'Segoe UI', sans-serif";
+    g.fillStyle = borderCol;
+    g.fillText(sub, c.width / 2, 76);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const runeTexViolet = makeRuneCircleTexture("#c084fc", "#38bdf8", true);
+const runeTexGold = makeRuneCircleTexture("#ffd166", "#ff7b00", true);
+const hexShieldTex = makeHexShieldTexture();
+const invisibleHitMat = new THREE.MeshBasicMaterial({
+  transparent: true,
+  opacity: 0,
+  depthWrite: false,
+  colorWrite: false
+});
+
+/* ----------------------------------------------------------------------------
+   3. SKY-CITADEL ARENA, 6 RUNIC OBELISKS, MANA CORE & SPELL-LECTERN
+   ---------------------------------------------------------------------------- */
+const citadelGroup = new THREE.Group();
+vr.scene.add(citadelGroup);
+
+const stoneTex = vr.gfx.noiseTexture("#312947", "#1e182e", 720);
+stoneTex.repeat.set(7, 7);
+const darkStoneTex = vr.gfx.noiseTexture("#211b33", "#120e1f", 520);
+darkStoneTex.repeat.set(4, 4);
+
+const citadelFloorMat = new THREE.MeshStandardMaterial({
+  map: stoneTex,
+  roughness: 0.78,
+  metalness: 0.2
+});
+const trimStoneMat = new THREE.MeshStandardMaterial({
+  map: darkStoneTex,
+  roughness: 0.58,
+  metalness: 0.42
+});
+const goldTrimMat = new THREE.MeshStandardMaterial({
+  color: 0xfbbf24,
+  emissive: 0x78350f,
+  emissiveIntensity: 0.35,
+  roughness: 0.26,
+  metalness: 0.88
+});
+
+// Main circular Sky-Citadel stone deck + underside floating mountain cone
+const CITADEL_RADIUS = 12.6;
+const mainDeck = new THREE.Mesh(
+  new THREE.CylinderGeometry(CITADEL_RADIUS, CITADEL_RADIUS * 0.95, 0.8, 36),
+  citadelFloorMat
+);
+mainDeck.position.y = -0.4;
+citadelGroup.add(mainDeck);
+
+const outerRim = new THREE.Mesh(
+  new THREE.TorusGeometry(CITADEL_RADIUS - 0.18, 0.28, 8, 36),
+  trimStoneMat
+);
+outerRim.rotation.x = Math.PI / 2;
+outerRim.position.y = 0.04;
+citadelGroup.add(outerRim);
+
+// Carved parapet stone blocks around perimeter
+for (let i = 0; i < 18; i++) {
+  const a = (i / 18) * Math.PI * 2;
+  const block = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.36, 0.52), trimStoneMat);
+  block.position.set(Math.sin(a) * (CITADEL_RADIUS - 0.22), 0.18, Math.cos(a) * (CITADEL_RADIUS - 0.22));
+  block.rotation.y = a;
+  citadelGroup.add(block);
+}
+
+// Floating rocky cliff underside
+const underCliff = new THREE.Mesh(
+  new THREE.ConeGeometry(CITADEL_RADIUS * 0.92, 11.5, 14),
+  distantRockMat
+);
+underCliff.rotation.x = Math.PI;
+underCliff.position.y = -6.5;
+citadelGroup.add(underCliff);
+
+// Wizard's Elevated Sanctum Dais where vr.rig stands
+const daisStep1 = new THREE.Mesh(new THREE.CylinderGeometry(2.15, 2.4, 0.14, 24), trimStoneMat);
+daisStep1.position.set(DAIS_POS.x, 0.07, DAIS_POS.z);
+const daisStep2 = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.88, 0.14, 24), citadelFloorMat);
+daisStep2.position.set(DAIS_POS.x, 0.17, DAIS_POS.z);
+const daisGoldRing = new THREE.Mesh(new THREE.TorusGeometry(1.68, 0.035, 8, 32), goldTrimMat);
+daisGoldRing.rotation.x = Math.PI / 2;
+daisGoldRing.position.set(DAIS_POS.x, 0.23, DAIS_POS.z);
+citadelGroup.add(daisStep1, daisStep2, daisGoldRing);
+
+// Rotating Glowing Magic Circle Runes on the Stone Floor
+const outerFloorRunes = new THREE.Mesh(
+  new THREE.PlaneGeometry(16.8, 16.8),
+  new THREE.MeshBasicMaterial({
+    map: runeTexViolet,
+    transparent: true,
+    opacity: 0.62,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+outerFloorRunes.rotation.x = -Math.PI / 2;
+outerFloorRunes.position.y = 0.018;
+
+const innerFloorRunes = new THREE.Mesh(
+  new THREE.PlaneGeometry(8.2, 8.2),
+  new THREE.MeshBasicMaterial({
+    map: runeTexGold,
+    transparent: true,
+    opacity: 0.55,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+innerFloorRunes.rotation.x = -Math.PI / 2;
+innerFloorRunes.position.y = 0.026;
+citadelGroup.add(outerFloorRunes, innerFloorRunes);
+
+// 6 Glowing Runic Crystal Obelisks surrounding the Sky-Citadel
+const obelisks = [];
+const obeliskCrystalColors = [0xc084fc, 0x38bdf8, 0xf472b6, 0x2dd4bf, 0xa855f7, 0x60a5fa];
+for (let i = 0; i < 6; i++) {
+  const ang = (i / 6) * Math.PI * 2 + Math.PI / 6;
+  const r = 10.65;
+  const obGroup = new THREE.Group();
+  obGroup.position.set(Math.sin(ang) * r, 0, -Math.cos(ang) * r);
+  obGroup.rotation.y = -ang;
+
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.98, 0.7, 6), trimStoneMat);
+  base.position.y = 0.35;
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.64, 3.6, 6), trimStoneMat);
+  shaft.position.y = 2.45;
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.75, 6), trimStoneMat);
+  cap.position.y = 4.62;
+
+  const colHex = obeliskCrystalColors[i];
+  const runeVeinMat = new THREE.MeshBasicMaterial({ color: colHex });
+  const vein1 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 3.1, 0.68), runeVeinMat);
+  vein1.position.y = 2.45;
+  const vein2 = new THREE.Mesh(new THREE.BoxGeometry(0.68, 3.1, 0.08), runeVeinMat);
+  vein2.position.y = 2.45;
+
+  const crownMat = new THREE.MeshStandardMaterial({
+    color: colHex,
+    emissive: colHex,
+    emissiveIntensity: 0.9,
+    roughness: 0.15,
+    metalness: 0.3
+  });
+  const crown = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 0), crownMat);
+  crown.scale.set(0.85, 1.45, 0.85);
+  crown.position.y = 5.65;
+
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture("#" + new THREE.Color(colHex).getHexString()),
+      transparent: true,
+      opacity: 0.75,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  halo.scale.set(2.3, 2.3, 1);
+  halo.position.y = 5.65;
+
+  // Vertical sky-beam triggered during Arcane Nova / Wave Clear
+  const skyBeam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.16, 0.28, 28, 8, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: 0xffd166,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    })
+  );
+  skyBeam.position.y = 19.5;
+  skyBeam.visible = false;
+
+  obGroup.add(base, shaft, cap, vein1, vein2, crown, halo, skyBeam);
+  citadelGroup.add(obGroup);
+  obelisks.push({ group: obGroup, crown, halo, skyBeam, phase: i * 1.05 });
+}
+
+// Central Levitating Mana Core Crystal Pedestal (What You Protect!)
+const coreShrine = new THREE.Group();
+citadelGroup.add(coreShrine);
+
+const altarBase = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.18, 0.42, 8), trimStoneMat);
+altarBase.position.y = 0.21;
+const altarRim = new THREE.Mesh(new THREE.TorusGeometry(0.82, 0.055, 8, 24), goldTrimMat);
+altarRim.rotation.x = Math.PI / 2;
+altarRim.position.y = 0.42;
+coreShrine.add(altarBase, altarRim);
+
+const manaCoreMat = new THREE.MeshStandardMaterial({
+  color: 0xd8b4fe,
+  emissive: 0xa855f7,
+  emissiveIntensity: 1.15,
+  roughness: 0.12,
+  metalness: 0.35,
+  transparent: true,
+  opacity: 0.94
+});
+const manaCoreCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), manaCoreMat);
+manaCoreCrystal.scale.set(0.88, 1.42, 0.88);
+manaCoreCrystal.position.copy(CORE_POS);
+
+const manaCoreHeart = new THREE.Mesh(
+  new THREE.OctahedronGeometry(0.18, 1),
+  new THREE.MeshBasicMaterial({ color: 0xffffff })
+);
+manaCoreCrystal.add(manaCoreHeart);
+
+const manaRing1 = new THREE.Mesh(
+  new THREE.TorusGeometry(0.56, 0.02, 8, 32),
+  new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 })
+);
+const manaRing2 = new THREE.Mesh(
+  new THREE.TorusGeometry(0.66, 0.016, 8, 32),
+  new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.75 })
+);
+manaRing1.position.copy(CORE_POS);
+manaRing2.position.copy(CORE_POS);
+
+const manaCoreGlow = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: vr.gfx.glowTexture("#c084fc"),
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+manaCoreGlow.scale.set(2.4, 2.4, 1);
+manaCoreGlow.position.copy(CORE_POS);
+coreShrine.add(manaCoreCrystal, manaRing1, manaRing2, manaCoreGlow);
+
+// Ambient Drifting Mana Motes (160 luminescent particles in 1 draw call)
+const MOTE_COUNT = 160;
+const motePos = new Float32Array(MOTE_COUNT * 3);
+const moteMeta = [];
+for (let i = 0; i < MOTE_COUNT; i++) {
+  const a = Math.random() * Math.PI * 2;
+  const r = 1.2 + Math.random() * 12.5;
+  const y = 0.25 + Math.random() * 6.5;
+  motePos[i * 3] = Math.cos(a) * r;
+  motePos[i * 3 + 1] = y;
+  motePos[i * 3 + 2] = Math.sin(a) * r;
+  moteMeta.push({ a, r, y, speed: 0.22 + Math.random() * 0.35, spin: (Math.random() - 0.5) * 0.25 });
+}
+const moteGeo = new THREE.BufferGeometry();
+moteGeo.setAttribute("position", new THREE.BufferAttribute(motePos, 3));
+const motePoints = new THREE.Points(
+  moteGeo,
+  new THREE.PointsMaterial({
+    size: 0.15,
+    map: vr.gfx.glowTexture("#d8b4fe"),
+    transparent: true,
+    opacity: 0.75,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+vr.scene.add(motePoints);
+
+/* ----------------------------------------------------------------------------
+   4. SEMICIRCULAR WAIST-HIGH SPELL-LECTERN & RESTART CRYSTAL (INTERACTIVES)
+   ---------------------------------------------------------------------------- */
+const lecternGroup = new THREE.Group();
+vr.scene.add(lecternGroup);
+
+// Curved stone & gold lectern rail wrapping in front of Wizard's Dais
+const lecternArch = new THREE.Mesh(
+  new THREE.TorusGeometry(0.88, 0.048, 8, 24, Math.PI * 0.58),
+  trimStoneMat
+);
+lecternArch.position.set(DAIS_POS.x, 0.94, DAIS_POS.z);
+lecternArch.rotation.x = Math.PI / 2;
+lecternArch.rotation.z = -Math.PI * 0.79;
+lecternGroup.add(lecternArch);
+
+function createLecternOrb({ x, y, z, colorHex, glowStr, geo, label, sub, radius = 0.32, dwellTime = 0.62 }) {
+  const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.13, y - 0.38, 8), trimStoneMat);
+  pedestal.position.set(x, (y - 0.38) * 0.5 + 0.2, z);
+  const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.07, 0.08, 8), goldTrimMat);
+  cup.position.set(x, y - 0.18, z);
+  lecternGroup.add(pedestal, cup);
+
+  const orbGroup = new THREE.Group();
+  orbGroup.position.set(x, y, z);
+
+  const mat = new THREE.MeshStandardMaterial({
+    color: colorHex,
+    emissive: colorHex,
+    emissiveIntensity: 1.05,
+    roughness: 0.15,
+    metalness: 0.35
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.145, 0.012, 8, 24),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75 })
+  );
+
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture(glowStr),
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  halo.scale.set(0.55, 0.55, 1);
+
+  const badge = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: makeBadgeTexture(label, glowStr, sub),
+      transparent: true,
+      depthWrite: false
+    })
+  );
+  badge.scale.set(0.38, 0.135, 1);
+  badge.position.set(0, -0.22, 0);
+
+  // Generous invisible collider sphere for effortless Gaze-Dwell, Hand-Touch & Mouse-Click
+  const hitSphere = new THREE.Mesh(new THREE.SphereGeometry(0.21, 10, 8), invisibleHitMat);
+
+  orbGroup.add(mesh, ring, halo, badge, hitSphere);
+  lecternGroup.add(orbGroup);
+  return { group: orbGroup, mesh, mat, ring, halo, badge, baseY: y, radius, dwellTime };
+}
+
+// Left Pedestal: ⚡ Chain Lightning | Center: 🔥 Fireball | Right: 🛡️ Arcane Shield
+const lightningOrb = createLecternOrb({
+  x: -0.46,
+  y: 1.12,
+  z: DAIS_POS.z - 0.74,
+  colorHex: 0x38bdf8,
+  glowStr: "#38bdf8",
+  geo: new THREE.OctahedronGeometry(0.105, 0),
+  label: "⚡ LIGHTNING",
+  sub: "Point / Key 1"
+});
+
+const fireOrb = createLecternOrb({
+  x: 0.0,
+  y: 1.12,
+  z: DAIS_POS.z - 0.87,
+  colorHex: 0xff6b00,
+  glowStr: "#ff7b00",
+  geo: new THREE.IcosahedronGeometry(0.108, 1),
+  label: "🔥 FIREBALL",
+  sub: "Pinch / Click"
+});
+
+const shieldOrb = createLecternOrb({
+  x: 0.46,
+  y: 1.12,
+  z: DAIS_POS.z - 0.74,
+  colorHex: 0x00f5d4,
+  glowStr: "#00f5d4",
+  geo: new THREE.CylinderGeometry(0.11, 0.11, 0.05, 6),
+  label: "🛡️ SHIELD",
+  sub: "Palm / Space"
+});
+shieldOrb.mesh.rotation.x = Math.PI / 2;
+
+// Floating Golden Ultimate Orb above center lectern (Interactive & Dwell-enabled at 100% Mana!)
+const ultChargeVisual = new THREE.Group();
+ultChargeVisual.position.set(0, 1.4, DAIS_POS.z - 0.83);
+const ultSeedMesh = new THREE.Mesh(
+  new THREE.OctahedronGeometry(0.075, 1),
+  new THREE.MeshStandardMaterial({
+    color: 0xffd166,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.6,
+    roughness: 0.2,
+    metalness: 0.8
+  })
+);
+const ultChargeRing = new THREE.Mesh(
+  new THREE.TorusGeometry(0.12, 0.01, 8, 28),
+  new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.45 })
+);
+ultChargeVisual.add(ultSeedMesh, ultChargeRing);
+lecternGroup.add(ultChargeVisual);
+
+const ultOrbGroup = new THREE.Group();
+ultOrbGroup.position.copy(ultChargeVisual.position);
+ultOrbGroup.visible = false; // Becomes visible & interactive when Mana Charge >= 100%
+
+const ultCoreMesh = new THREE.Mesh(
+  new THREE.IcosahedronGeometry(0.125, 1),
+  new THREE.MeshBasicMaterial({ color: 0xfffbeb })
+);
+const ultGimbal1 = new THREE.Mesh(
+  new THREE.TorusGeometry(0.175, 0.015, 8, 28),
+  goldTrimMat
+);
+const ultGimbal2 = new THREE.Mesh(
+  new THREE.TorusGeometry(0.21, 0.012, 8, 28),
+  new THREE.MeshBasicMaterial({ color: 0xfef08a })
+);
+const ultHalo = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: vr.gfx.glowTexture("#ffd700"),
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+ultHalo.scale.set(0.85, 0.85, 1);
+const ultBadge = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: makeBadgeTexture("🌟 ARCANE NOVA!", "#ffd700", "Clasp Hands / Gaze"),
+    transparent: true,
+    depthWrite: false
+  })
+);
+ultBadge.scale.set(0.46, 0.16, 1);
+ultBadge.position.set(0, 0.25, 0);
+const ultHitSphere = new THREE.Mesh(new THREE.SphereGeometry(0.25, 10, 8), invisibleHitMat);
+ultOrbGroup.add(ultCoreMesh, ultGimbal1, ultGimbal2, ultHalo, ultBadge, ultHitSphere);
+lecternGroup.add(ultOrbGroup);
+
+// In-VR 3D Restart Crystal Pedestal (Appears when defeated)
+const restartGroup = new THREE.Group();
+restartGroup.position.set(0, 1.52, DAIS_POS.z - 1.05);
+restartGroup.visible = false;
+
+const restartCrystal = new THREE.Mesh(
+  new THREE.OctahedronGeometry(0.22, 0),
+  new THREE.MeshStandardMaterial({
+    color: 0x38ef7d,
+    emissive: 0x10b981,
+    emissiveIntensity: 1.2,
+    roughness: 0.12,
+    metalness: 0.4
+  })
+);
+restartCrystal.scale.set(0.9, 1.45, 0.9);
+const restartRing = new THREE.Mesh(
+  new THREE.TorusGeometry(0.32, 0.018, 8, 32),
+  new THREE.MeshBasicMaterial({ color: 0xa7f3d0 })
+);
+const restartGlow = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: vr.gfx.glowTexture("#38ef7d"),
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+restartGlow.scale.set(1.1, 1.1, 1);
+const restartBadge = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: makeBadgeTexture("🔮 RESTART REALM", "#38ef7d", "Pinch / Click / Gaze"),
+    transparent: true,
+    depthWrite: false
+  })
+);
+restartBadge.scale.set(0.62, 0.22, 1);
+restartBadge.position.set(0, -0.38, 0);
+const restartHit = new THREE.Mesh(new THREE.SphereGeometry(0.38, 12, 10), invisibleHitMat);
+restartGroup.add(restartCrystal, restartRing, restartGlow, restartBadge, restartHit);
+vr.scene.add(restartGroup);
+
+// 3D Stereo-Safe Peripheral Directional Threat Chevrons attached to vr.camera
+function makeChevronSprite(text, col) {
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext("2d");
+  g.font = "900 72px 'Segoe UI', sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.shadowBlur = 16;
+  g.shadowColor = col;
+  g.fillStyle = col;
+  g.fillText(text, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      opacity: 0.85,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false
+    })
+  );
+  sp.scale.set(0.14, 0.14, 1);
+  sp.renderOrder = 997;
+  sp.visible = false;
+  return sp;
+}
+const warnLeftSprite = makeChevronSprite("«", "#ff6b6b");
+warnLeftSprite.position.set(-0.46, 0.02, -1.18);
+const warnRightSprite = makeChevronSprite("»", "#ff6b6b");
+warnRightSprite.position.set(0.46, 0.02, -1.18);
+vr.camera.add(warnLeftSprite, warnRightSprite);
+
+/* ----------------------------------------------------------------------------
+   5. 3D HAND ARCANE RUNE CIRCLES, ELEMENTAL AURAS & HEXAGONAL SHIELD
+   ---------------------------------------------------------------------------- */
+const handAuras = [];
+for (let i = 0; i < 2; i++) {
+  const hm = vr.handMeshes[i];
+  const auraGroup = new THREE.Group();
+
+  const innerDisc = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.17, 0.17),
+    new THREE.MeshBasicMaterial({
+      map: runeTexViolet,
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    })
+  );
+  innerDisc.position.z = -0.02;
+
+  const outerDisc = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.24, 0.24),
+    new THREE.MeshBasicMaterial({
+      map: runeTexGold,
+      transparent: true,
+      opacity: 0.48,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    })
+  );
+  outerDisc.position.z = -0.035;
+
+  const glowSprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture("#ffffff"),
+      color: 0xff7b00,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  glowSprite.scale.set(0.24, 0.24, 1);
+
+  const motes = [];
+  const moteSphGeo = new THREE.OctahedronGeometry(0.011, 0);
+  for (let m = 0; m < 3; m++) {
+    const mm = new THREE.Mesh(
+      moteSphGeo,
+      new THREE.MeshBasicMaterial({ color: 0xffae00 })
+    );
+    auraGroup.add(mm);
+    motes.push(mm);
+  }
+
+  auraGroup.add(innerDisc, outerDisc, glowSprite);
+  hm.root.add(auraGroup);
+  handAuras.push({ group: auraGroup, innerDisc, outerDisc, glowSprite, motes, pulse: 0 });
+}
+
+// 3D Translucent Hexagonal Arcane Shield
+const shieldGroup = new THREE.Group();
+shieldGroup.visible = false;
+vr.scene.add(shieldGroup);
+
+const shieldHexMat = new THREE.MeshBasicMaterial({
+  map: hexShieldTex,
+  transparent: true,
+  opacity: 0.78,
+  blending: THREE.AdditiveBlending,
+  side: THREE.DoubleSide,
+  depthWrite: false
+});
+const shieldHexMesh = new THREE.Mesh(new THREE.CircleGeometry(0.76, 6), shieldHexMat);
+const shieldOuterRing = new THREE.Mesh(
+  new THREE.RingGeometry(0.72, 0.78, 6),
+  new THREE.MeshBasicMaterial({
+    color: 0x5eead4,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  })
+);
+const shieldRunePlane = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.95, 0.95),
+  new THREE.MeshBasicMaterial({
+    map: runeTexViolet,
+    transparent: true,
+    opacity: 0.5,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  })
+);
+shieldRunePlane.position.z = 0.02;
+shieldGroup.add(shieldHexMesh, shieldOuterRing, shieldRunePlane);
+
+/* ----------------------------------------------------------------------------
+   6. GAME STATE, SPELL POOLS & COMBAT VFX
+   ---------------------------------------------------------------------------- */
+const state = {
+  phase: "playing", // "playing" | "gameover"
+  score: 0,
+  best: vr.getBest(),
+  wave: 1,
+  coreHp: 100,
+  maxCoreHp: 100,
+  mana: 25, // 0..100 Arcane Nova charge
+  novaNotified: false,
+  combo: 1,
+  comboTimer: 0,
+  attunedSpell: "fire", // "fire" | "lightning"
+  shieldActive: false,
+  shieldFlash: 0,
+  lecternShieldTimer: 0,
+  shieldSoundCd: 0,
+  handCastCd: [0, 0],
+  handLightningCd: [0, 0],
+  gazeCastCd: 0,
+  novaCd: 0,
+  waveToSpawn: 0,
+  spawnQueue: [],
+  spawnTimer: 1.2,
+  betweenWaveTimer: 0,
+  skyBeamTimer: 0
+};
+
+const enemies = [];
+const fireballs = [];
+const explosions = [];
+const enemyBolts = [];
+const novaWaves = [];
+
+// Shared Geometries & Materials for zero runtime churn
+const shared = {
+  fbCoreGeo: new THREE.IcosahedronGeometry(0.12, 1),
+  fbShellGeo: new THREE.IcosahedronGeometry(0.2, 1),
+  fbCoreMat: new THREE.MeshBasicMaterial({ color: 0xfffbeb }),
+  fbShellMat: new THREE.MeshBasicMaterial({
+    color: 0xff5400,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending
+  }),
+  expSphereGeo: new THREE.SphereGeometry(1, 14, 10),
+  expRingGeo: new THREE.RingGeometry(0.72, 1.0, 24),
+  boltConeGeo: new THREE.ConeGeometry(0.11, 0.52, 6),
+  darkBoltMat: new THREE.MeshBasicMaterial({ color: 0x7dd3fc }),
+  darkBoltCoreMat: new THREE.MeshBasicMaterial({ color: 0x3b0764 }),
+  reflBoltMat: new THREE.MeshBasicMaterial({ color: 0x00f5d4 }),
+  impBodyGeo: new THREE.OctahedronGeometry(0.3, 1),
+  impWingGeo: new THREE.BoxGeometry(0.52, 0.03, 0.28),
+  impHornGeo: new THREE.ConeGeometry(0.055, 0.22, 5),
+  eyeGeo: new THREE.SphereGeometry(0.048, 6, 6),
+  golemTorsoGeo: new THREE.DodecahedronGeometry(0.58, 0),
+  golemHeadGeo: new THREE.OctahedronGeometry(0.28, 0),
+  golemLimbGeo: new THREE.BoxGeometry(0.26, 0.68, 0.28),
+  wraithCloakGeo: new THREE.ConeGeometry(0.46, 1.38, 7, 1, true),
+  wraithHeadGeo: new THREE.OctahedronGeometry(0.22, 1),
+  wraithShardGeo: new THREE.OctahedronGeometry(0.11, 0),
+  hpBgGeo: new THREE.PlaneGeometry(0.95, 0.1),
+  hpFillGeo: new THREE.PlaneGeometry(0.91, 0.065)
+};
+
+// Pre-allocated Jagged 3D Chain Lightning Pool (14-segment dual-strand THREE.Line)
+const LIGHTNING_POOL_SIZE = 12;
+const LIGHTNING_SEGS = 14;
+const lightningPool = [];
+for (let i = 0; i < LIGHTNING_POOL_SIZE; i++) {
+  const coreArr = new Float32Array(LIGHTNING_SEGS * 3);
+  const coreGeo = new THREE.BufferGeometry();
+  coreGeo.setAttribute("position", new THREE.BufferAttribute(coreArr, 3));
+  const coreMat = new THREE.LineBasicMaterial({
+    color: 0xe0faff,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending
+  });
+  const coreLine = new THREE.Line(coreGeo, coreMat);
+  coreLine.frustumCulled = false;
+  coreLine.visible = false;
+
+  const auraArr = new Float32Array(LIGHTNING_SEGS * 3);
+  const auraGeo = new THREE.BufferGeometry();
+  auraGeo.setAttribute("position", new THREE.BufferAttribute(auraArr, 3));
+  const auraMat = new THREE.LineBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.78,
+    blending: THREE.AdditiveBlending
+  });
+  const auraLine = new THREE.Line(auraGeo, auraMat);
+  auraLine.frustumCulled = false;
+  auraLine.visible = false;
+
+  vr.scene.add(coreLine, auraLine);
+  lightningPool.push({
+    coreLine,
+    auraLine,
+    coreArr,
+    auraArr,
+    coreMat,
+    auraMat,
+    start: new THREE.Vector3(),
+    end: new THREE.Vector3(),
+    life: 0,
+    maxLife: 0.28
+  });
+}
+let lightningCursor = 0;
+
+function spawnLightningArc(pStart, pEnd, colorHex = 0x38bdf8, duration = 0.28) {
+  const arc = lightningPool[lightningCursor];
+  lightningCursor = (lightningCursor + 1) % LIGHTNING_POOL_SIZE;
+  arc.start.copy(pStart);
+  arc.end.copy(pEnd);
+  arc.auraMat.color.setHex(colorHex);
+  arc.maxLife = duration;
+  arc.life = duration;
+  arc.coreLine.visible = true;
+  arc.auraLine.visible = true;
+  jitterLightningArc(arc, 1.0);
+}
+
+const _tmpDiff = new THREE.Vector3();
+const _tmpPerp1 = new THREE.Vector3();
+const _tmpPerp2 = new THREE.Vector3();
+function jitterLightningArc(arc, intensity = 1.0) {
+  _tmpDiff.copy(arc.end).sub(arc.start);
+  const len = Math.max(0.01, _tmpDiff.length());
+  _tmpPerp1.set(-_tmpDiff.z, 0, _tmpDiff.x);
+  if (_tmpPerp1.lengthSq() < 1e-4) _tmpPerp1.set(1, 0, 0);
+  _tmpPerp1.normalize();
+  _tmpPerp2.crossVectors(_tmpDiff, _tmpPerp1).normalize();
+
+  const spread = Math.min(0.45, len * 0.085) * intensity;
+  for (let s = 0; s < LIGHTNING_SEGS; s++) {
+    const t = s / (LIGHTNING_SEGS - 1);
+    const env = Math.sin(t * Math.PI);
+    const bx = arc.start.x + _tmpDiff.x * t;
+    const by = arc.start.y + _tmpDiff.y * t;
+    const bz = arc.start.z + _tmpDiff.z * t;
+
+    const j1 = s === 0 || s === LIGHTNING_SEGS - 1 ? 0 : (Math.random() - 0.5) * 2 * spread * env;
+    const j2 = s === 0 || s === LIGHTNING_SEGS - 1 ? 0 : (Math.random() - 0.5) * 2 * spread * env;
+    arc.coreArr[s * 3] = bx + _tmpPerp1.x * j1 + _tmpPerp2.x * j2;
+    arc.coreArr[s * 3 + 1] = by + _tmpPerp1.y * j1 + _tmpPerp2.y * j2;
+    arc.coreArr[s * 3 + 2] = bz + _tmpPerp1.z * j1 + _tmpPerp2.z * j2;
+
+    const k1 = j1 * 1.45 + (s === 0 || s === LIGHTNING_SEGS - 1 ? 0 : (Math.random() - 0.5) * spread * 0.8);
+    const k2 = j2 * 1.45 + (s === 0 || s === LIGHTNING_SEGS - 1 ? 0 : (Math.random() - 0.5) * spread * 0.8);
+    arc.auraArr[s * 3] = bx + _tmpPerp1.x * k1 + _tmpPerp2.x * k2;
+    arc.auraArr[s * 3 + 1] = by + _tmpPerp1.y * k1 + _tmpPerp2.y * k2;
+    arc.auraArr[s * 3 + 2] = bz + _tmpPerp1.z * k1 + _tmpPerp2.z * k2;
+  }
+  arc.coreLine.geometry.attributes.position.needsUpdate = true;
+  arc.auraLine.geometry.attributes.position.needsUpdate = true;
+}
+
+/* ----------------------------------------------------------------------------
+   7. SCORE, MANA CHARGE, COMBO & DAMAGE HELPERS
+   ---------------------------------------------------------------------------- */
+function addMana(amount) {
+  if (state.phase !== "playing") return;
+  const prev = state.mana;
+  state.mana = Math.min(100, state.mana + amount);
+  if (prev < 100 && state.mana >= 100 && !state.novaNotified) {
+    state.novaNotified = true;
+    vr.sfx.powerup();
+    vr.vibrate([30, 20, 45]);
+    vr.toast("🌟 ARCANE NOVA 100%! Clasp Hands or Gaze Gold Orb!", "#ffd700", 2.4);
+  }
+}
+
+function addScore(basePoints) {
+  const pts = Math.round(basePoints * state.combo);
+  state.score += pts;
+  if (state.score > state.best) {
+    state.best = state.score;
+    vr.saveBest(state.score);
+  }
+  return pts;
+}
+
+function bumpCombo() {
+  state.combo = Math.min(8, state.combo + (state.comboTimer > 0 ? 1 : 0));
+  if (state.comboTimer <= 0) state.combo = Math.max(1, state.combo);
+  state.comboTimer = 4.6;
+}
+
+function damageManaCore(dmg, warnText = "⚠️ MANA CORE HIT!") {
+  if (state.phase !== "playing") return;
+  state.coreHp = Math.max(0, state.coreHp - dmg);
+  state.combo = 1;
+  state.comboTimer = 0;
+  vr.sfx.hit();
+  vr.vibrate(45);
+  vr.particles.emit({
+    pos: CORE_POS,
+    count: 18,
+    color: 0xff3b5c,
+    speed: 3.8,
+    spread: 1.1,
+    life: 0.6,
+    gravity: 2.2
+  });
+  flashSpellLight(CORE_POS, 0xff2a55, 4.2, 0.25, 14);
+
+  if (state.coreHp <= 0) {
+    triggerGameOver();
+  } else if (state.coreHp <= 30) {
+    vr.toast(warnText, "#ff5c77", 1.1);
+  }
+}
+
+/* ----------------------------------------------------------------------------
+   8. PROCEDURAL 3D ENEMY BUILDERS (IMPS, GOLEMS, FROST WRAITHS, WYVERN BOSSES)
+   ---------------------------------------------------------------------------- */
+function getEnemyCenter(e, out = new THREE.Vector3()) {
+  return out.set(e.group.position.x, e.group.position.y + e.centerY, e.group.position.z);
+}
+
+function createEnemyHealthBar(widthScale = 1.0) {
+  const barGroup = new THREE.Group();
+  const bg = new THREE.Mesh(
+    shared.hpBgGeo,
+    new THREE.MeshBasicMaterial({ color: 0x090514, transparent: true, opacity: 0.75, side: THREE.DoubleSide })
+  );
+  const fillMat = new THREE.MeshBasicMaterial({ color: 0x38ef7d, side: THREE.DoubleSide });
+  const fill = new THREE.Mesh(shared.hpFillGeo, fillMat);
+  fill.position.z = 0.004;
+  barGroup.add(bg, fill);
+  barGroup.scale.setScalar(widthScale);
+  return { barGroup, fill, fillMat };
+}
+
+function spawnEnemy(type, spawnAngle) {
+  const group = new THREE.Group();
+  let hp = 32;
+  let speed = 3.9;
+  let scoreVal = 100;
+  let centerY = 0;
+  let hitRadius = 0.85;
+  let parts = {};
+
+  const waveScale = 1 + (state.wave - 1) * 0.12;
+
+  if (type === "imp") {
+    // SHADOW IMP: Fast horned bat-winged flyer
+    hp = Math.round(30 * waveScale);
+    speed = 3.8 + Math.min(1.6, state.wave * 0.14);
+    scoreVal = 100;
+    centerY = 0;
+    hitRadius = 0.88;
+
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: 0x2b124c,
+      emissive: 0x5b189a,
+      emissiveIntensity: 0.45,
+      roughness: 0.45,
+      metalness: 0.3
+    });
+    const wingMat = new THREE.MeshStandardMaterial({
+      color: 0x4c1d95,
+      emissive: 0x9333ea,
+      emissiveIntensity: 0.35,
+      roughness: 0.5
+    });
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2a85 });
+
+    const body = new THREE.Mesh(shared.impBodyGeo, bodyMat);
+    const hornL = new THREE.Mesh(shared.impHornGeo, wingMat);
+    hornL.position.set(-0.14, 0.28, 0.04);
+    hornL.rotation.z = 0.35;
+    const hornR = new THREE.Mesh(shared.impHornGeo, wingMat);
+    hornR.position.set(0.14, 0.28, 0.04);
+    hornR.rotation.z = -0.35;
+
+    const eyeL = new THREE.Mesh(shared.eyeGeo, eyeMat);
+    eyeL.position.set(-0.1, 0.07, 0.24);
+    const eyeR = new THREE.Mesh(shared.eyeGeo, eyeMat);
+    eyeR.position.set(0.1, 0.07, 0.24);
+
+    const wingPivotL = new THREE.Group();
+    wingPivotL.position.set(-0.2, 0.08, -0.04);
+    const wingMeshL = new THREE.Mesh(shared.impWingGeo, wingMat);
+    wingMeshL.position.x = -0.24;
+    wingPivotL.add(wingMeshL);
+
+    const wingPivotR = new THREE.Group();
+    wingPivotR.position.set(0.2, 0.08, -0.04);
+    const wingMeshR = new THREE.Mesh(shared.impWingGeo, wingMat);
+    wingMeshR.position.x = 0.24;
+    wingPivotR.add(wingMeshR);
+
+    const aura = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: vr.gfx.glowTexture("#d946ef"),
+        transparent: true,
+        opacity: 0.55,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    aura.scale.set(1.25, 1.25, 1);
+
+    group.add(body, hornL, hornR, eyeL, eyeR, wingPivotL, wingPivotR, aura);
+    const r = 19.5 + Math.random() * 3.5;
+    group.position.set(Math.sin(spawnAngle) * r, 1.85 + Math.random() * 1.45, -Math.cos(spawnAngle) * r);
+    parts = { wingPivotL, wingPivotR };
+  } else if (type === "golem") {
+    // OBSIDIAN GOLEM: Hulking armored ground marcher with molten core
+    hp = Math.round(92 * waveScale);
+    speed = 1.45 + Math.min(0.6, state.wave * 0.06);
+    scoreVal = 200;
+    centerY = 1.15;
+    hitRadius = 1.25;
+
+    const obsMat = new THREE.MeshStandardMaterial({
+      map: darkStoneTex,
+      color: 0x262138,
+      roughness: 0.65,
+      metalness: 0.45
+    });
+    const magmaMat = new THREE.MeshBasicMaterial({ color: 0xff6b00 });
+
+    const torso = new THREE.Mesh(shared.golemTorsoGeo, obsMat);
+    torso.position.y = 1.22;
+    torso.scale.set(1.15, 1.05, 0.9);
+
+    const coreGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), magmaMat);
+    coreGem.position.set(0, 1.24, 0.42);
+
+    const head = new THREE.Mesh(shared.golemHeadGeo, obsMat);
+    head.position.set(0, 1.88, 0.08);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.07, 0.14), magmaMat);
+    visor.position.set(0, 1.88, 0.25);
+
+    const armL = new THREE.Mesh(shared.golemLimbGeo, obsMat);
+    armL.position.set(-0.76, 1.18, 0);
+    const armR = new THREE.Mesh(shared.golemLimbGeo, obsMat);
+    armR.position.set(0.76, 1.18, 0);
+
+    const legL = new THREE.Mesh(shared.golemLimbGeo, obsMat);
+    legL.position.set(-0.32, 0.42, 0);
+    const legR = new THREE.Mesh(shared.golemLimbGeo, obsMat);
+    legR.position.set(0.32, 0.42, 0);
+
+    group.add(torso, coreGem, head, visor, armL, armR, legL, legR);
+    const r = CITADEL_RADIUS - 0.55;
+    group.position.set(Math.sin(spawnAngle) * r, 0, -Math.cos(spawnAngle) * r);
+    parts = { armL, armR, legL, legR, coreGem };
+
+    // Portal spawn burst on citadel stone rim
+    vr.particles.emit({
+      pos: new THREE.Vector3(group.position.x, 0.5, group.position.z),
+      count: 16,
+      color: 0xff7b00,
+      speed: 2.8,
+      spread: 0.9,
+      life: 0.6,
+      gravity: 1.5
+    });
+  } else if (type === "wraith") {
+    // FROST WRAITH: Spectral caster firing reflectable Dark Ice Bolts!
+    hp = Math.round(54 * waveScale);
+    speed = 2.55;
+    scoreVal = 175;
+    centerY = 0.2;
+    hitRadius = 1.05;
+
+    const cloakMat = new THREE.MeshStandardMaterial({
+      color: 0x0f2942,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.6,
+      roughness: 0.3,
+      metalness: 0.4,
+      side: THREE.DoubleSide
+    });
+    const iceMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
+
+    const cloak = new THREE.Mesh(shared.wraithCloakGeo, cloakMat);
+    cloak.position.y = -0.25;
+    const head = new THREE.Mesh(shared.wraithHeadGeo, cloakMat);
+    head.position.y = 0.56;
+    const eyeL = new THREE.Mesh(shared.eyeGeo, iceMat);
+    eyeL.position.set(-0.08, 0.58, 0.18);
+    const eyeR = new THREE.Mesh(shared.eyeGeo, iceMat);
+    eyeR.position.set(0.08, 0.58, 0.18);
+
+    const shardRing = new THREE.Group();
+    shardRing.position.y = 0.25;
+    for (let s = 0; s < 3; s++) {
+      const sa = (s / 3) * Math.PI * 2;
+      const sh = new THREE.Mesh(shared.wraithShardGeo, iceMat);
+      sh.scale.set(0.7, 1.6, 0.7);
+      sh.position.set(Math.cos(sa) * 0.58, 0, Math.sin(sa) * 0.58);
+      shardRing.add(sh);
+    }
+
+    const chargeFlare = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: vr.gfx.glowTexture("#38bdf8"),
+        transparent: true,
+        opacity: 0.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    chargeFlare.position.set(0, 0.35, 0.45);
+    chargeFlare.scale.set(0.9, 0.9, 1);
+
+    group.add(cloak, head, eyeL, eyeR, shardRing, chargeFlare);
+    const r = 17.5 + Math.random() * 2.5;
+    group.position.set(Math.sin(spawnAngle) * r, 1.7 + Math.random() * 0.7, -Math.cos(spawnAngle) * r);
+    parts = { shardRing, chargeFlare };
+  } else if (type === "wyvern") {
+    // VOID WYVERN BOSS (Wave 3+): Massive winged draconic boss!
+    const bossTier = Math.max(1, Math.floor(state.wave / 3));
+    hp = Math.round(320 + (bossTier - 1) * 160);
+    speed = 2.6;
+    scoreVal = 750;
+    centerY = 0.25;
+    hitRadius = 2.15;
+
+    const scaleMat = new THREE.MeshStandardMaterial({
+      color: 0x1e1136,
+      emissive: 0x581c87,
+      emissiveIntensity: 0.5,
+      roughness: 0.35,
+      metalness: 0.55
+    });
+    const membraneMat = new THREE.MeshStandardMaterial({
+      color: 0x7e22ce,
+      emissive: 0xc026d3,
+      emissiveIntensity: 0.45,
+      roughness: 0.4,
+      side: THREE.DoubleSide
+    });
+    const heartMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
+
+    const chest = new THREE.Mesh(new THREE.DodecahedronGeometry(0.78, 1), scaleMat);
+    chest.scale.set(1.0, 0.9, 1.45);
+    const heart = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), heartMat);
+    heart.position.set(0, -0.08, 0.78);
+
+    // Draconic neck, head, jaws & twin horns
+    const headGroup = new THREE.Group();
+    headGroup.position.set(0, 0.45, 1.25);
+    const skull = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.95, 6), scaleMat);
+    skull.rotation.x = Math.PI / 2;
+    const hornL = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.65, 5), membraneMat);
+    hornL.position.set(-0.22, 0.28, -0.35);
+    hornL.rotation.x = -0.8;
+    const hornR = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.65, 5), membraneMat);
+    hornR.position.set(0.22, 0.28, -0.35);
+    hornR.rotation.x = -0.8;
+    const mawGlow = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), heartMat);
+    mawGlow.position.set(0, -0.06, 0.28);
+    headGroup.add(skull, hornL, hornR, mawGlow);
+
+    // Massive 4.8m wingspan articulated dragon wings
+    const wingL = new THREE.Group();
+    wingL.position.set(-0.55, 0.28, 0.1);
+    const wPanelL1 = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.05, 0.95), membraneMat);
+    wPanelL1.position.set(-0.72, 0, -0.05);
+    const wPanelL2 = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.04, 0.72), membraneMat);
+    wPanelL2.position.set(-1.92, -0.08, -0.18);
+    wPanelL2.rotation.z = -0.18;
+    wingL.add(wPanelL1, wPanelL2);
+
+    const wingR = new THREE.Group();
+    wingR.position.set(0.55, 0.28, 0.1);
+    const wPanelR1 = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.05, 0.95), membraneMat);
+    wPanelR1.position.set(0.72, 0, -0.05);
+    const wPanelR2 = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.04, 0.72), membraneMat);
+    wPanelR2.position.set(1.92, -0.08, -0.18);
+    wPanelR2.rotation.z = 0.18;
+    wingR.add(wPanelR1, wPanelR2);
+
+    // Segmented whipping tail
+    const tailSegs = [];
+    for (let t = 0; t < 4; t++) {
+      const seg = new THREE.Mesh(
+        new THREE.ConeGeometry(0.26 - t * 0.045, 0.65, 6),
+        t === 3 ? membraneMat : scaleMat
+      );
+      seg.rotation.x = -Math.PI / 2;
+      seg.position.set(0, -0.05 * t, -1.1 - t * 0.56);
+      group.add(seg);
+      tailSegs.push(seg);
+    }
+
+    const bossAura = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: vr.gfx.glowTexture("#f43f5e"),
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    bossAura.scale.set(3.4, 3.4, 1);
+
+    group.add(chest, heart, headGroup, wingL, wingR, bossAura);
+    group.position.set(Math.sin(spawnAngle) * 23, 3.8, -Math.cos(spawnAngle) * 23);
+    parts = { wingL, wingR, tailSegs, heart, headGroup };
+
+    vr.sfx.spooky();
+    vr.sfx.explosion();
+    vr.toast("🐉 VOID WYVERN BOSS APPROACHES!", "#fb7185", 2.4);
+  }
+
+  // Overhead 3D Health Bar + Invisible Gaze/Raycast Collider Sphere
+  const hpUI = createEnemyHealthBar(type === "wyvern" ? 2.1 : type === "golem" ? 1.15 : 0.85);
+  hpUI.barGroup.position.set(0, centerY + (type === "wyvern" ? 1.55 : type === "golem" ? 1.12 : 0.78), 0);
+  group.add(hpUI.barGroup);
+
+  const collider = new THREE.Mesh(new THREE.SphereGeometry(hitRadius, 8, 6), invisibleHitMat);
+  collider.position.y = centerY;
+  group.add(collider);
+
+  vr.scene.add(group);
+
+  const enemy = {
+    type,
+    group,
+    hp,
+    maxHp: hp,
+    speed,
+    scoreVal,
+    centerY,
+    hitRadius,
+    parts,
+    hpUI,
+    angle: spawnAngle,
+    phase: Math.random() * Math.PI * 2,
+    attackTimer: type === "wraith" ? 2.1 + Math.random() : 1.5,
+    charging: false,
+    chargeTimer: 0,
+    stunTimer: 0,
+    hitFlash: 0,
+    dead: false
+  };
+
+  // Register enemy for both VR Hands-Free Gaze-Dwell lock-on AND direct Hand/Mouse raycast casting!
+  vr.registerInteractive(group, {
+    radius: hitRadius * 0.9,
+    dwell: true,
+    dwellTime: 0.58,
+    onActivate: (hand) => {
+      if (state.phase !== "playing" || enemy.dead) return;
+      const isDirectAction = hand && hand.justAction;
+      const hIdx = hand ? hand.index : 0;
+      if (hand) hand._castConsumedAt = vr.time;
+
+      if (isDirectAction) {
+        if (state.handCastCd[hIdx] > 0) return;
+        state.handCastCd[hIdx] = state.attunedSpell === "lightning" ? 0.44 : 0.27;
+        handAuras[hIdx].pulse = 1.0;
+      } else {
+        if (state.gazeCastCd > 0) return;
+        state.gazeCastCd = 0.55;
+        handAuras[0].pulse = 0.85;
+      }
+
+      const origin =
+        hand && hand.active ? hand.worldPos : new THREE.Vector3().setFromMatrixPosition(vr.camera.matrixWorld);
+      if (state.attunedSpell === "lightning") {
+        castChainLightning(origin, null, enemy);
+      } else {
+        const targetPos = getEnemyCenter(enemy);
+        const dir = targetPos.clone().sub(origin).normalize();
+        launchFireball(origin, dir, false, enemy);
+      }
+    }
+  });
+
+  enemies.push(enemy);
+  return enemy;
+}
+
+function removeEnemy(idx) {
+  const e = enemies[idx];
+  if (!e) return;
+  e.dead = true;
+  vr.unregisterInteractive(e.group);
+  vr.scene.remove(e.group);
+  enemies.splice(idx, 1);
+}
+
+function damageEnemy(enemy, dmg, hitColor = 0xff922b, knockback = 0) {
+  if (!enemy || enemy.dead || state.phase !== "playing") return false;
+  enemy.hp -= dmg;
+  enemy.hitFlash = 0.14;
+  bumpCombo();
+  addMana(enemy.type === "wyvern" ? 5 : 7);
+
+  const cPos = getEnemyCenter(enemy);
+  const ratio = Math.max(0, enemy.hp / enemy.maxHp);
+  enemy.hpUI.fill.scale.x = Math.max(0.001, ratio);
+  enemy.hpUI.fill.position.x = -(1 - ratio) * 0.455;
+  enemy.hpUI.fillMat.color.setHex(ratio > 0.5 ? 0x38ef7d : ratio > 0.25 ? 0xfbbf24 : 0xff4d6d);
+
+  if (knockback > 0 && enemy.type !== "wyvern") {
+    const push = new THREE.Vector3(cPos.x, 0, cPos.z).normalize().multiplyScalar(knockback);
+    enemy.group.position.x += push.x;
+    enemy.group.position.z += push.z;
+  }
+
+  if (enemy.hp <= 0) {
+    const pts = addScore(enemy.scoreVal);
+    addMana(enemy.type === "wyvern" ? 28 : 10);
+    vr.particles.emit({
+      pos: cPos,
+      count: enemy.type === "wyvern" ? 42 : 22,
+      color: hitColor,
+      speed: enemy.type === "wyvern" ? 5.8 : 4.0,
+      spread: 1.25,
+      life: 0.75,
+      gravity: 2.6
+    });
+    flashSpellLight(cPos, hitColor, 4.5, 0.3, 16);
+
+    if (enemy.type === "wyvern") {
+      vr.sfx.explosion();
+      vr.sfx.success();
+      state.coreHp = Math.min(state.maxCoreHp, state.coreHp + 20);
+      vr.toast(`🐉 WYVERN SLAIN! +${pts} (+20% CORE)`, "#ffd166", 2.2);
+    } else {
+      vr.sfx.hit();
+    }
+
+    const idx = enemies.indexOf(enemy);
+    if (idx !== -1) removeEnemy(idx);
+    return true;
+  }
+  return false;
+}
+
+/* ----------------------------------------------------------------------------
+   9. SPELL CASTING IMPLEMENTATIONS (FIREBALL, LIGHTNING, SHIELD, NOVA)
+   ---------------------------------------------------------------------------- */
+
+// SPELL 1: BLAZING FIREBALL WITH EMBER TRAIL & AoE SPLASH EXPLOSION
+function launchFireball(origin, direction, empowered = false, lockTarget = null) {
+  if (state.phase !== "playing") return;
+
+  const dir = direction.clone().normalize();
+
+  // Gentle cone aim-assist toward enemies within ~15° so VR hand throws feel heroic!
+  if (!lockTarget && enemies.length > 0) {
+    let bestEnemy = null;
+    let bestDot = 0.955; // ~17 deg cone
+    const toE = new THREE.Vector3();
+    for (const e of enemies) {
+      getEnemyCenter(e, toE).sub(origin);
+      const dist = toE.length();
+      if (dist > 34 || dist < 0.4) continue;
+      toE.divideScalar(dist);
+      const d = dir.dot(toE);
+      if (d > bestDot) {
+        bestDot = d;
+        bestEnemy = e;
+      }
+    }
+    if (bestEnemy) {
+      getEnemyCenter(bestEnemy, toE).sub(origin).normalize();
+      dir.lerp(toE, 0.58).normalize();
+      lockTarget = bestEnemy;
+    }
+  }
+
+  const fbGroup = new THREE.Group();
+  fbGroup.position.copy(origin).addScaledVector(dir, 0.25);
+
+  const core = new THREE.Mesh(shared.fbCoreGeo, shared.fbCoreMat);
+  const shell = new THREE.Mesh(shared.fbShellGeo, shared.fbShellMat);
+  const corona = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture(empowered ? "#ffd166" : "#ff6b00"),
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  const sc = empowered ? 1.28 : 0.95;
+  fbGroup.scale.setScalar(empowered ? 1.25 : 1.0);
+  corona.scale.set(sc, sc, 1);
+  fbGroup.add(core, shell, corona);
+  vr.scene.add(fbGroup);
+
+  vr.sfx.fireball();
+  vr.vibrate(empowered ? 32 : 20);
+  flashSpellLight(fbGroup.position, 0xff7b00, 3.2, 0.18, 10);
+
+  fireballs.push({
+    group: fbGroup,
+    shell,
+    vel: dir.multiplyScalar(empowered ? 25 : 21.5),
+    target: lockTarget,
+    empowered,
+    life: 1.85,
+    emitAcc: 0
+  });
+}
+
+function detonateFireball(pos, empowered = false) {
+  const radius = empowered ? 3.5 : 2.75;
+  const maxDmg = empowered ? 50 : 38;
+
+  vr.sfx.explosion();
+  vr.vibrate(30);
+  flashSpellLight(pos, 0xff7b00, 4.8, 0.32, 16);
+  vr.particles.emit({
+    pos,
+    count: empowered ? 32 : 22,
+    color: 0xff7b00,
+    speed: empowered ? 5.2 : 4.2,
+    spread: 1.2,
+    life: 0.65,
+    gravity: 2.5
+  });
+
+  // Expanding 3D magma plasma sphere + horizontal shockwave ring
+  const sphereMat = new THREE.MeshBasicMaterial({
+    color: 0xff8800,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const sphere = new THREE.Mesh(shared.expSphereGeo, sphereMat);
+  sphere.position.copy(pos);
+  sphere.scale.setScalar(0.25);
+
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xffd166,
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const ring = new THREE.Mesh(shared.expRingGeo, ringMat);
+  ring.position.copy(pos);
+  ring.rotation.x = -Math.PI / 2;
+  ring.scale.setScalar(0.3);
+
+  vr.scene.add(sphere, ring);
+  explosions.push({ sphere, sphereMat, ring, ringMat, radius, age: 0, dur: 0.32 });
+
+  // AoE Splash Damage across all enemies within blast radius
+  const eCenter = new THREE.Vector3();
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const e = enemies[i];
+    const dist = getEnemyCenter(e, eCenter).distanceTo(pos) - e.hitRadius * 0.45;
+    if (dist <= radius) {
+      const falloff = 1 - THREE.MathUtils.clamp(dist / (radius + 0.5), 0, 0.55);
+      damageEnemy(e, Math.round(maxDmg * falloff), 0xff7b00, empowered ? 0.65 : 0.4);
+    }
+  }
+}
+
+// SPELL 2: JAGGED 3D CHAIN LIGHTNING (JUMPS ACROSS UP TO 3 ENEMIES!)
+function castChainLightning(origin, aimDir = null, forcedFirstTarget = null) {
+  if (state.phase !== "playing") return;
+
+  vr.sfx.lightning();
+  vr.vibrate(32);
+
+  // Pick primary target: forced target, best in aim cone, or nearest visible threat
+  let first = forcedFirstTarget && !forcedFirstTarget.dead ? forcedFirstTarget : null;
+  const ePos = new THREE.Vector3();
+
+  if (!first && enemies.length > 0) {
+    let bestScore = -Infinity;
+    for (const e of enemies) {
+      getEnemyCenter(e, ePos);
+      const toE = ePos.clone().sub(origin);
+      const dist = toE.length();
+      if (dist > 30) continue;
+      toE.divideScalar(Math.max(0.01, dist));
+      const dot = aimDir ? aimDir.dot(toE) : 0.5;
+      if (aimDir && dot < 0.55) continue;
+      const score = dot * 3.0 - dist * 0.04;
+      if (score > bestScore) {
+        bestScore = score;
+        first = e;
+      }
+    }
+    // Fallback if no enemy inside cone: arc to closest enemy within 18m
+    if (!first && !aimDir) {
+      let minDist = 22;
+      for (const e of enemies) {
+        const d = getEnemyCenter(e, ePos).distanceTo(origin);
+        if (d < minDist) {
+          minDist = d;
+          first = e;
+        }
+      }
+    }
+  }
+
+  if (!first) {
+    // Crackling wild arc forward into the twilight sky for tactile spell feedback!
+    const wildDir = (aimDir || new THREE.Vector3(0, 0.05, -1)).clone().normalize();
+    const wildEnd = origin.clone().addScaledVector(wildDir, 13);
+    spawnLightningArc(origin, wildEnd, 0x38bdf8, 0.24);
+    flashSpellLight(origin, 0x38bdf8, 3.2, 0.2, 12);
+    vr.particles.emit({
+      pos: wildEnd,
+      count: 10,
+      color: 0x38bdf8,
+      speed: 3.0,
+      spread: 1.0,
+      life: 0.4,
+      gravity: 0.5
+    });
+    return;
+  }
+
+  // Build chain of up to 3 enemies
+  const hitChain = [first];
+  while (hitChain.length < 3) {
+    const prev = hitChain[hitChain.length - 1];
+    const prevCenter = getEnemyCenter(prev);
+    let nextBest = null;
+    let nextDist = 10.5; // Max chain jump distance
+    for (const cand of enemies) {
+      if (cand.dead || hitChain.includes(cand)) continue;
+      const d = getEnemyCenter(cand, ePos).distanceTo(prevCenter);
+      if (d < nextDist) {
+        nextDist = d;
+        nextBest = cand;
+      }
+    }
+    if (!nextBest) break;
+    hitChain.push(nextBest);
+  }
+
+  let prevPoint = origin.clone();
+  const dmgTable = [32, 25, 20];
+  let kills = 0;
+
+  for (let i = 0; i < hitChain.length; i++) {
+    const target = hitChain[i];
+    const targetCenter = getEnemyCenter(target);
+    spawnLightningArc(prevPoint, targetCenter, i === 0 ? 0x38bdf8 : 0xc084fc, 0.3);
+    vr.particles.emit({
+      pos: targetCenter,
+      count: 14,
+      color: i === 0 ? 0x7dd3fc : 0xd8b4fe,
+      speed: 3.6,
+      spread: 1.0,
+      life: 0.45,
+      gravity: 0.6
+    });
+    if (i === 0) flashSpellLight(targetCenter, 0x38bdf8, 4.4, 0.26, 15);
+    target.stunTimer = Math.max(target.stunTimer, 0.48);
+    if (damageEnemy(target, dmgTable[i], 0x38bdf8, 0.2)) kills++;
+    prevPoint = targetCenter;
+  }
+
+  if (hitChain.length >= 3 && kills >= 2) {
+    vr.toast(`⚡ TRIPLE CHAIN ARC! x${state.combo}`, "#38bdf8", 1.2);
+  }
+}
+
+// SPELL 3: ENEMY DARK ICE BOLTS & HEX SHIELD REFLECTION
+function spawnEnemyBolt(origin, targetPos, isBoss = false, sourceEnemy = null) {
+  const boltGroup = new THREE.Group();
+  boltGroup.position.copy(origin);
+
+  const spear = new THREE.Mesh(shared.boltConeGeo, shared.darkBoltMat);
+  spear.rotation.x = Math.PI / 2;
+  const inner = new THREE.Mesh(shared.boltConeGeo, shared.darkBoltCoreMat);
+  inner.rotation.x = Math.PI / 2;
+  inner.scale.setScalar(0.65);
+
+  const glow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture(isBoss ? "#f43f5e" : "#38bdf8"),
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  glow.scale.set(isBoss ? 0.85 : 0.65, isBoss ? 0.85 : 0.65, 1);
+
+  boltGroup.add(spear, inner, glow);
+  boltGroup.lookAt(targetPos);
+  vr.scene.add(boltGroup);
+
+  const dir = targetPos.clone().sub(origin).normalize();
+  const spd = isBoss ? 8.6 : 7.6;
+
+  enemyBolts.push({
+    group: boltGroup,
+    spear,
+    glow,
+    vel: dir.multiplyScalar(spd),
+    reflected: false,
+    sourceEnemy,
+    dmg: isBoss ? 12 : 9,
+    life: 4.5
+  });
+}
+
+// SPELL 4: ARCANE NOVA ULTIMATE (100% MANA SHOCKWAVE!)
+function castArcaneNova() {
+  if (state.phase !== "playing" || state.mana < 100 || state.novaCd > 0) return;
+  state.mana = 0;
+  state.novaNotified = false;
+  state.novaCd = 1.2;
+  state.skyBeamTimer = 1.4;
+
+  // Heal Mana Core +15% & clear all enemy dark projectiles
+  state.coreHp = Math.min(state.maxCoreHp, state.coreHp + 15);
+  for (let i = enemyBolts.length - 1; i >= 0; i--) {
+    const b = enemyBolts[i];
+    if (!b.reflected) {
+      vr.particles.emit({
+        pos: b.group.position,
+        count: 8,
+        color: 0xffd700,
+        speed: 3.0,
+        spread: 1.0,
+        life: 0.45,
+        gravity: 0.5
+      });
+      vr.scene.remove(b.group);
+      enemyBolts.splice(i, 1);
+    }
+  }
+
+  vr.sfx.explosion();
+  vr.sfx.powerup();
+  vr.vibrate([50, 30, 80]);
+  flashSpellLight(CORE_POS, 0xffd700, 7.5, 0.85, 32);
+
+  // Expanding Golden Nova Dome + Floor Rune Shockwave
+  const domeMat = new THREE.MeshBasicMaterial({
+    color: 0xffd166,
+    transparent: true,
+    opacity: 0.65,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const dome = new THREE.Mesh(shared.expSphereGeo, domeMat);
+  dome.position.copy(CORE_POS);
+
+  const wavePlaneMat = new THREE.MeshBasicMaterial({
+    map: runeTexGold,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const wavePlane = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), wavePlaneMat);
+  wavePlane.rotation.x = -Math.PI / 2;
+  wavePlane.position.set(0, 0.12, 0);
+
+  vr.scene.add(dome, wavePlane);
+  novaWaves.push({ dome, domeMat, wavePlane, wavePlaneMat, age: 0, dur: 0.9 });
+
+  vr.particles.emit({
+    pos: CORE_POS,
+    count: 55,
+    color: 0xffd700,
+    speed: 8.5,
+    spread: 1.4,
+    life: 0.95,
+    gravity: 1.2
+  });
+
+  // Vaporize nearby monsters & heavily damage Wyvern Bosses!
+  let vaporized = 0;
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const e = enemies[i];
+    const dmg = e.type === "wyvern" ? 190 : 999;
+    e.stunTimer = 1.4;
+    if (damageEnemy(e, dmg, 0xffd700, 1.4)) vaporized++;
+  }
+
+  vr.toast(
+    vaporized > 0 ? `🌟 ARCANE NOVA! ${vaporized} FOES VAPORIZED!` : "🌟 ARCANE NOVA UNLEASHED!",
+    "#ffd700",
+    2.2
+  );
+}
+
+/* ----------------------------------------------------------------------------
+   10. REGISTER INTERACTIVE LECTERN ORBS & RESTART PEDESTAL
+   ---------------------------------------------------------------------------- */
+function findNearestThreat(fromPos) {
+  let best = null;
+  let bestDist = Infinity;
+  const tmp = new THREE.Vector3();
+  for (const e of enemies) {
+    if (e.dead) continue;
+    const d = getEnemyCenter(e, tmp).distanceTo(fromPos);
+    if (d < bestDist) {
+      bestDist = d;
+      best = e;
+    }
+  }
+  return best;
+}
+
+vr.registerInteractive(fireOrb.group, {
+  radius: fireOrb.radius,
+  dwell: true,
+  dwellTime: fireOrb.dwellTime,
+  onActivate: (hand) => {
+    if (hand) hand._uiConsumedAt = vr.time;
+    if (state.phase !== "playing") return;
+    state.attunedSpell = "fire";
+    vr.sfx.click();
+    const target = findNearestThreat(fireOrb.group.position);
+    if (target) {
+      const dir = getEnemyCenter(target).sub(fireOrb.group.position).normalize();
+      launchFireball(fireOrb.group.position, dir, true, target);
+    } else {
+      const fwd = new THREE.Vector3();
+      vr.camera.getWorldDirection(fwd);
+      launchFireball(fireOrb.group.position, fwd, false);
+    }
+    vr.toast("🔥 FIREBALL ATTUNED", "#ff7b00", 1.0);
+  }
+});
+
+vr.registerInteractive(lightningOrb.group, {
+  radius: lightningOrb.radius,
+  dwell: true,
+  dwellTime: lightningOrb.dwellTime,
+  onActivate: (hand) => {
+    if (hand) hand._uiConsumedAt = vr.time;
+    if (state.phase !== "playing") return;
+    state.attunedSpell = "lightning";
+    const target = findNearestThreat(lightningOrb.group.position);
+    const fwd = new THREE.Vector3();
+    vr.camera.getWorldDirection(fwd);
+    castChainLightning(lightningOrb.group.position, target ? null : fwd, target);
+    vr.toast("⚡ CHAIN LIGHTNING ATTUNED", "#38bdf8", 1.0);
+  }
+});
+
+vr.registerInteractive(shieldOrb.group, {
+  radius: shieldOrb.radius,
+  dwell: true,
+  dwellTime: shieldOrb.dwellTime,
+  onActivate: (hand) => {
+    if (hand) hand._uiConsumedAt = vr.time;
+    if (state.phase !== "playing") return;
+    state.lecternShieldTimer = 5.5;
+    vr.sfx.shield();
+    vr.toast("🛡️ ARCANE SHIELD PROJECTED (5.5s)!", "#00f5d4", 1.3);
+  }
+});
+
+vr.registerInteractive(ultOrbGroup, {
+  radius: 0.36,
+  dwell: true,
+  dwellTime: 0.58,
+  onActivate: (hand) => {
+    if (hand) hand._uiConsumedAt = vr.time;
+    castArcaneNova();
+  }
+});
+
+vr.registerInteractive(restartGroup, {
+  radius: 0.55,
+  dwell: true,
+  dwellTime: 0.82,
+  onActivate: (hand) => {
+    if (hand) hand._uiConsumedAt = vr.time;
+    resetGame();
+  }
+});
+
+/* ----------------------------------------------------------------------------
+   11. WAVE DIRECTOR & GAME OVER / RESTART LIFECYCLE
+   ---------------------------------------------------------------------------- */
+function buildWaveQueue(waveNum) {
+  const q = [];
+  const impCount = 3 + waveNum * 2;
+  const wraithCount = waveNum >= 1 ? 1 + Math.floor(waveNum * 0.85) : 0;
+  const golemCount = waveNum >= 2 ? 1 + Math.floor((waveNum - 1) * 0.75) : 0;
+
+  for (let i = 0; i < impCount; i++) q.push("imp");
+  for (let i = 0; i < wraithCount; i++) q.push("wraith");
+  for (let i = 0; i < golemCount; i++) q.push("golem");
+
+  // Shuffle standard wave enemies cleanly
+  for (let i = q.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = q[i];
+    q[i] = q[j];
+    q[j] = tmp;
+  }
+
+  // Wave 3+ Wyvern Boss arrives!
+  if (waveNum >= 3 && waveNum % 3 === 0) {
+    q.splice(Math.min(2, q.length), 0, "wyvern");
+  } else if (waveNum >= 5 && waveNum % 3 === 2) {
+    q.push("wyvern");
+  }
+  return q;
+}
+
+function startWave(waveNum) {
+  state.wave = waveNum;
+  state.spawnQueue = buildWaveQueue(waveNum);
+  state.spawnTimer = 0.9;
+  state.betweenWaveTimer = 0;
+  if (waveNum > 1) {
+    vr.sfx.powerup();
+    vr.toast(
+      waveNum % 3 === 0 ? `⚔️ WAVE ${waveNum} — WYVERN BOSS!` : `✨ WAVE ${waveNum} BEGINS!`,
+      "#c084fc",
+      1.8
+    );
+  }
+}
+
+function triggerGameOver() {
+  state.phase = "gameover";
+  state.shieldActive = false;
+  shieldGroup.visible = false;
+  ultOrbGroup.visible = false;
+  restartGroup.visible = true;
+  warnLeftSprite.visible = false;
+  warnRightSprite.visible = false;
+
+  const isNew = vr.saveBest(state.score);
+  if (isNew) state.best = state.score;
+  vr.sfx.error();
+  vr.sfx.explosion();
+  vr.toast(
+    isNew ? `🏆 NEW HIGH SCORE: ${state.score}!` : `💎 MANA CORE SHATTERED • SCORE ${state.score}`,
+    isNew ? "#ffd700" : "#ff5c77",
+    3.2
+  );
+}
+
+function resetGame() {
+  for (let i = enemies.length - 1; i >= 0; i--) removeEnemy(i);
+  for (const fb of fireballs) vr.scene.remove(fb.group);
+  fireballs.length = 0;
+  for (const b of enemyBolts) vr.scene.remove(b.group);
+  enemyBolts.length = 0;
+  for (const arc of lightningPool) {
+    arc.life = 0;
+    arc.coreLine.visible = false;
+    arc.auraLine.visible = false;
+  }
+
+  state.phase = "playing";
+  state.score = 0;
+  state.best = vr.getBest();
+  state.coreHp = 100;
+  state.mana = 30;
+  state.novaNotified = false;
+  state.combo = 1;
+  state.comboTimer = 0;
+  state.attunedSpell = "fire";
+  state.lecternShieldTimer = 0;
+  state.skyBeamTimer = 0.8;
+
+  restartGroup.visible = false;
+  vr.sfx.success();
+  vr.toast("🧙‍♂️ DEFEND THE MANA CORE!", "#c084fc", 1.8);
+  startWave(1);
+}
+
+// Kick off Wave 1 ready for player launch
+startWave(1);
+
+/* ----------------------------------------------------------------------------
+   12. MAIN 60FPS VR GAME LOOP
+   ---------------------------------------------------------------------------- */
+const _camPos = new THREE.Vector3();
+const _camDir = new THREE.Vector3();
+const _camFwdXZ = new THREE.Vector3();
+const _camRightXZ = new THREE.Vector3();
+const _shieldTargetPos = new THREE.Vector3();
+const _tmpVecA = new THREE.Vector3();
+const _tmpVecB = new THREE.Vector3();
+
+vr.start((dt, time) => {
+  vr.camera.getWorldPosition(_camPos);
+  vr.camera.getWorldDirection(_camDir);
+  _camFwdXZ.set(_camDir.x, 0, _camDir.z);
+  if (_camFwdXZ.lengthSq() < 1e-4) _camFwdXZ.set(0, 0, -1);
+  _camFwdXZ.normalize();
+  _camRightXZ.set(-_camFwdXZ.z, 0, _camFwdXZ.x);
+
+  // 1. Update pooled dynamic spell PointLights
+  for (const slot of spellLights) {
+    if (slot.timer > 0) {
+      slot.timer -= dt;
+      if (slot.timer <= 0) {
+        slot.light.intensity = 0;
+        slot.light.position.y = -100;
+      } else {
+        slot.light.intensity = slot.peak * (slot.timer / slot.maxTime);
+      }
+    }
+  }
+
+  // 2. Animate Sky-Citadel Magic Runes, Obelisks, Floating Isles & Drifting Mana Motes
+  const novaBoost = state.skyBeamTimer > 0 ? 3.5 : 1.0;
+  if (state.skyBeamTimer > 0) state.skyBeamTimer -= dt;
+
+  outerFloorRunes.rotation.z += dt * 0.11 * novaBoost;
+  innerFloorRunes.rotation.z -= dt * 0.22 * novaBoost;
+  outerFloorRunes.material.opacity = 0.52 + Math.sin(time * 2.2) * 0.12;
+  innerFloorRunes.material.opacity = 0.48 + Math.cos(time * 2.8) * 0.12;
+
+  for (const isle of floatingIsles) {
+    isle.mesh.position.y = isle.baseY + Math.sin(time * 0.8 + isle.phase) * 0.55;
+    isle.shard.rotation.y = time * 1.4 + isle.phase;
+  }
+
+  for (const ob of obelisks) {
+    ob.crown.position.y = 5.65 + Math.sin(time * 2.1 + ob.phase) * 0.18;
+    ob.crown.rotation.y = time * 1.3 + ob.phase;
+    const pulse = 2.1 + Math.sin(time * 3.2 + ob.phase) * 0.35;
+    ob.halo.scale.set(pulse, pulse, 1);
+    if (state.skyBeamTimer > 0) {
+      ob.skyBeam.visible = true;
+      ob.skyBeam.material.opacity = Math.min(0.75, state.skyBeamTimer * 0.8);
+    } else {
+      ob.skyBeam.visible = false;
+    }
+  }
+
+  // Animate Central Mana Core Crystal
+  const hpPct = state.coreHp / state.maxCoreHp;
+  manaCoreCrystal.position.y = CORE_POS.y + Math.sin(time * 2.4) * 0.08;
+  manaCoreCrystal.rotation.y = time * 1.1;
+  manaRing1.position.y = manaCoreCrystal.position.y;
+  manaRing2.position.y = manaCoreCrystal.position.y;
+  manaRing1.rotation.x = time * 1.5;
+  manaRing1.rotation.y = time * 0.9;
+  manaRing2.rotation.y = -time * 1.35;
+  manaRing2.rotation.z = time * 0.8;
+
+  const healthyHex = hpPct > 0.35 ? 0xc084fc : 0xff3b5c;
+  manaCoreMat.emissive.setHex(healthyHex);
+  manaCoreMat.emissiveIntensity = hpPct > 0.35 ? 1.05 + Math.sin(time * 3.5) * 0.2 : 1.3 + Math.sin(time * 11) * 0.5;
+  coreLight.color.setHex(healthyHex);
+  coreLight.intensity = 2.8 + Math.sin(time * 3.5) * 0.45;
+
+  // Drift ambient mana motes upward around the citadel
+  for (let i = 0; i < MOTE_COUNT; i++) {
+    const m = moteMeta[i];
+    m.y += m.speed * dt;
+    m.a += m.spin * dt;
+    if (m.y > 6.8) m.y = 0.2;
+    motePos[i * 3] = Math.cos(m.a) * m.r;
+    motePos[i * 3 + 1] = m.y;
+    motePos[i * 3 + 2] = Math.sin(m.a) * m.r;
+  }
+  moteGeo.attributes.position.needsUpdate = true;
+
+  // Animate Semicircular Spell-Lectern Orbs & Golden Ultimate Orb
+  const orbs = [
+    { o: fireOrb, active: state.attunedSpell === "fire" },
+    { o: lightningOrb, active: state.attunedSpell === "lightning" },
+    { o: shieldOrb, active: state.shieldActive }
+  ];
+  for (let idx = 0; idx < orbs.length; idx++) {
+    const { o, active } = orbs[idx];
+    o.group.position.y = o.baseY + Math.sin(time * 2.6 + idx * 1.4) * 0.03;
+    o.mesh.rotation.y = time * 1.6 + idx;
+    o.ring.rotation.x = Math.sin(time * 2 + idx) * 0.65;
+    o.ring.rotation.y = time * 2.2;
+    const s = active ? 1.24 : 0.96;
+    o.mesh.scale.setScalar(s);
+    o.halo.scale.setScalar(active ? 0.72 : 0.48);
+  }
+
+  const manaFrac = THREE.MathUtils.clamp(state.mana / 100, 0, 1);
+  if (state.phase === "playing" && state.mana >= 100) {
+    ultOrbGroup.visible = true;
+    ultChargeVisual.visible = false;
+    ultOrbGroup.position.y = 1.42 + Math.sin(time * 3.8) * 0.04;
+    ultGimbal1.rotation.x = time * 2.6;
+    ultGimbal1.rotation.y = time * 1.8;
+    ultGimbal2.rotation.y = -time * 2.4;
+    ultGimbal2.rotation.z = time * 1.9;
+    const hs = 0.85 + Math.sin(time * 6) * 0.14;
+    ultHalo.scale.set(hs, hs, 1);
+  } else {
+    ultOrbGroup.visible = false;
+    ultChargeVisual.visible = state.phase === "playing";
+    ultSeedMesh.scale.setScalar(0.4 + manaFrac * 0.85);
+    ultSeedMesh.rotation.y = time * 1.8;
+    ultChargeRing.rotation.x = time * 1.4;
+    ultChargeRing.scale.setScalar(0.55 + manaFrac * 0.65);
+  }
+
+  // Animate 3D Restart Crystal if Game Over
+  if (state.phase === "gameover") {
+    restartCrystal.rotation.y = time * 1.6;
+    restartCrystal.position.y = Math.sin(time * 2.5) * 0.06;
+    restartRing.rotation.x = Math.sin(time * 1.8) * 0.6;
+    restartRing.rotation.y = time * 1.4;
+  }
+
+  // 3. Hand Arcane Rune Circles & Gesture Spell Casting
+  state.gazeCastCd = Math.max(0, state.gazeCastCd - dt);
+  state.novaCd = Math.max(0, state.novaCd - dt);
+  state.shieldSoundCd = Math.max(0, state.shieldSoundCd - dt);
+  state.lecternShieldTimer = Math.max(0, state.lecternShieldTimer - dt);
+
+  let palmShieldHand = null;
+  for (let i = 0; i < 2; i++) {
+    const h = vr.hands[i];
+    const aura = handAuras[i];
+    state.handCastCd[i] = Math.max(0, state.handCastCd[i] - dt);
+    state.handLightningCd[i] = Math.max(0, state.handLightningCd[i] - dt);
+    aura.pulse = Math.max(0, aura.pulse - dt * 2.8);
+
+    if (!h.active) continue;
+
+    // Determine active elemental color for hand rune circle & orbiting motes
+    const isLightningPose = h.point || h.peace || (i === 0 && state.attunedSpell === "lightning" && !h.openPalm);
+    const isShieldPose =
+      h.openPalm || (i === 1 && h.tracked && h.localPos.y > -0.18 && !h.pinch && !h.fist && !h.point && !h.peace);
+    const novaReadyGlow = state.mana >= 100 && vr.hands[0].active && vr.hands[1].active;
+
+    const elemHex = novaReadyGlow
+      ? 0xffd700
+      : isShieldPose
+      ? 0x00f5d4
+      : isLightningPose
+      ? 0x38bdf8
+      : 0xff7b00;
+
+    aura.innerDisc.rotation.z += dt * (2.2 + aura.pulse * 5);
+    aura.outerDisc.rotation.z -= dt * (1.4 + aura.pulse * 4);
+    const discScale = 1 + aura.pulse * 0.45 + (h.action ? 0.16 : 0);
+    aura.innerDisc.scale.setScalar(discScale);
+    aura.outerDisc.scale.setScalar(discScale);
+    aura.glowSprite.material.color.setHex(elemHex);
+
+    for (let m = 0; m < 3; m++) {
+      const ma = time * 3.4 + (m / 3) * Math.PI * 2 + i;
+      const mr = 0.068 + aura.pulse * 0.025;
+      aura.motes[m].position.set(Math.cos(ma) * mr, Math.sin(ma) * mr, Math.sin(ma * 2) * 0.018);
+      aura.motes[m].material.color.setHex(elemHex);
+    }
+
+    if (state.phase !== "playing") continue;
+
+    if (isShieldPose && !palmShieldHand) {
+      palmShieldHand = h;
+    }
+
+    // CHAIN LIGHTNING GESTURE: Point (1 finger) or Peace (2 fingers) / Keys 1 & 2
+    if ((h.point || h.peace) && state.handLightningCd[i] <= 0) {
+      state.handLightningCd[i] = 0.62;
+      aura.pulse = 1.0;
+      castChainLightning(h.worldPos, h.forward, null);
+      continue;
+    }
+
+    // FIREBALL (or attuned Lightning) GESTURE:
+    // 1) Pinch / Fist tap (`h.justAction`) when not consumed by an interactive orb/enemy
+    const notConsumed = h._uiConsumedAt !== vr.time && h._castConsumedAt !== vr.time;
+    const flickForward =
+      h.tracked &&
+      (h.action || h.justReleasedAction) &&
+      h.localVel.z < -0.58 &&
+      h.speed > 0.95 &&
+      state.handCastCd[i] <= 0;
+
+    if ((h.justAction && notConsumed && state.handCastCd[i] <= 0) || flickForward) {
+      state.handCastCd[i] = 0.27;
+      aura.pulse = 1.0;
+      if (state.attunedSpell === "lightning" && !flickForward && state.handLightningCd[i] <= 0) {
+        state.handLightningCd[i] = 0.5;
+        castChainLightning(h.worldPos, h.forward, null);
+      } else {
+        launchFireball(h.worldPos, h.forward, flickForward);
+      }
+    }
+  }
+
+  // ARCANE NOVA ULTIMATE TRIGGER: Two hands brought close together OR Key Enter / KeyN
+  if (state.phase === "playing" && state.mana >= 100 && state.novaCd <= 0) {
+    const twoHandsClose =
+      vr.hands[0].active &&
+      vr.hands[1].active &&
+      (vr.hands[0].localPos.distanceTo(vr.hands[1].localPos) < 0.26 ||
+        vr.hands[0].worldPos.distanceTo(vr.hands[1].worldPos) < 0.28);
+    if (twoHandsClose || vr.keys.Enter || vr.keys.KeyN) {
+      castArcaneNova();
+    }
+  }
+
+  // ARCANE SHIELD UPDATE: OpenPalm / Space / Secondary Hand Up / 5.5s Lectern Ward
+  const wantShield = state.phase === "playing" && (!!palmShieldHand || state.lecternShieldTimer > 0);
+  if (wantShield && !state.shieldActive && state.shieldSoundCd <= 0) {
+    vr.sfx.shield();
+    state.shieldSoundCd = 0.55;
+  }
+  state.shieldActive = wantShield;
+  shieldGroup.visible = wantShield;
+
+  if (wantShield) {
+    _tmpVecA.copy(_camDir);
+    if (palmShieldHand && palmShieldHand.tracked) {
+      _tmpVecA.lerp(palmShieldHand.forward, 0.36).normalize();
+    }
+    _shieldTargetPos.copy(_camPos).addScaledVector(_tmpVecA, 0.96);
+    _shieldTargetPos.y -= 0.05;
+    if (shieldGroup.position.lengthSq() < 0.01) {
+      shieldGroup.position.copy(_shieldTargetPos);
+    } else {
+      shieldGroup.position.lerp(_shieldTargetPos, Math.min(1, dt * 18));
+    }
+    shieldGroup.lookAt(_camPos);
+
+    state.shieldFlash = Math.max(0, state.shieldFlash - dt * 3.5);
+    shieldRunePlane.rotation.z -= dt * 1.4;
+    shieldHexMesh.rotation.z = Math.sin(time * 1.5) * 0.08;
+    shieldHexMat.opacity = 0.68 + Math.sin(time * 6) * 0.1 + state.shieldFlash * 0.35;
+    const sc = 1.0 + state.shieldFlash * 0.18;
+    shieldGroup.scale.setScalar(sc);
+  }
+
+  // 4. Update Active Fireballs, Explosions, Chain Lightning Arcs & Nova Shockwaves
+  for (let i = fireballs.length - 1; i >= 0; i--) {
+    const fb = fireballs[i];
+    fb.life -= dt;
+    fb.shell.rotation.x += dt * 9;
+    fb.shell.rotation.y += dt * 11;
+
+    // Gentle tracking toward locked target
+    if (fb.target && !fb.target.dead) {
+      getEnemyCenter(fb.target, _tmpVecA).sub(fb.group.position).normalize();
+      const spd = fb.vel.length();
+      fb.vel.normalize().lerp(_tmpVecA, Math.min(1, dt * 3.8)).normalize().multiplyScalar(spd);
+    }
+
+    fb.group.position.addScaledVector(fb.vel, dt);
+    fb.emitAcc += dt;
+    if (fb.emitAcc >= 0.03) {
+      fb.emitAcc = 0;
+      vr.particles.emit({
+        pos: fb.group.position,
+        count: 2,
+        color: fb.empowered ? 0xffd166 : 0xff6b00,
+        speed: 1.1,
+        spread: 0.45,
+        life: 0.32,
+        gravity: -0.5
+      });
+    }
+
+    let hit = fb.life <= 0 || fb.group.position.y <= 0.14;
+    if (!hit) {
+      for (const e of enemies) {
+        if (e.dead) continue;
+        const d = getEnemyCenter(e, _tmpVecA).distanceTo(fb.group.position);
+        if (d <= e.hitRadius * 0.85 + 0.24) {
+          hit = true;
+          break;
+        }
+      }
+    }
+
+    if (hit) {
+      const impactPos = fb.group.position.clone();
+      if (impactPos.y < 0.18) impactPos.y = 0.18;
+      vr.scene.remove(fb.group);
+      fireballs.splice(i, 1);
+      detonateFireball(impactPos, fb.empowered);
+    }
+  }
+
+  for (let i = explosions.length - 1; i >= 0; i--) {
+    const ex = explosions[i];
+    ex.age += dt;
+    const t = ex.age / ex.dur;
+    if (t >= 1) {
+      vr.scene.remove(ex.sphere, ex.ring);
+      ex.sphereMat.dispose();
+      ex.ringMat.dispose();
+      explosions.splice(i, 1);
+      continue;
+    }
+    const ease = 1 - Math.pow(1 - t, 3);
+    ex.sphere.scale.setScalar(0.25 + ex.radius * 0.78 * ease);
+    ex.sphereMat.opacity = (1 - t) * 0.72;
+    ex.ring.scale.setScalar(0.35 + ex.radius * 1.15 * ease);
+    ex.ringMat.opacity = (1 - t) * 0.88;
+  }
+
+  for (const arc of lightningPool) {
+    if (arc.life <= 0) continue;
+    arc.life -= dt;
+    if (arc.life <= 0) {
+      arc.coreLine.visible = false;
+      arc.auraLine.visible = false;
+    } else {
+      const frac = arc.life / arc.maxLife;
+      arc.coreMat.opacity = frac;
+      arc.auraMat.opacity = frac * 0.82;
+      jitterLightningArc(arc, 0.7 + frac * 0.5);
+    }
+  }
+
+  for (let i = novaWaves.length - 1; i >= 0; i--) {
+    const nw = novaWaves[i];
+    nw.age += dt;
+    const t = nw.age / nw.dur;
+    if (t >= 1) {
+      vr.scene.remove(nw.dome, nw.wavePlane);
+      nw.domeMat.dispose();
+      nw.wavePlaneMat.dispose();
+      novaWaves.splice(i, 1);
+      continue;
+    }
+    const r = 0.8 + t * 26;
+    nw.dome.scale.setScalar(r);
+    nw.domeMat.opacity = (1 - t) * 0.55;
+    nw.wavePlane.scale.setScalar(r * 1.1);
+    nw.wavePlane.rotation.z += dt * 3.5;
+    nw.wavePlaneMat.opacity = (1 - t) * 0.92;
+  }
+
+  // 5. Update Enemy Dark Ice Bolts & Arcane Shield Reflection!
+  for (let i = enemyBolts.length - 1; i >= 0; i--) {
+    const b = enemyBolts[i];
+    b.life -= dt;
+    b.group.position.addScaledVector(b.vel, dt);
+
+    if (b.life <= 0) {
+      vr.scene.remove(b.group);
+      enemyBolts.splice(i, 1);
+      continue;
+    }
+
+    if (!b.reflected) {
+      // Check Hexagonal Arcane Shield block & reflection!
+      if (state.shieldActive) {
+        const distToShield = b.group.position.distanceTo(shieldGroup.position);
+        const distToCam = b.group.position.distanceTo(_camPos);
+        _tmpVecA.copy(b.group.position).sub(_camPos).normalize();
+        _tmpVecB.copy(shieldGroup.position).sub(_camPos).normalize();
+        const inFrontCone = distToCam < 1.75 && _tmpVecA.dot(_tmpVecB) > 0.62;
+
+        if (distToShield < 1.2 || inFrontCone) {
+          b.reflected = true;
+          state.shieldFlash = 1.0;
+          bumpCombo();
+          const pts = addScore(40);
+          addMana(12);
+
+          vr.sfx.shield();
+          vr.sfx.tone(920, 0.12, "triangle", 0.12, 1.45);
+          vr.vibrate(35);
+          vr.toast(`🛡️ REFLECTED! +${pts}`, "#00f5d4", 0.95);
+
+          vr.particles.emit({
+            pos: b.group.position,
+            count: 16,
+            color: 0x00f5d4,
+            speed: 3.8,
+            spread: 1.0,
+            life: 0.45,
+            gravity: 0.5
+          });
+          flashSpellLight(b.group.position, 0x00f5d4, 4.0, 0.22, 12);
+
+          // Aim reflected bolt straight back at attacker (or nearest threat)
+          b.spear.material = shared.reflBoltMat;
+          b.glow.material.color.setHex(0x00f5d4);
+          const reflectTarget =
+            b.sourceEnemy && !b.sourceEnemy.dead ? b.sourceEnemy : findNearestThreat(b.group.position);
+          if (reflectTarget) {
+            getEnemyCenter(reflectTarget, _tmpVecA).sub(b.group.position).normalize();
+          } else {
+            _tmpVecA.copy(_camDir);
+          }
+          b.vel.copy(_tmpVecA).multiplyScalar(17.5);
+          b.group.lookAt(b.group.position.clone().add(b.vel));
+          b.life = 2.6;
+          b.targetEnemy = reflectTarget;
+          continue;
+        }
+      }
+
+      // Unblocked bolt hits Wizard / Mana Conduit
+      const playerTarget = _tmpVecA.set(DAIS_POS.x, 1.52, DAIS_POS.z - 0.15);
+      if (b.group.position.distanceTo(playerTarget) < 0.55 || b.group.position.distanceTo(CORE_POS) < 0.65) {
+        damageManaCore(b.dmg, "❄️ DARK BOLT HIT! Raise Shield (Palm / Space)!");
+        vr.scene.remove(b.group);
+        enemyBolts.splice(i, 1);
+      }
+    } else {
+      // Reflected bolt homes gently into monsters for massive 58 arcane damage!
+      if (b.targetEnemy && !b.targetEnemy.dead) {
+        getEnemyCenter(b.targetEnemy, _tmpVecA).sub(b.group.position).normalize();
+        b.vel.normalize().lerp(_tmpVecA, Math.min(1, dt * 7)).normalize().multiplyScalar(18);
+      }
+      for (let j = enemies.length - 1; j >= 0; j--) {
+        const e = enemies[j];
+        if (getEnemyCenter(e, _tmpVecA).distanceTo(b.group.position) < e.hitRadius + 0.35) {
+          damageEnemy(e, 58, 0x00f5d4, 0.7);
+          vr.sfx.explosion();
+          vr.scene.remove(b.group);
+          enemyBolts.splice(i, 1);
+          break;
+        }
+      }
+    }
+  }
+
+  // 6. Gameplay Wave Spawning, Enemy AI & Directional Warnings
+  if (state.phase === "playing") {
+    // Passive Mana Core charge & combo decay
+    addMana(dt * 1.9);
+    if (state.comboTimer > 0) {
+      state.comboTimer -= dt;
+      if (state.comboTimer <= 0) state.combo = 1;
+    }
+
+    // Spawn monsters strictly within +-105° forward arc so seated VR players aren't ambushed silently from behind!
+    if (state.spawnQueue.length > 0) {
+      state.spawnTimer -= dt;
+      if (state.spawnTimer <= 0) {
+        const nextType = state.spawnQueue.shift();
+        const maxArc = nextType === "wyvern" ? 0.85 : nextType === "golem" ? 1.58 : 1.82; // <= ~104 deg
+        const spawnAngle = (Math.random() * 2 - 1) * maxArc;
+        spawnEnemy(nextType, spawnAngle);
+        const baseInterval = Math.max(0.85, 2.25 - state.wave * 0.12);
+        state.spawnTimer = nextType === "wyvern" ? 2.8 : baseInterval * (0.75 + Math.random() * 0.5);
+      }
+    } else if (enemies.length === 0) {
+      // Wave cleared! Brief breather + Core regeneration
+      if (state.betweenWaveTimer === 0) {
+        state.betweenWaveTimer = 2.6;
+        state.skyBeamTimer = 1.0;
+        const heal = 12;
+        state.coreHp = Math.min(state.maxCoreHp, state.coreHp + heal);
+        const bonus = addScore(150 + state.wave * 50);
+        vr.sfx.success();
+        vr.toast(`✨ WAVE ${state.wave} CLEARED! +${bonus} (+${heal}% CORE)`, "#4cff9a", 2.1);
+      } else {
+        state.betweenWaveTimer -= dt;
+        if (state.betweenWaveTimer <= 0) {
+          startWave(state.wave + 1);
+        }
+      }
+    }
+  }
+
+  // Update enemies & compute off-FOV directional warnings
+  let threatLeft = false;
+  let threatRight = false;
+  let incomingBoltWarn = false;
+
+  for (const b of enemyBolts) {
+    if (b.reflected) continue;
+    incomingBoltWarn = true;
+    _tmpVecA.set(b.group.position.x - _camPos.x, 0, b.group.position.z - _camPos.z).normalize();
+    if (_camFwdXZ.dot(_tmpVecA) < 0.78) {
+      if (_camRightXZ.dot(_tmpVecA) < 0) threatLeft = true;
+      else threatRight = true;
+    }
+  }
+
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const e = enemies[i];
+    if (e.dead) continue;
+
+    // Billboard overhead HP bar toward camera & tactile hit-recoil pulse
+    e.hpUI.barGroup.lookAt(_camPos);
+    if (e.hitFlash > 0) {
+      e.hitFlash = Math.max(0, e.hitFlash - dt);
+      e.group.scale.setScalar(1 + (e.hitFlash / 0.14) * 0.12);
+    } else {
+      e.group.scale.setScalar(1);
+    }
+
+    // Off-FOV directional threat detection relative to player's current head gaze
+    _tmpVecA.set(e.group.position.x - _camPos.x, 0, e.group.position.z - _camPos.z);
+    const distFromPlayer = _tmpVecA.length();
+    if (distFromPlayer > 0.1) {
+      _tmpVecA.divideScalar(distFromPlayer);
+      if (_camFwdXZ.dot(_tmpVecA) < 0.72) {
+        if (_camRightXZ.dot(_tmpVecA) < 0) threatLeft = true;
+        else threatRight = true;
+      }
+    }
+
+    const moveFactor = e.stunTimer > 0 ? 0.22 : 1.0;
+    if (e.stunTimer > 0) e.stunTimer -= dt;
+
+    if (e.type === "imp") {
+      // Flapping bat wings & sinusoidal swoop toward Mana Core
+      const flap = Math.sin(time * 22 + e.phase) * 0.75;
+      e.parts.wingPivotL.rotation.z = flap;
+      e.parts.wingPivotR.rotation.z = -flap;
+
+      _tmpVecB.copy(CORE_POS).sub(e.group.position);
+      const distCore = _tmpVecB.length();
+      e.group.lookAt(CORE_POS);
+
+      if (distCore > 1.7) {
+        _tmpVecB.divideScalar(distCore);
+        const strafe = Math.cos(time * 3.2 + e.phase) * 1.6;
+        e.group.position.x += (_tmpVecB.x * e.speed + -_tmpVecB.z * strafe * 0.45) * moveFactor * dt;
+        e.group.position.z += (_tmpVecB.z * e.speed + _tmpVecB.x * strafe * 0.45) * moveFactor * dt;
+        e.group.position.y = THREE.MathUtils.lerp(
+          e.group.position.y,
+          1.35 + Math.sin(time * 4 + e.phase) * 0.35,
+          dt * 2
+        );
+      } else if (state.phase === "playing") {
+        // Active Arcane Shield repulses close swooping Imps!
+        if (state.shieldActive && e.group.position.distanceTo(shieldGroup.position) < 1.55) {
+          damageEnemy(e, 14, 0x00f5d4, 1.8);
+          vr.sfx.shield();
+          continue;
+        }
+        e.attackTimer -= dt;
+        if (e.attackTimer <= 0) {
+          e.attackTimer = 1.35;
+          damageManaCore(6, "🦇 SHADOW IMP ATTACKING CORE!");
+        }
+      }
+    } else if (e.type === "golem") {
+      // Heavy stomping gait cycle marching toward Mana Core
+      const walk = Math.sin(time * 5.2 + e.phase);
+      e.parts.legL.rotation.x = walk * 0.45;
+      e.parts.legR.rotation.x = -walk * 0.45;
+      e.parts.armL.rotation.x = -walk * 0.4;
+      e.parts.armR.rotation.x = walk * 0.4;
+      e.parts.coreGem.rotation.y = time * 2.5;
+
+      _tmpVecB.set(-e.group.position.x, 0, -e.group.position.z);
+      const distCore = _tmpVecB.length();
+      e.group.lookAt(0, 0, 0);
+
+      if (distCore > 1.85) {
+        _tmpVecB.divideScalar(distCore);
+        e.group.position.addScaledVector(_tmpVecB, e.speed * moveFactor * dt);
+      } else if (state.phase === "playing") {
+        e.attackTimer -= dt;
+        e.parts.armL.rotation.x = -Math.abs(Math.sin(time * 7)) * 1.3;
+        e.parts.armR.rotation.x = -Math.abs(Math.sin(time * 7)) * 1.3;
+        if (e.attackTimer <= 0) {
+          e.attackTimer = 2.0;
+          damageManaCore(13, "🗿 OBSIDIAN GOLEM SMASHING CORE!");
+        }
+      }
+    } else if (e.type === "wraith") {
+      // Glides to 8.5..10.5m range, telegraphs ice charge, fires reflectable Dark Ice Bolt!
+      e.parts.shardRing.rotation.y += dt * (e.charging ? 8.5 : 2.2);
+      e.group.position.y = 1.8 + Math.sin(time * 2.4 + e.phase) * 0.22;
+
+      const playerAim = _tmpVecB.set(DAIS_POS.x, 1.54, DAIS_POS.z - 0.12);
+      e.group.lookAt(playerAim);
+
+      const horiz = new THREE.Vector3(e.group.position.x, 0, e.group.position.z);
+      const dist = horiz.length();
+      if (dist > 9.6) {
+        horiz.normalize();
+        e.group.position.addScaledVector(horiz, -e.speed * moveFactor * dt);
+      } else {
+        // Gentle lateral hover strafe within forward arc
+        e.angle = THREE.MathUtils.clamp(
+          e.angle + Math.sin(time * 0.9 + e.phase) * 0.22 * dt * moveFactor,
+          -1.65,
+          1.65
+        );
+        e.group.position.x = THREE.MathUtils.lerp(e.group.position.x, Math.sin(e.angle) * 9.3, dt * 1.5);
+        e.group.position.z = THREE.MathUtils.lerp(e.group.position.z, -Math.cos(e.angle) * 9.3, dt * 1.5);
+      }
+
+      if (state.phase === "playing" && dist < 13.5) {
+        if (!e.charging) {
+          e.attackTimer -= dt * moveFactor;
+          e.parts.chargeFlare.material.opacity = 0;
+          if (e.attackTimer <= 0) {
+            e.charging = true;
+            e.chargeTimer = 0.85;
+            vr.sfx.tone(540, 0.35, "sine", 0.06, 1.65);
+          }
+        } else {
+          e.chargeTimer -= dt;
+          e.parts.chargeFlare.material.opacity = 0.45 + (1 - e.chargeTimer / 0.85) * 0.55;
+          const fs = 0.7 + (1 - e.chargeTimer / 0.85) * 0.75;
+          e.parts.chargeFlare.scale.set(fs, fs, 1);
+          if (e.chargeTimer <= 0) {
+            e.charging = false;
+            e.attackTimer = Math.max(2.4, 3.6 - state.wave * 0.1);
+            e.parts.chargeFlare.material.opacity = 0;
+            const launchPos = e.group.position.clone().add(new THREE.Vector3(0, 0.35, 0));
+            vr.sfx.laser();
+            spawnEnemyBolt(launchPos, playerAim, false, e);
+          }
+        }
+      }
+    } else if (e.type === "wyvern") {
+      // VOID WYVERN BOSS: Sweeping figure-8 flight + reflectable Void-Bolt volleys
+      const beat = Math.sin(time * 6.5 + e.phase) * 0.52;
+      e.parts.wingL.rotation.z = beat;
+      e.parts.wingR.rotation.z = -beat;
+      e.parts.heart.rotation.y = time * 3.2;
+      for (let t = 0; t < e.parts.tailSegs.length; t++) {
+        e.parts.tailSegs[t].position.x = Math.sin(time * 5 - t * 0.8) * (0.12 + t * 0.08);
+      }
+
+      const sweepAng = Math.sin(time * 0.48 + e.phase) * 1.15;
+      const targetR = 11.2 + Math.cos(time * 0.7) * 2.2;
+      const tx = Math.sin(sweepAng) * targetR;
+      const tz = -Math.cos(sweepAng) * targetR;
+      const ty = 3.3 + Math.sin(time * 1.3) * 0.75;
+
+      e.group.position.x = THREE.MathUtils.lerp(e.group.position.x, tx, dt * 1.1 * moveFactor);
+      e.group.position.y = THREE.MathUtils.lerp(e.group.position.y, ty, dt * 1.4 * moveFactor);
+      e.group.position.z = THREE.MathUtils.lerp(e.group.position.z, tz, dt * 1.1 * moveFactor);
+
+      const playerAim = _tmpVecB.set(DAIS_POS.x, 1.55, DAIS_POS.z - 0.12);
+      e.group.lookAt(playerAim);
+
+      if (state.phase === "playing") {
+        e.attackTimer -= dt * moveFactor;
+        if (e.attackTimer <= 0) {
+          e.attackTimer = 3.1;
+          vr.sfx.fireball();
+          const mawPos = new THREE.Vector3();
+          e.parts.headGroup.getWorldPosition(mawPos);
+          // Fire twin angled Void-Bolts toward the Wizard's Shield!
+          spawnEnemyBolt(mawPos, playerAim.clone().add(new THREE.Vector3(-0.18, 0.04, 0)), true, e);
+          spawnEnemyBolt(mawPos, playerAim.clone().add(new THREE.Vector3(0.18, -0.04, 0)), true, e);
+        }
+      }
+    }
+  }
+
+  // Update 3D Peripheral Warning Chevrons
+  if (state.phase === "playing") {
+    const blink = 0.55 + Math.sin(time * 12) * 0.4;
+    warnLeftSprite.visible = threatLeft;
+    warnRightSprite.visible = threatRight;
+    warnLeftSprite.material.opacity = blink;
+    warnRightSprite.material.opacity = blink;
+  }
+
+  // 7. Update 3D Stereo-Safe Holographic Visor HUD
+  if (state.phase === "gameover") {
+    vr.setHUD({
+      left: `WAVE ${state.wave}`,
+      center: "🔮 CORE SHATTERED",
+      right: `BEST ${state.best}`,
+      sub: `Final Score: ${state.score}  •  Gaze or Pinch Green Crystal to Restart`,
+      bar: 0,
+      barColor: "#ff4d5a",
+      barLabel: "MANA CORE DEFEATED",
+      alert: true
+    });
+  } else {
+    const corePct = Math.round(hpPct * 100);
+    const manaPct = Math.floor(state.mana);
+    const hasBoss = enemies.some((e) => e.type === "wyvern");
+    const dirHint =
+      threatLeft && threatRight
+        ? "◄ FOES FLANKING ► • "
+        : threatLeft
+        ? "◄◄ THREAT LEFT • "
+        : threatRight
+        ? "THREAT RIGHT ►► • "
+        : "";
+    const boltHint = incomingBoltWarn && !state.shieldActive ? "🛡️ RAISE SHIELD! • " : "";
+    const spellTag = state.shieldActive
+      ? "🛡️ WARD UP"
+      : state.attunedSpell === "lightning"
+      ? "⚡ LIGHTNING"
+      : "🔥 FIREBALL";
+
+    vr.setHUD({
+      left: `💎 CORE ${corePct}%`,
+      center: hasBoss
+        ? `WAVE ${state.wave} 🐉 BOSS`
+        : state.combo > 1
+        ? `WAVE ${state.wave} • x${state.combo}`
+        : `WAVE ${state.wave}`,
+      right: `SCORE ${state.score}`,
+      sub: `${boltHint}${dirHint}${spellTag} • 🌟 Nova ${manaPct}% • Best ${state.best}`,
+      bar: hpPct,
+      barColor: hpPct > 0.5 ? "#c084fc" : hpPct > 0.28 ? "#fbbf24" : "#ff4d6d",
+      barLabel: manaPct >= 100 ? "🌟 ARCANE NOVA READY — CLASP HANDS / GOLD ORB!" : `MANA CORE INTEGRITY (${corePct}%)`,
+      alert: hpPct <= 0.28 || (incomingBoltWarn && !state.shieldActive)
+    });
+  }
+});
+</script>
+</body>
+</html>

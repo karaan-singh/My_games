@@ -1,0 +1,2974 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Space Station Survival – VR Arcade</title>
+</head>
+<body>
+<script type="module">
+import * as THREE from "../../lib/three.module.min.js";
+import { VREngine } from "../../engine/vr-engine.js";
+
+// ---------------------------------------------------------------------------
+// 1. INITIALIZE SHARED VR + HAND-TRACKING ENGINE
+// ---------------------------------------------------------------------------
+const vr = new VREngine({
+  id: "01-space-station",
+  title: "Space Station Survival",
+  icon: "🛸",
+  subtitle: "Survive orbital crisis in 360° VR! Grab drifting O2 canisters, weld sparking hull breaches, pull tripped reactor breakers, purge the airlock & blast xenomorph drones.",
+  accent: "#00e5ff",
+  eyeHeight: 1.6,
+  fov: 76,
+  far: 320,
+  numHands: 2,
+  ambientPreset: "space",
+  instructions: [
+    ["👌 Pinch / Click", "Fire plasma bolt, grab O2 & pull levers"],
+    ["🔧 Hold on Breach", "Weld glowing hull cracks with plasma arc"],
+    ["✊ Fist / Gaze Ring", "Slam airlock purge & pull transit handles"],
+    ["🖐 Open Palm / Space", "Kinetic shockwave repels nearby drones"]
+  ]
+});
+
+const scene = vr.scene;
+scene.background = new THREE.Color(0x02040a);
+scene.environment = vr.gfx.makeEnvMap(0x3a92ff, 0x13233c, 0x050913);
+
+// ---------------------------------------------------------------------------
+// 2. PROCEDURAL CANVAS TEXTURES (ZERO EXTERNAL ASSETS)
+// ---------------------------------------------------------------------------
+function safeRoundRect(ctx, x, y, w, h, r) {
+  if (ctx.roundRect) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+    return;
+  }
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+// Seamless 3D unit-sphere trigonometric fBm noise (guarantees zero equirectangular seam!)
+function sphereFbm(nx, ny, nz) {
+  let v = 0;
+  v += 0.50 * Math.sin(nx * 2.7 + 0.5) * Math.cos(ny * 2.5 - 0.3) * Math.cos(nz * 2.6 + 0.9);
+  v += 0.34 * Math.sin(nx * 4.3 - nz * 3.1 + 1.7) * Math.cos(ny * 3.9 + nx * 2.1);
+  v += 0.22 * Math.cos(nx * 8.5 + ny * 6.4 - 0.8) * Math.sin(nz * 7.9 - ny * 4.2 + 2.1);
+  v += 0.12 * Math.sin(nx * 16.2 - ny * 14.7 + nz * 13.3);
+  v += 0.06 * Math.cos(nx * 31.0 + nz * 27.5 - ny * 23.0);
+  return v;
+}
+
+function makeEarthTexture() {
+  const W = 512, H = 256;
+  const c = document.createElement("canvas");
+  c.width = W;
+  c.height = H;
+  const g = c.getContext("2d");
+  const img = g.createImageData(W, H);
+  const d = img.data;
+
+  for (let y = 0; y < H; y++) {
+    const v = y / (H - 1);
+    const lat = (0.5 - v) * Math.PI; // +PI/2 north to -PI/2 south
+    const cosLat = Math.cos(lat);
+    const sinLat = Math.sin(lat);
+    const absLat = Math.abs(lat);
+
+    for (let x = 0; x < W; x++) {
+      const u = x / W;
+      const lon = u * Math.PI * 2;
+      const nx = cosLat * Math.cos(lon);
+      const ny = sinLat;
+      const nz = cosLat * Math.sin(lon);
+
+      const n = sphereFbm(nx, ny, nz);
+      const ridge = Math.abs(sphereFbm(nx * 2.1 + 3.1, ny * 2.1 - 1.4, nz * 2.1 + 0.7));
+      const polar = absLat + n * 0.18;
+
+      let r, gr, b;
+      if (polar > 1.24) {
+        // Polar ice cap
+        r = 232; gr = 244; b = 255;
+      } else if (n > 0.055) {
+        // Continent land
+        const elev = THREE.MathUtils.clamp((n - 0.055) * 2.6 + ridge * 0.35, 0, 1);
+        const desert = Math.max(0, 1 - Math.abs(absLat - 0.42) * 3.1) * THREE.MathUtils.clamp(0.6 + n, 0, 1);
+        if (elev > 0.72) {
+          // High mountain / snow peaks
+          r = 165 + elev * 65;
+          gr = 162 + elev * 68;
+          b = 158 + elev * 72;
+        } else {
+          // Lush green forest blended with golden desert & highlands
+          const fr = 34 + elev * 52;
+          const fg = 104 + elev * 54;
+          const fb = 42 + elev * 22;
+          const dr = 186, dg = 154, db = 94;
+          r = fr * (1 - desert * 0.72) + dr * (desert * 0.72);
+          gr = fg * (1 - desert * 0.72) + dg * (desert * 0.72);
+          b = fb * (1 - desert * 0.72) + db * (desert * 0.72);
+        }
+        // Subtle warm city light clusters
+        if (elev < 0.42 && ridge > 0.46 && absLat < 0.95) {
+          r = Math.min(255, r + 42);
+          gr = Math.min(255, gr + 32);
+        }
+      } else if (n > 0.012) {
+        // Turquoise coastal continental shelf
+        const t = (n - 0.012) / 0.043;
+        r = 14 + t * 28;
+        gr = 82 + t * 76;
+        b = 148 + t * 44;
+      } else {
+        // Deep orbital ocean
+        const depth = THREE.MathUtils.clamp(-n * 1.8, 0, 1);
+        r = 7 + (1 - depth) * 10;
+        gr = 32 + (1 - depth) * 44;
+        b = 82 + (1 - depth) * 68;
+      }
+
+      const idx = (y * W + x) * 4;
+      d[idx] = r;
+      d[idx + 1] = gr;
+      d[idx + 2] = b;
+      d[idx + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+function makeCloudTexture() {
+  const W = 512, H = 256;
+  const c = document.createElement("canvas");
+  c.width = W;
+  c.height = H;
+  const g = c.getContext("2d");
+  const img = g.createImageData(W, H);
+  const d = img.data;
+
+  for (let y = 0; y < H; y++) {
+    const lat = (0.5 - y / (H - 1)) * Math.PI;
+    const cosLat = Math.cos(lat);
+    const sinLat = Math.sin(lat);
+    for (let x = 0; x < W; x++) {
+      const lon = (x / W) * Math.PI * 2;
+      const swirl = Math.sin(lat * 4.0) * 0.35;
+      const nx = cosLat * Math.cos(lon + swirl);
+      const ny = sinLat;
+      const nz = cosLat * Math.sin(lon + swirl);
+      const n = sphereFbm(nx * 1.55 + 4.2, ny * 1.85 - 2.3, nz * 1.55 + 1.1);
+      const alpha = THREE.MathUtils.clamp((n + 0.08) * 390, 0, 235);
+      const idx = (y * W + x) * 4;
+      d[idx] = 245;
+      d[idx + 1] = 250;
+      d[idx + 2] = 255;
+      d[idx + 3] = alpha;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+function makeHullPanelTexture(bg = "#172234", seam = "#0a101b", accent = "#00d8ff") {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d");
+  g.fillStyle = bg;
+  g.fillRect(0, 0, 256, 256);
+
+  // Sub-panel bevel blocks
+  g.strokeStyle = seam;
+  g.lineWidth = 4;
+  g.strokeRect(4, 4, 120, 120);
+  g.strokeRect(132, 4, 120, 120);
+  g.strokeRect(4, 132, 248, 120);
+
+  g.strokeStyle = "rgba(255,255,255,0.08)";
+  g.lineWidth = 1.5;
+  g.strokeRect(8, 8, 112, 112);
+  g.strokeRect(136, 8, 112, 112);
+  g.strokeRect(8, 136, 240, 112);
+
+  // Corner rivets
+  g.fillStyle = "rgba(210,235,255,0.28)";
+  const pts = [
+    [14, 14], [114, 14], [14, 114], [114, 114],
+    [142, 14], [242, 14], [142, 114], [242, 114],
+    [14, 142], [242, 142], [14, 242], [242, 242]
+  ];
+  for (const [px, py] of pts) {
+    g.beginPath();
+    g.arc(px, py, 2.3, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  // Subtle tech trim line
+  g.fillStyle = accent;
+  g.globalAlpha = 0.35;
+  g.fillRect(16, 188, 224, 3);
+  g.globalAlpha = 1;
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function makeHazardTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d");
+  g.fillStyle = "#e6a800";
+  g.fillRect(0, 0, 128, 128);
+  g.fillStyle = "#151820";
+  for (let i = -128; i < 256; i += 32) {
+    g.beginPath();
+    g.moveTo(i, 0);
+    g.lineTo(i + 16, 0);
+    g.lineTo(i - 16 + 128, 128);
+    g.lineTo(i - 32 + 128, 128);
+    g.closePath();
+    g.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+function makeLabelBadge(text, subText = "", borderHex = "#00e5ff", bgRgba = "rgba(6, 15, 30, 0.88)") {
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = subText ? 160 : 112;
+  const g = c.getContext("2d");
+  g.fillStyle = bgRgba;
+  g.strokeStyle = borderHex;
+  g.lineWidth = 6;
+  safeRoundRect(g, 10, 10, c.width - 20, c.height - 20, 24);
+  g.fill();
+  g.stroke();
+
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillStyle = "#ffffff";
+  g.font = "900 38px 'Segoe UI', sans-serif";
+  g.fillText(text, c.width / 2, subText ? 58 : c.height / 2 + 2);
+
+  if (subText) {
+    g.fillStyle = borderHex;
+    g.font = "700 25px 'Segoe UI', sans-serif";
+    g.fillText(subText, c.width / 2, 112);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    toneMapped: false
+  });
+  const h = subText ? 0.34 : 0.24;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.08, h), mat);
+  return { mesh, canvas: c, ctx: g, tex };
+}
+
+// Shared Materials
+const wallTex = makeHullPanelTexture("#1b273b", "#0b111c", "#00d8ff");
+wallTex.repeat.set(3, 2);
+const floorTex = vr.gfx.gridTexture("#0d1524", "#1d3d63", 8, 2);
+floorTex.repeat.set(6, 6);
+const ceilTex = makeHullPanelTexture("#111928", "#070b12", "#2962ff");
+ceilTex.repeat.set(3, 3);
+const hazardTex = makeHazardTexture();
+hazardTex.repeat.set(3, 1);
+
+const MAT = {
+  wall: new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.42, metalness: 0.68 }),
+  darkMetal: new THREE.MeshStandardMaterial({ color: 0x161f2e, roughness: 0.35, metalness: 0.84 }),
+  chrome: new THREE.MeshStandardMaterial({ color: 0x9fb8d4, roughness: 0.18, metalness: 0.94 }),
+  floor: new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.36, metalness: 0.62 }),
+  ceil: new THREE.MeshStandardMaterial({ map: ceilTex, roughness: 0.5, metalness: 0.6 }),
+  hazard: new THREE.MeshStandardMaterial({ map: hazardTex, roughness: 0.45, metalness: 0.4 }),
+  glass: new THREE.MeshPhysicalMaterial({
+    color: 0x8ce8ff,
+    transparent: true,
+    opacity: 0.11,
+    roughness: 0.06,
+    metalness: 0.25,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  }),
+  cyanGlow: new THREE.MeshBasicMaterial({ color: 0x00f0ff, toneMapped: false }),
+  amberGlow: new THREE.MeshBasicMaterial({ color: 0xffaa00, toneMapped: false }),
+  redGlow: new THREE.MeshBasicMaterial({ color: 0xff2a44, toneMapped: false }),
+  greenGlow: new THREE.MeshBasicMaterial({ color: 0x38ef7d, toneMapped: false })
+};
+
+// ---------------------------------------------------------------------------
+// 3. DEEP SPACE EXTERIOR: STARFIELD, ROTATING 3D EARTH, SUN & ORBITAL DEBRIS
+// ---------------------------------------------------------------------------
+const spaceGroup = new THREE.Group();
+scene.add(spaceGroup);
+
+// Starfield SkyDome (650 additive glowing stars)
+const skyDome = vr.gfx.skyDome(0x020613, 0x07142b, 0x010308, 650, 230);
+spaceGroup.add(skyDome);
+
+// Lower hemisphere stars too (visible through orbital portholes & zero-G angles)
+const lowerStarsGeo = new THREE.BufferGeometry();
+const lowerStarCount = 260;
+const lowerStarPos = new Float32Array(lowerStarCount * 3);
+for (let i = 0; i < lowerStarCount; i++) {
+  const th = Math.random() * Math.PI * 2;
+  const ph = Math.acos(-(Math.random() * 0.9 + 0.05));
+  const r = 205;
+  lowerStarPos[i * 3] = r * Math.sin(ph) * Math.cos(th);
+  lowerStarPos[i * 3 + 1] = r * Math.cos(ph);
+  lowerStarPos[i * 3 + 2] = r * Math.sin(ph) * Math.sin(th);
+}
+lowerStarsGeo.setAttribute("position", new THREE.BufferAttribute(lowerStarPos, 3));
+spaceGroup.add(
+  new THREE.Points(
+    lowerStarsGeo,
+    new THREE.PointsMaterial({
+      size: 1.35,
+      map: vr.gfx.glowTexture("#bfe4ff"),
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  )
+);
+
+// Rotating 3D Procedural Planet Earth + Cloud Layer + Fresnel Atmosphere Halo
+const earthRig = new THREE.Group();
+earthRig.position.set(-12, -8, -74);
+earthRig.rotation.z = THREE.MathUtils.degToRad(23.4);
+earthRig.rotation.x = THREE.MathUtils.degToRad(10);
+spaceGroup.add(earthRig);
+
+const EARTH_RADIUS = 27;
+const earthMesh = new THREE.Mesh(
+  new THREE.SphereGeometry(EARTH_RADIUS, 44, 32),
+  new THREE.MeshStandardMaterial({
+    map: makeEarthTexture(),
+    roughness: 0.62,
+    metalness: 0.12
+  })
+);
+earthRig.add(earthMesh);
+
+const earthClouds = new THREE.Mesh(
+  new THREE.SphereGeometry(EARTH_RADIUS * 1.018, 40, 28),
+  new THREE.MeshStandardMaterial({
+    map: makeCloudTexture(),
+    transparent: true,
+    opacity: 0.62,
+    roughness: 0.9,
+    depthWrite: false
+  })
+);
+earthRig.add(earthClouds);
+
+// Fresnel-like multi-shell atmospheric rim glow
+const earthAtmo = new THREE.Mesh(
+  new THREE.SphereGeometry(EARTH_RADIUS * 1.075, 36, 24),
+  new THREE.MeshBasicMaterial({
+    color: 0x2b95ff,
+    transparent: true,
+    opacity: 0.24,
+    side: THREE.BackSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false
+  })
+);
+earthRig.add(earthAtmo);
+
+const earthHaloSprite = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: vr.gfx.glowTexture("#2b95ff"),
+    transparent: true,
+    opacity: 0.52,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false
+  })
+);
+earthHaloSprite.scale.set(EARTH_RADIUS * 2.95, EARTH_RADIUS * 2.95, 1);
+earthRig.add(earthHaloSprite);
+
+// Distant Moon
+const moonMesh = new THREE.Mesh(
+  new THREE.SphereGeometry(4.2, 24, 18),
+  new THREE.MeshStandardMaterial({
+    map: vr.gfx.noiseTexture("#9aa4b4", "#596273", 450),
+    roughness: 0.88,
+    metalness: 0.05
+  })
+);
+moonMesh.position.set(36, 18, -98);
+spaceGroup.add(moonMesh);
+
+// Brilliant Orbital Sun + Volumetric Flare
+const sunPos = new THREE.Vector3(58, 30, -115);
+const sunSprite = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: vr.gfx.glowTexture("#fff3cc"),
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false
+  })
+);
+sunSprite.position.copy(sunPos);
+sunSprite.scale.set(28, 28, 1);
+spaceGroup.add(sunSprite);
+
+const sunCorona = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: vr.gfx.glowTexture("#3aa8ff"),
+    transparent: true,
+    opacity: 0.55,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false
+  })
+);
+sunCorona.position.copy(sunPos);
+sunCorona.scale.set(58, 58, 1);
+spaceGroup.add(sunCorona);
+
+// External Station Photovoltaic Solar Array Wings & Drifting Satellites/Debris
+const solarPanelTex = vr.gfx.gridTexture("#071b42", "#2b82ff", 10, 2);
+solarPanelTex.repeat.set(4, 2);
+const solarMat = new THREE.MeshStandardMaterial({
+  map: solarPanelTex,
+  roughness: 0.2,
+  metalness: 0.85,
+  emissive: 0x07214a,
+  emissiveIntensity: 0.5
+});
+
+function buildExteriorSolarWing(xSign) {
+  const wing = new THREE.Group();
+  const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 22, 8), MAT.chrome);
+  boom.rotation.z = Math.PI / 2;
+  boom.position.set(xSign * 22, 1.8, -14);
+  wing.add(boom);
+
+  for (let i = 0; i < 3; i++) {
+    const px = xSign * (15 + i * 6.2);
+    const p1 = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.08, 11.5), solarMat);
+    p1.position.set(px, 1.8, -14);
+    p1.rotation.x = 0.38;
+    wing.add(p1);
+  }
+  return wing;
+}
+spaceGroup.add(buildExteriorSolarWing(1), buildExteriorSolarWing(-1));
+
+// Drifting Orbital Satellite & Debris Belt outside viewport
+const orbitalDebris = [];
+const satGroup = new THREE.Group();
+satGroup.position.set(9, 4.5, -24);
+const satBody = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 1.8, 10), MAT.chrome);
+satBody.rotation.z = 0.5;
+const satWingL = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.05, 1.1), solarMat);
+satWingL.position.x = -2.4;
+const satWingR = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.05, 1.1), solarMat);
+satWingR.position.x = 2.4;
+const satDish = new THREE.Mesh(new THREE.ConeGeometry(0.75, 0.45, 14, 1, true), MAT.chrome);
+satDish.position.y = 1.1;
+const satBeacon = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: vr.gfx.glowTexture("#ff3b5c"),
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+satBeacon.scale.set(1.1, 1.1, 1);
+satBeacon.position.set(0, 1.35, 0);
+satGroup.add(satBody, satWingL, satWingR, satDish, satBeacon);
+spaceGroup.add(satGroup);
+
+const rockMat = new THREE.MeshStandardMaterial({
+  map: vr.gfx.noiseTexture("#4b5466", "#252b36", 320),
+  roughness: 0.75,
+  metalness: 0.35
+});
+const debrisGeos = [
+  new THREE.DodecahedronGeometry(0.55, 0),
+  new THREE.BoxGeometry(0.75, 0.22, 1.1),
+  new THREE.OctahedronGeometry(0.45, 0)
+];
+for (let i = 0; i < 18; i++) {
+  const m = new THREE.Mesh(debrisGeos[i % debrisGeos.length], i % 2 === 0 ? rockMat : MAT.darkMetal);
+  const angle = -Math.PI * 0.15 - Math.random() * Math.PI * 0.7;
+  const dist = 13 + Math.random() * 26;
+  m.position.set(
+    Math.cos(angle) * dist,
+    (Math.random() - 0.35) * 14,
+    Math.sin(angle) * dist - 4
+  );
+  m.scale.setScalar(0.55 + Math.random() * 1.25);
+  spaceGroup.add(m);
+  orbitalDebris.push({
+    mesh: m,
+    rot: new THREE.Vector3((Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.7),
+    orbitSpeed: 0.025 + Math.random() * 0.04,
+    baseY: m.position.y,
+    phase: Math.random() * Math.PI * 2
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 4. LIGHTING & ROTATING EMERGENCY WARNING BEACON
+// ---------------------------------------------------------------------------
+const hemiLight = new THREE.HemisphereLight(0x88c8ff, 0x182236, 0.95);
+scene.add(hemiLight);
+
+const sunLight = new THREE.DirectionalLight(0xfff5e4, 2.1);
+sunLight.position.copy(sunPos);
+scene.add(sunLight);
+
+// Module interior point lights (flicker dynamically during power surges!)
+const bayLights = [
+  new THREE.PointLight(0x9be8ff, 1.45, 16, 1.4), // 0: Command Bridge
+  new THREE.PointLight(0x38ef7d, 1.35, 14, 1.4), // 1: Life-Support Bay
+  new THREE.PointLight(0xffb74d, 1.25, 14, 1.4), // 2: Airlock Corridor
+  new THREE.PointLight(0x55ccff, 1.9, 16, 1.3)   // 3: Reactor Core
+];
+bayLights[0].position.set(0, 3.4, -1.2);
+bayLights[1].position.set(7.8, 3.2, 0);
+bayLights[2].position.set(-7.8, 3.2, 0);
+bayLights[3].position.set(0, 2.5, 9.5);
+bayLights.forEach((l) => scene.add(l));
+
+// Rotating Red Emergency Strobe Beacon mounted on Command Hub Ceiling
+const beaconGroup = new THREE.Group();
+beaconGroup.position.set(0, 3.95, 0);
+scene.add(beaconGroup);
+
+const beaconBase = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 0.16, 14), MAT.darkMetal);
+beaconGroup.add(beaconBase);
+
+const beaconRotor = new THREE.Group();
+beaconRotor.position.y = -0.14;
+beaconGroup.add(beaconRotor);
+
+const beaconBulbMat = new THREE.MeshBasicMaterial({ color: 0x551118, toneMapped: false });
+const beaconBulb = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.14, 6, 12), beaconBulbMat);
+beaconRotor.add(beaconBulb);
+
+// Twin volumetric red warning light cones
+const coneGeo = new THREE.ConeGeometry(1.1, 3.8, 16, 1, true);
+coneGeo.translate(0, -1.9, 0);
+const coneMat = new THREE.MeshBasicMaterial({
+  color: 0xff1e38,
+  transparent: true,
+  opacity: 0.0,
+  side: THREE.DoubleSide,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  toneMapped: false
+});
+const coneA = new THREE.Mesh(coneGeo, coneMat);
+coneA.rotation.z = Math.PI * 0.42;
+const coneB = new THREE.Mesh(coneGeo, coneMat);
+coneB.rotation.z = -Math.PI * 0.42;
+beaconRotor.add(coneA, coneB);
+
+const emergencyLight = new THREE.PointLight(0xff1e38, 0, 20, 1.2);
+emergencyLight.position.set(1.2, -0.3, 0);
+beaconRotor.add(emergencyLight);
+
+// ---------------------------------------------------------------------------
+// 5. MULTI-BAY 3D ORBITAL SPACE STATION ARCHITECTURE
+// ---------------------------------------------------------------------------
+const stationGroup = new THREE.Group();
+scene.add(stationGroup);
+
+const BAYS = [
+  { id: 0, name: "COMMAND BRIDGE", pos: new THREE.Vector3(0, 0, -0.4), color: "#00e5ff" },
+  { id: 1, name: "LIFE-SUPPORT BAY", pos: new THREE.Vector3(7.6, 0, 0), color: "#38ef7d" },
+  { id: 2, name: "AIRLOCK CORRIDOR", pos: new THREE.Vector3(-7.6, 0, 0), color: "#ff9100" },
+  { id: 3, name: "REACTOR CORE", pos: new THREE.Vector3(0, 0, 7.6), color: "#7c4dff" }
+];
+
+function addBox(parent, w, h, d, x, y, z, mat = MAT.wall, ry = 0) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  if (ry) m.rotation.y = ry;
+  parent.add(m);
+  return m;
+}
+
+const overheadStrips = [];
+function addLightStrip(x, y, z, w, d, bayId, hex = 0x99f2ff) {
+  const mat = new THREE.MeshBasicMaterial({ color: hex, toneMapped: false });
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.05, d), mat);
+  m.position.set(x, y, z);
+  stationGroup.add(m);
+  overheadStrips.push({ mesh: m, mat, bayId, baseColor: new THREE.Color(hex), seed: Math.random() * 10 });
+}
+
+// Build Bulkhead Archway Frame between Command Hub and Connected Bays
+function buildArchway(x, z, rotY, accentHex) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.rotation.y = rotY;
+  // Left & Right beveled pillars + top lintel
+  addBox(g, 0.45, 3.85, 0.65, -2.25, 1.925, 0, MAT.darkMetal);
+  addBox(g, 0.45, 3.85, 0.65, 2.25, 1.925, 0, MAT.darkMetal);
+  addBox(g, 4.95, 0.55, 0.68, 0, 3.72, 0, MAT.darkMetal);
+  // Floor threshold hazard strip
+  addBox(g, 4.1, 0.03, 0.48, 0, 0.015, 0, MAT.hazard);
+  // Glowing archway trim bars
+  const trimMat = new THREE.MeshBasicMaterial({ color: accentHex, toneMapped: false });
+  addBox(g, 0.06, 3.2, 0.7, -2.0, 1.65, 0, trimMat);
+  addBox(g, 0.06, 3.2, 0.7, 2.0, 1.65, 0, trimMat);
+  addBox(g, 4.0, 0.06, 0.7, 0, 3.42, 0, trimMat);
+  stationGroup.add(g);
+}
+
+// --- BAY 0: COMMAND BRIDGE & PANORAMIC OBSERVATORY ---
+addBox(stationGroup, 9.4, 0.16, 11.0, 0, -0.08, -0.8, MAT.floor);
+// Ceiling split around overhead skylight cupola (x in -2.5..2.5, z in -5.6..-1.6)
+addBox(stationGroup, 9.4, 0.16, 6.2, 0, 4.12, 1.5, MAT.ceil);
+addBox(stationGroup, 2.2, 0.16, 4.2, -3.6, 4.12, -3.7, MAT.ceil);
+addBox(stationGroup, 2.2, 0.16, 4.2, 3.6, 4.12, -3.7, MAT.ceil);
+addBox(stationGroup, 5.0, 0.16, 0.8, 0, 4.12, -6.0, MAT.ceil);
+// Overhead Skylight Glass Pane
+const skylight = new THREE.Mesh(new THREE.PlaneGeometry(5.0, 4.0), MAT.glass);
+skylight.rotation.x = Math.PI / 2;
+skylight.position.set(0, 4.06, -3.6);
+stationGroup.add(skylight);
+for (let i = -1; i <= 1; i++) {
+  addBox(stationGroup, 0.14, 0.14, 4.0, i * 1.65, 4.06, -3.6, MAT.darkMetal);
+}
+
+// Panoramic North Viewport (-Z): 3 large reinforced glass facets + armored mullions
+// Center pane: x = -2.8 .. 2.8 at z = -6.2
+addBox(stationGroup, 5.8, 0.46, 0.36, 0, 0.23, -6.2, MAT.darkMetal);
+addBox(stationGroup, 5.8, 0.32, 0.36, 0, 3.96, -6.2, MAT.darkMetal);
+const centerGlass = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 3.4), MAT.glass);
+centerGlass.position.set(0, 2.12, -6.18);
+stationGroup.add(centerGlass);
+addBox(stationGroup, 0.16, 3.5, 0.32, -2.8, 2.1, -6.2, MAT.chrome);
+addBox(stationGroup, 0.16, 3.5, 0.32, 0, 2.1, -6.2, MAT.darkMetal);
+addBox(stationGroup, 0.16, 3.5, 0.32, 2.8, 2.1, -6.2, MAT.chrome);
+addBox(stationGroup, 5.6, 0.04, 0.34, 0, 0.47, -6.18, MAT.cyanGlow);
+
+// Angled NW & NE Panoramic Corner Windows: (-2.8,-6.2)->(-4.6,-4.4) and (2.8,-6.2)->(4.6,-4.4)
+for (const s of [-1, 1]) {
+  const cx = s * 3.7;
+  const cz = -5.3;
+  const ry = -s * Math.PI * 0.25;
+  addBox(stationGroup, 2.65, 0.46, 0.34, cx, 0.23, cz, MAT.darkMetal, ry);
+  addBox(stationGroup, 2.65, 0.32, 0.34, cx, 3.96, cz, MAT.darkMetal, ry);
+  const gPane = new THREE.Mesh(new THREE.PlaneGeometry(2.55, 3.4), MAT.glass);
+  gPane.position.set(cx, 2.12, cz);
+  gPane.rotation.y = ry;
+  stationGroup.add(gPane);
+  addBox(stationGroup, 0.22, 4.1, 0.32, s * 4.6, 2.05, -4.4, MAT.chrome);
+}
+
+// Bridge Side Wing Bulkheads around East (+X), West (-X), and South (+Z) Archways
+addBox(stationGroup, 0.28, 4.1, 2.35, 4.6, 2.05, -3.25, MAT.wall);
+addBox(stationGroup, 0.28, 4.1, 2.55, 4.6, 2.05, 3.35, MAT.wall);
+addBox(stationGroup, 0.28, 4.1, 2.35, -4.6, 2.05, -3.25, MAT.wall);
+addBox(stationGroup, 0.28, 4.1, 2.55, -4.6, 2.05, 3.35, MAT.wall);
+addBox(stationGroup, 2.45, 4.1, 0.28, -3.4, 2.05, 4.6, MAT.wall);
+addBox(stationGroup, 2.45, 4.1, 0.28, 3.4, 2.05, 4.6, MAT.wall);
+
+buildArchway(4.6, 0, Math.PI / 2, 0x38ef7d);
+buildArchway(-4.6, 0, Math.PI / 2, 0xff9100);
+buildArchway(0, 4.6, 0, 0x7c4dff);
+
+addLightStrip(-2.1, 4.02, -0.2, 0.16, 4.2, 0, 0x9be8ff);
+addLightStrip(2.1, 4.02, -0.2, 0.16, 4.2, 0, 0x9be8ff);
+
+// Command Bridge Tactical Holo-Console (low profile at z = -2.65 so Earth view stays crystal clear!)
+const consoleGroup = new THREE.Group();
+consoleGroup.position.set(0, 0, -2.65);
+stationGroup.add(consoleGroup);
+
+const deskBase = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.95, 0.86, 8), MAT.darkMetal);
+deskBase.position.y = 0.43;
+consoleGroup.add(deskBase);
+const deskRim = new THREE.Mesh(new THREE.TorusGeometry(0.82, 0.04, 8, 24), MAT.cyanGlow);
+deskRim.rotation.x = Math.PI / 2;
+deskRim.position.y = 0.87;
+consoleGroup.add(deskRim);
+
+// Live 3D Holographic Mini-Station Radar floating above Tactical Console!
+const holoRadar = new THREE.Group();
+holoRadar.position.set(0, 1.15, 0);
+consoleGroup.add(holoRadar);
+
+const holoBayMats = BAYS.map(() =>
+  new THREE.MeshBasicMaterial({
+    color: 0x00e5ff,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.85,
+    toneMapped: false
+  })
+);
+const holoBayMeshes = [
+  new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.1, 0.28), holoBayMats[0]),
+  new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.09, 0.18), holoBayMats[1]),
+  new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.09, 0.18), holoBayMats[2]),
+  new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.11, 0.22), holoBayMats[3])
+];
+holoBayMeshes[0].position.set(0, 0, -0.02);
+holoBayMeshes[1].position.set(0.26, 0, 0);
+holoBayMeshes[2].position.set(-0.26, 0, 0);
+holoBayMeshes[3].position.set(0, 0, 0.26);
+holoBayMeshes.forEach((m) => holoRadar.add(m));
+
+// Angled Diegetic 3D Console Screen
+const consoleCanvas = document.createElement("canvas");
+consoleCanvas.width = 512;
+consoleCanvas.height = 220;
+const consoleCtx = consoleCanvas.getContext("2d");
+const consoleTex = new THREE.CanvasTexture(consoleCanvas);
+consoleTex.colorSpace = THREE.SRGBColorSpace;
+const consoleScreen = new THREE.Mesh(
+  new THREE.PlaneGeometry(1.08, 0.46),
+  new THREE.MeshBasicMaterial({ map: consoleTex, transparent: true, toneMapped: false })
+);
+consoleScreen.position.set(0, 0.96, 0.48);
+consoleScreen.rotation.x = -0.62;
+consoleGroup.add(consoleScreen);
+
+// --- BAY 1: LIFE-SUPPORT & O2 SYNTHESIS BAY (+X) ---
+addBox(stationGroup, 6.8, 0.16, 7.0, 8.0, -0.08, 0, MAT.floor);
+addBox(stationGroup, 6.8, 0.16, 7.0, 8.0, 3.88, 0, MAT.ceil);
+addBox(stationGroup, 6.8, 3.9, 0.26, 8.0, 1.95, -3.4, MAT.wall); // North wall
+addBox(stationGroup, 6.8, 3.9, 0.26, 8.0, 1.95, 3.4, MAT.wall);  // South wall
+addBox(stationGroup, 0.26, 3.9, 1.35, 4.6, 1.95, -2.75, MAT.wall);
+addBox(stationGroup, 0.26, 3.9, 1.35, 4.6, 1.95, 2.75, MAT.wall);
+// East end wall with Space Observation Porthole
+addBox(stationGroup, 0.28, 3.9, 2.2, 11.3, 1.95, -2.35, MAT.wall);
+addBox(stationGroup, 0.28, 3.9, 2.2, 11.3, 1.95, 2.35, MAT.wall);
+addBox(stationGroup, 0.28, 1.1, 2.6, 11.3, 0.55, 0, MAT.wall);
+addBox(stationGroup, 0.28, 1.0, 2.6, 11.3, 3.4, 0, MAT.wall);
+const eastWindow = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 1.85), MAT.glass);
+eastWindow.rotation.y = -Math.PI / 2;
+eastWindow.position.set(11.18, 2.0, 0);
+stationGroup.add(eastWindow);
+const eastFrame = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.08, 10, 24), MAT.chrome);
+eastFrame.rotation.y = Math.PI / 2;
+eastFrame.position.set(11.16, 2.0, 0);
+stationGroup.add(eastFrame);
+
+// 3 Glowing Cryo-Oxygen Synthesis Tanks on South Wall of Life Support
+const cryoCores = [];
+for (let i = 0; i < 3; i++) {
+  const tx = 6.5 + i * 1.55;
+  const tz = 2.72;
+  const capBot = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.5, 0.35, 16), MAT.darkMetal);
+  capBot.position.set(tx, 0.18, tz);
+  const capTop = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.46, 0.35, 16), MAT.darkMetal);
+  capTop.position.set(tx, 3.25, tz);
+  const glassTube = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.42, 0.42, 2.8, 16, 1, true),
+    MAT.glass
+  );
+  glassTube.position.set(tx, 1.72, tz);
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: 0x00f0ff,
+    transparent: true,
+    opacity: 0.72,
+    toneMapped: false
+  });
+  const liquidCore = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 2.6, 14), coreMat);
+  liquidCore.position.set(tx, 1.72, tz);
+  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.7, 10), MAT.chrome);
+  pipe.position.set(tx, 3.6, tz);
+  stationGroup.add(capBot, capTop, glassTube, liquidCore, pipe);
+  cryoCores.push({ mesh: liquidCore, mat: coreMat, x: tx, z: tz });
+}
+addLightStrip(8.0, 3.78, -1.2, 4.6, 0.14, 1, 0x4cffb0);
+addLightStrip(8.0, 3.78, 1.2, 4.6, 0.14, 1, 0x4cffb0);
+
+// --- BAY 2: AIRLOCK CORRIDOR & CARGO DOCK (-X) ---
+addBox(stationGroup, 6.8, 0.16, 7.0, -8.0, -0.08, 0, MAT.floor);
+addBox(stationGroup, 6.8, 0.16, 7.0, -8.0, 3.88, 0, MAT.ceil);
+addBox(stationGroup, 6.8, 3.9, 0.26, -8.0, 1.95, -3.4, MAT.wall);
+addBox(stationGroup, 6.8, 3.9, 0.26, -8.0, 1.95, 3.4, MAT.wall);
+addBox(stationGroup, 0.26, 3.9, 1.35, -4.6, 1.95, -2.75, MAT.wall);
+addBox(stationGroup, 0.26, 3.9, 1.35, -4.6, 1.95, 2.75, MAT.wall);
+
+// Heavy West Outer Airlock Blast Door + Porthole at x = -11.3
+addBox(stationGroup, 0.34, 3.9, 7.0, -11.3, 1.95, 0, MAT.darkMetal);
+addBox(stationGroup, 0.12, 3.1, 1.55, -11.08, 1.58, -0.82, MAT.wall); // Left blast leaf
+addBox(stationGroup, 0.12, 3.1, 1.55, -11.08, 1.58, 0.82, MAT.wall);  // Right blast leaf
+addBox(stationGroup, 0.16, 0.28, 3.5, -11.06, 3.24, 0, MAT.hazard);
+addBox(stationGroup, 0.16, 0.18, 3.5, -11.06, 0.1, 0, MAT.hazard);
+const airlockRing = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.06, 10, 20), MAT.redGlow);
+airlockRing.rotation.y = Math.PI / 2;
+airlockRing.position.set(-11.0, 1.85, 0);
+stationGroup.add(airlockRing);
+
+// Tethered Cargo Crates in Airlock Bay
+for (let i = 0; i < 2; i++) {
+  const crate = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.85, 0.85), MAT.darkMetal);
+  crate.position.set(-9.6 + i * 1.4, 0.44, 2.55);
+  crate.rotation.y = 0.25 * (i === 0 ? 1 : -1);
+  const strap = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.14, 0.88), MAT.hazard);
+  crate.add(strap);
+  stationGroup.add(crate);
+}
+addLightStrip(-8.0, 3.78, -1.2, 4.6, 0.14, 2, 0xffcc66);
+addLightStrip(-8.0, 3.78, 1.2, 4.6, 0.14, 2, 0xffcc66);
+
+// --- BAY 3: FUSION REACTOR CORE (+Z) ---
+addBox(stationGroup, 7.8, 0.16, 7.2, 0, -0.08, 8.2, MAT.floor);
+addBox(stationGroup, 7.8, 0.16, 7.2, 0, 4.18, 8.2, MAT.ceil);
+addBox(stationGroup, 0.28, 4.3, 7.2, -3.85, 2.1, 8.2, MAT.wall);
+addBox(stationGroup, 0.28, 4.3, 7.2, 3.85, 2.1, 8.2, MAT.wall);
+addBox(stationGroup, 7.8, 4.3, 0.28, 0, 2.1, 11.7, MAT.wall);
+addBox(stationGroup, 1.65, 4.3, 0.26, -3.02, 2.1, 4.6, MAT.wall);
+addBox(stationGroup, 1.65, 4.3, 0.26, 3.02, 2.1, 4.6, MAT.wall);
+
+// Towering Magnetic Fusion Core Assembly at (0, 2.05, 9.8)
+const reactorGroup = new THREE.Group();
+reactorGroup.position.set(0, 2.05, 9.8);
+stationGroup.add(reactorGroup);
+
+const bellBot = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 1.25, 0.9, 16), MAT.darkMetal);
+bellBot.position.y = -1.6;
+const bellTop = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 0.65, 0.9, 16), MAT.darkMetal);
+bellTop.position.y = 1.65;
+const plasmaColumn = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.24, 0.24, 3.1, 14),
+  new THREE.MeshBasicMaterial({ color: 0x66e0ff, transparent: true, opacity: 0.65, toneMapped: false })
+);
+const reactorSunMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff, toneMapped: false });
+const reactorSun = new THREE.Mesh(new THREE.IcosahedronGeometry(0.58, 2), reactorSunMat);
+const reactorAura = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: vr.gfx.glowTexture("#00e5ff"),
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false
+  })
+);
+reactorAura.scale.set(3.4, 3.4, 1);
+
+const reactorRings = [];
+const ringColors = [0x00e5ff, 0x7c4dff, 0x38ef7d];
+for (let i = 0; i < 3; i++) {
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.92 + i * 0.26, 0.045, 10, 32),
+    new THREE.MeshStandardMaterial({
+      color: 0x22324c,
+      emissive: ringColors[i],
+      emissiveIntensity: 1.1,
+      metalness: 0.85,
+      roughness: 0.2
+    })
+  );
+  reactorGroup.add(ring);
+  reactorRings.push(ring);
+}
+reactorGroup.add(bellBot, bellTop, plasmaColumn, reactorSun, reactorAura);
+addLightStrip(-1.9, 4.08, 8.0, 0.16, 4.8, 3, 0x80d8ff);
+addLightStrip(1.9, 4.08, 8.0, 0.16, 4.8, 3, 0x80d8ff);
+
+// ---------------------------------------------------------------------------
+// 6. FLOATING ZERO-G TOOLS / BOLTS & VENTILATION GRATES
+// ---------------------------------------------------------------------------
+const zeroGProps = [];
+const propGroup = new THREE.Group();
+scene.add(propGroup);
+
+function buildWrenchMesh() {
+  const g = new THREE.Group();
+  const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.28, 0.016), MAT.chrome);
+  const jawA = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.013, 6, 12, Math.PI * 1.45), MAT.chrome);
+  jawA.position.y = 0.15;
+  const jawB = new THREE.Mesh(new THREE.TorusGeometry(0.034, 0.011, 6, 12), MAT.chrome);
+  jawB.position.y = -0.15;
+  g.add(shaft, jawA, jawB);
+  return g;
+}
+
+function buildTabletMesh() {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.24, 0.016), MAT.darkMetal);
+  const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.2), MAT.cyanGlow);
+  scr.position.z = 0.01;
+  g.add(body, scr);
+  return g;
+}
+
+const propAnchors = [
+  [-1.9, 1.85, -3.6], [2.2, 1.55, -2.9], [-2.5, 2.25, 1.4], [2.6, 1.35, 1.9],
+  [6.4, 1.75, -1.6], [9.1, 1.95, 1.2], [-6.5, 1.9, -1.5], [-8.9, 1.5, 1.1],
+  [-1.8, 1.95, 6.3], [1.9, 1.65, 6.6], [0.9, 2.35, -1.4], [-0.9, 1.25, 2.9]
+];
+for (let i = 0; i < propAnchors.length; i++) {
+  const [px, py, pz] = propAnchors[i];
+  let mesh;
+  if (i % 3 === 0) mesh = buildWrenchMesh();
+  else if (i % 3 === 1) mesh = buildTabletMesh();
+  else mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.09, 6), MAT.chrome); // Hex bolt
+  mesh.position.set(px, py, pz);
+  propGroup.add(mesh);
+  zeroGProps.push({
+    mesh,
+    home: new THREE.Vector3(px, py, pz),
+    vel: new THREE.Vector3((Math.random() - 0.5) * 0.12, (Math.random() - 0.5) * 0.1, (Math.random() - 0.5) * 0.12),
+    rot: new THREE.Vector3((Math.random() - 0.5) * 1.4, (Math.random() - 0.5) * 1.4, (Math.random() - 0.5) * 1.2)
+  });
+}
+
+// 8 Alien Access Ventilation Grates across the 4 bays
+const VENTS = [
+  { bayId: 0, pos: new THREE.Vector3(-3.3, 3.45, -2.8), rot: [Math.PI / 2, 0, 0] },
+  { bayId: 0, pos: new THREE.Vector3(3.3, 3.45, 2.8), rot: [Math.PI / 2, 0, 0] },
+  { bayId: 1, pos: new THREE.Vector3(9.4, 2.95, -3.24), rot: [0, 0, 0] },
+  { bayId: 1, pos: new THREE.Vector3(9.4, 0.75, -3.24), rot: [0, 0, 0] },
+  { bayId: 2, pos: new THREE.Vector3(-9.5, 2.95, -3.24), rot: [0, 0, 0] },
+  { bayId: 2, pos: new THREE.Vector3(-9.5, 0.85, 3.24), rot: [0, Math.PI, 0] },
+  { bayId: 3, pos: new THREE.Vector3(-3.68, 2.85, 9.2), rot: [0, Math.PI / 2, 0] },
+  { bayId: 3, pos: new THREE.Vector3(3.68, 2.85, 9.2), rot: [0, -Math.PI / 2, 0] }
+];
+for (const v of VENTS) {
+  const g = new THREE.Group();
+  g.position.copy(v.pos);
+  g.rotation.set(v.rot[0], v.rot[1], v.rot[2]);
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.75, 0.08), MAT.darkMetal);
+  const cavity = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.88, 0.58),
+    new THREE.MeshBasicMaterial({ color: 0x04070e })
+  );
+  cavity.position.z = 0.045;
+  g.add(frame, cavity);
+  for (let s = -2; s <= 2; s++) {
+    const slat = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.04, 0.03), MAT.chrome);
+    slat.position.set(0, s * 0.11, 0.055);
+    slat.rotation.x = 0.35;
+    g.add(slat);
+  }
+  stationGroup.add(g);
+  v.mesh = g;
+}
+
+// ---------------------------------------------------------------------------
+// 7. 3D WRIST PLASMA DEFENDER & ARC-WELDER CUFFS (ATTACHED TO BOTH VR HANDS)
+// ---------------------------------------------------------------------------
+const wristTools = [];
+for (let i = 0; i < 2; i++) {
+  const hm = vr.handMeshes[i];
+  const cuff = new THREE.Group();
+  cuff.position.set(0, -0.012, -0.03);
+
+  const housing = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.038, 0.11), MAT.darkMetal);
+  housing.position.set(0, 0.022, -0.03);
+  const barrelL = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.009, 0.12, 8), MAT.chrome);
+  barrelL.rotation.x = Math.PI / 2;
+  barrelL.position.set(-0.02, 0.024, -0.08);
+  const barrelR = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.009, 0.12, 8), MAT.chrome);
+  barrelR.rotation.x = Math.PI / 2;
+  barrelR.position.set(0.02, 0.024, -0.08);
+
+  const muzzleMat = new THREE.MeshBasicMaterial({ color: i === 0 ? 0x00f0ff : 0xffb300, toneMapped: false });
+  const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.013, 8, 8), muzzleMat);
+  muzzle.position.set(0, 0.024, -0.14);
+
+  cuff.add(housing, barrelL, barrelR, muzzle);
+  hm.root.add(cuff);
+  wristTools.push({ cuff, muzzle, muzzleMat, recoil: 0, fireCooldown: 0 });
+}
+
+// 3D Plasma Arc-Welding Beam (dynamically connects welding hand nozzle -> hull breach!)
+const weldBeamGroup = new THREE.Group();
+weldBeamGroup.visible = false;
+scene.add(weldBeamGroup);
+
+const weldOuterGeo = new THREE.CylinderGeometry(0.032, 0.018, 1, 10, 1, true);
+weldOuterGeo.rotateX(Math.PI / 2);
+weldOuterGeo.translate(0, 0, 0.5);
+const weldOuterMat = new THREE.MeshBasicMaterial({
+  color: 0x00e5ff,
+  transparent: true,
+  opacity: 0.55,
+  blending: THREE.AdditiveBlending,
+  side: THREE.DoubleSide,
+  depthWrite: false,
+  toneMapped: false
+});
+const weldCoreGeo = new THREE.CylinderGeometry(0.011, 0.008, 1, 8, 1, true);
+weldCoreGeo.rotateX(Math.PI / 2);
+weldCoreGeo.translate(0, 0, 0.5);
+const weldCoreMat = new THREE.MeshBasicMaterial({
+  color: 0xffffff,
+  transparent: true,
+  opacity: 0.95,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  toneMapped: false
+});
+weldBeamGroup.add(new THREE.Mesh(weldOuterGeo, weldOuterMat), new THREE.Mesh(weldCoreGeo, weldCoreMat));
+
+const weldTipGlow = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: vr.gfx.glowTexture("#ffaa33"),
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false
+  })
+);
+weldTipGlow.scale.set(0.55, 0.55, 1);
+weldTipGlow.visible = false;
+scene.add(weldTipGlow);
+
+// ---------------------------------------------------------------------------
+// 8. GAME STATE & INTERACTIVE STATION SYSTEMS (POOLED FOR ZERO-GC 60FPS)
+// ---------------------------------------------------------------------------
+const state = {
+  o2: 100,
+  hull: 100,
+  score: 0,
+  best: vr.getBest(),
+  sector: 1,
+  sectorTimer: 0,
+  combo: 1,
+  comboTimer: 0,
+  currentBay: 0,
+  transitActive: false,
+  transitFrom: new THREE.Vector3(),
+  transitTo: new THREE.Vector3(),
+  transitT: 1,
+  purgeCooldown: 0,
+  purgeFlash: 0,
+  shockCooldown: 0,
+  breachSpawnTimer: 4.5,
+  leverTripTimer: 11.0,
+  alienSpawnTimer: 2.2,
+  canisterTimer: 1.5,
+  lowO2BeepTimer: 0,
+  weldSfxTimer: 0,
+  consoleDrawTimer: 0,
+  gameOver: false
+};
+
+function addScore(pts, label = "", color = "#4cff9a") {
+  if (state.gameOver) return;
+  const total = Math.round(pts * state.combo);
+  state.score += total;
+  if (state.score > state.best) {
+    state.best = state.score;
+    vr.saveBest(state.score);
+  }
+  state.combo = Math.min(5, state.combo + 0.5);
+  state.comboTimer = 5.5;
+  if (label) {
+    const mult = state.combo >= 2 ? ` (x${Math.floor(state.combo)})` : "";
+    vr.toast(`${label} +${total}${mult}`, color, 1.35);
+  }
+}
+
+// --- A. BULKHEAD ZERO-G TRANSIT HANDLES (4 Connected Modules) ---
+const TRANSIT_CONFIGS = [
+  { bayId: 0, pos: new THREE.Vector3(0, 2.38, -0.85), title: "⇄ COMMAND BRIDGE", sub: "PINCH / GAZE TO PULL", color: "#00e5ff", hex: 0x00e5ff },
+  { bayId: 1, pos: new THREE.Vector3(5.25, 2.38, 0), title: "⇄ LIFE-SUPPORT BAY", sub: "O2 TANKS & SCRUBBER", color: "#38ef7d", hex: 0x38ef7d },
+  { bayId: 2, pos: new THREE.Vector3(-5.25, 2.38, 0), title: "⇄ AIRLOCK CORRIDOR", sub: "PURGE & BLAST DOOR", color: "#ff9100", hex: 0xff9100 },
+  { bayId: 3, pos: new THREE.Vector3(0, 2.38, 5.25), title: "⇄ FUSION REACTOR", sub: "CORE & CONTROL RODS", color: "#b388ff", hex: 0xb388ff }
+];
+
+const transitNodes = [];
+function transitToBay(bayId, hand = null) {
+  if (state.gameOver) return;
+  if (hand) hand._usedThisFrame = vr.time;
+  const targetBay = BAYS[bayId];
+  state.currentBay = bayId;
+  state.transitFrom.copy(vr.rig.position);
+  state.transitTo.copy(targetBay.pos);
+  state.transitT = 0;
+  state.transitActive = true;
+  vr.sfx.jump();
+  vr.sfx.swim();
+  vr.vibrate(25);
+  vr.toast(`TRANSIT → ${targetBay.name}`, targetBay.color, 1.1);
+}
+
+for (const cfg of TRANSIT_CONFIGS) {
+  const g = new THREE.Group();
+  g.position.copy(cfg.pos);
+
+  // Glowing zero-G grab bar + holographic ring + invisible generous hit sphere
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.32, 0.032, 10, 24),
+    new THREE.MeshBasicMaterial({ color: cfg.hex, toneMapped: false })
+  );
+  const grabBar = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.56, 10), MAT.chrome);
+  grabBar.rotation.z = Math.PI / 2;
+  grabBar.position.y = -0.02;
+
+  const badge = makeLabelBadge(cfg.title, cfg.sub, cfg.color);
+  badge.mesh.position.y = 0.5;
+
+  const hitSphere = new THREE.Mesh(
+    new THREE.SphereGeometry(0.58, 10, 8),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false })
+  );
+
+  g.add(ring, grabBar, badge.mesh, hitSphere);
+  scene.add(g);
+
+  const entry = vr.registerInteractive(g, {
+    label: cfg.title,
+    radius: 0.95,
+    dwell: true,
+    dwellTime: 0.72,
+    onActivate: (hand) => transitToBay(cfg.bayId, hand)
+  });
+
+  transitNodes.push({ group: g, ring, badge: badge.mesh, bayId: cfg.bayId, entry });
+}
+
+// --- B. SPARKING HULL BREACHES (12 Pre-Authored Wall/Frame Slots) ---
+const BREACH_SLOTS = [
+  // Command Bridge
+  { bayId: 0, bayName: "BRIDGE", pos: [-3.45, 1.75, -5.0], normal: [0.7, 0, 0.71] },
+  { bayId: 0, bayName: "BRIDGE", pos: [3.45, 1.85, -5.0], normal: [-0.7, 0, 0.71] },
+  { bayId: 0, bayName: "BRIDGE", pos: [-3.25, 1.65, 4.42], normal: [0, 0, -1] },
+  // Life-Support
+  { bayId: 1, bayName: "LIFE SUPPORT", pos: [11.08, 1.65, -1.75], normal: [-1, 0, 0] },
+  { bayId: 1, bayName: "LIFE SUPPORT", pos: [11.08, 1.75, 1.75], normal: [-1, 0, 0] },
+  { bayId: 1, bayName: "LIFE SUPPORT", pos: [6.3, 1.95, -3.24], normal: [0, 0, 1] },
+  // Airlock Corridor
+  { bayId: 2, bayName: "AIRLOCK", pos: [-9.2, 1.75, -3.24], normal: [0, 0, 1] },
+  { bayId: 2, bayName: "AIRLOCK", pos: [-9.2, 1.75, 3.24], normal: [0, 0, -1] },
+  { bayId: 2, bayName: "AIRLOCK", pos: [-10.96, 2.35, -1.1], normal: [1, 0, 0] },
+  // Reactor Core
+  { bayId: 3, bayName: "REACTOR", pos: [-3.68, 1.75, 6.5], normal: [1, 0, 0] },
+  { bayId: 3, bayName: "REACTOR", pos: [3.68, 1.75, 6.5], normal: [-1, 0, 0] },
+  { bayId: 3, bayName: "REACTOR", pos: [0, 2.55, 11.52], normal: [0, 0, -1] }
+];
+
+const breaches = [];
+for (const slot of BREACH_SLOTS) {
+  const g = new THREE.Group();
+  const pos = new THREE.Vector3(...slot.pos);
+  const normal = new THREE.Vector3(...slot.normal).normalize();
+  g.position.copy(pos);
+  g.lookAt(pos.clone().add(normal));
+  g.visible = false;
+
+  // Molten jagged crack shards
+  const crackGroup = new THREE.Group();
+  const crackMat = new THREE.MeshBasicMaterial({ color: 0xff6d00, side: THREE.DoubleSide, toneMapped: false });
+  const coreMat = new THREE.MeshBasicMaterial({ color: 0xfff0aa, side: THREE.DoubleSide, toneMapped: false });
+  for (let k = 0; k < 4; k++) {
+    const shard = new THREE.Mesh(new THREE.PlaneGeometry(0.75 - k * 0.1, 0.11), crackMat);
+    shard.rotation.z = (k - 1.5) * 0.62;
+    shard.position.set((k - 1.5) * 0.06, (k % 2 === 0 ? 1 : -1) * 0.05, 0.02 + k * 0.004);
+    const inner = new THREE.Mesh(new THREE.PlaneGeometry(0.55 - k * 0.08, 0.04), coreMat);
+    inner.position.z = 0.003;
+    shard.add(inner);
+    crackGroup.add(shard);
+  }
+  g.add(crackGroup);
+
+  const glowSprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture("#ff5500"),
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false
+    })
+  );
+  glowSprite.scale.set(1.45, 1.45, 1);
+  glowSprite.position.z = 0.06;
+  g.add(glowSprite);
+
+  // 3D Weld Progress Ring + Tag
+  const ringBg = new THREE.Mesh(
+    new THREE.RingGeometry(0.38, 0.44, 24),
+    new THREE.MeshBasicMaterial({ color: 0xff3d00, transparent: true, opacity: 0.45, side: THREE.DoubleSide, toneMapped: false })
+  );
+  ringBg.position.z = 0.08;
+  const progMesh = new THREE.Mesh(
+    new THREE.RingGeometry(0.37, 0.46, 24, 1, Math.PI / 2, 0.01),
+    new THREE.MeshBasicMaterial({ color: 0x00f0ff, side: THREE.DoubleSide, toneMapped: false })
+  );
+  progMesh.position.z = 0.09;
+
+  const badge = makeLabelBadge("⚠ HULL BREACH", "HOLD BEAM / GAZE TO WELD", "#ff6d00");
+  badge.mesh.scale.setScalar(0.68);
+  badge.mesh.position.set(0, 0.62, 0.08);
+
+  const hitTarget = new THREE.Mesh(
+    new THREE.SphereGeometry(0.68, 10, 8),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false })
+  );
+  g.add(ringBg, progMesh, badge.mesh, hitTarget);
+  scene.add(g);
+
+  const bObj = {
+    group: g,
+    crackGroup,
+    crackMat,
+    progMesh,
+    glowSprite,
+    pos,
+    normal,
+    bayId: slot.bayId,
+    bayName: slot.bayName,
+    active: false,
+    progress: 0,
+    lastStep: -1,
+    sparkTimer: 0,
+    gazeHoveredAt: -10
+  };
+
+  vr.registerInteractive(g, {
+    radius: 1.35,
+    dwell: true,
+    dwellTime: 0.72,
+    onHover: () => {
+      bObj.gazeHoveredAt = vr.time;
+    },
+    onActivate: (hand) => {
+      if (!bObj.active || state.gameOver) return;
+      if (hand) hand._usedThisFrame = vr.time;
+      bObj.progress = Math.min(1, bObj.progress + 0.48);
+      vr.particles.emit({ pos: bObj.pos, count: 16, color: 0x00f0ff, speed: 3.4, spread: 1.0, life: 0.5, gravity: 2.0 });
+      if (bObj.progress >= 1) sealBreach(bObj);
+      else vr.sfx.lightning();
+    }
+  });
+
+  breaches.push(bObj);
+}
+
+function updateBreachRing(b) {
+  const step = Math.round(b.progress * 24);
+  if (step === b.lastStep) return;
+  b.lastStep = step;
+  b.progMesh.geometry.dispose();
+  b.progMesh.geometry = new THREE.RingGeometry(
+    0.37,
+    0.46,
+    24,
+    1,
+    Math.PI / 2,
+    Math.max(0.02, Math.min(1, b.progress) * Math.PI * 2)
+  );
+}
+
+function spawnBreach() {
+  const inactive = breaches.filter((b) => !b.active);
+  if (!inactive.length) return;
+  // Prefer current bay 55% of the time so players get immediate visible action, otherwise other bays
+  const local = inactive.filter((b) => b.bayId === state.currentBay);
+  const pool = local.length && Math.random() < 0.58 ? local : inactive;
+  const b = pool[Math.floor(Math.random() * pool.length)];
+  b.active = true;
+  b.progress = 0;
+  b.lastStep = -1;
+  b.group.visible = true;
+  b.crackGroup.scale.setScalar(1);
+  updateBreachRing(b);
+
+  vr.sfx.explosion();
+  vr.vibrate([35, 25, 35]);
+  vr.particles.emit({ pos: b.pos, count: 24, color: 0xff7722, speed: 4.5, spread: 1.2, life: 0.75, gravity: 2.5 });
+  vr.toast(`⚠ HULL BREACH: ${b.bayName}!`, "#ff6d00", 1.7);
+}
+
+function sealBreach(b) {
+  if (!b.active) return;
+  b.active = false;
+  b.group.visible = false;
+  state.hull = Math.min(100, state.hull + 7);
+  vr.sfx.success();
+  vr.vibrate([20, 30, 45]);
+  vr.particles.emit({ pos: b.pos, count: 26, color: 0x38ef7d, speed: 4.0, spread: 1.1, life: 0.7, gravity: 0.5 });
+  addScore(125, "BREACH WELDED!", "#38ef7d");
+}
+
+// --- C. POWER BREAKER LEVERS & REACTOR CONTROL RODS (5 Engineering Stations) ---
+const LEVER_CONFIGS = [
+  { bayId: 0, name: "BRIDGE SHIELD BREAKER", pos: [3.2, 1.38, -4.1], rotY: -0.45 },
+  { bayId: 1, name: "O2 SCRUBBER BREAKER", pos: [7.8, 1.42, -3.22], rotY: 0 },
+  { bayId: 2, name: "TURRET GRID BREAKER", pos: [-7.8, 1.42, -3.22], rotY: 0 },
+  { bayId: 3, name: "REACTOR ROD ALPHA", pos: [-2.45, 1.42, 8.15], rotY: 0.55 },
+  { bayId: 3, name: "REACTOR ROD BETA", pos: [2.45, 1.42, 8.15], rotY: -0.55 }
+];
+
+const levers = [];
+for (const cfg of LEVER_CONFIGS) {
+  const g = new THREE.Group();
+  g.position.set(...cfg.pos);
+  g.rotation.y = cfg.rotY;
+
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.86, 0.16), MAT.darkMetal);
+  const hazardTrim = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.1, 0.17), MAT.hazard);
+  hazardTrim.position.y = -0.36;
+  const slot = new THREE.Mesh(
+    new THREE.BoxGeometry(0.1, 0.46, 0.05),
+    new THREE.MeshBasicMaterial({ color: 0x050811 })
+  );
+  slot.position.z = 0.08;
+
+  const ledMat = new THREE.MeshBasicMaterial({ color: 0x38ef7d, toneMapped: false });
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), ledMat);
+  led.position.set(0, 0.3, 0.09);
+
+  // Pivoting 3D lever arm + heavy grip bar
+  const pivot = new THREE.Group();
+  pivot.position.set(0, 0.0, 0.09);
+  pivot.rotation.x = 0.62; // Locked DOWN when online
+
+  const armL = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, 0.32), MAT.chrome);
+  armL.position.set(-0.11, 0, 0.16);
+  const armR = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, 0.32), MAT.chrome);
+  armR.position.set(0.11, 0, 0.16);
+  const gripMat = new THREE.MeshStandardMaterial({
+    color: 0x38ef7d,
+    emissive: 0x1b8a48,
+    emissiveIntensity: 0.7,
+    roughness: 0.3,
+    metalness: 0.4
+  });
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.34, 12), gripMat);
+  grip.rotation.z = Math.PI / 2;
+  grip.position.set(0, 0, 0.31);
+  pivot.add(armL, armR, grip);
+
+  const alertHalo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture("#ff9100"),
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false
+    })
+  );
+  alertHalo.scale.set(1.2, 1.2, 1);
+  alertHalo.position.set(0, 0.1, 0.2);
+  alertHalo.visible = false;
+
+  const badge = makeLabelBadge(cfg.name, "PULL / GAZE TO RESET!", "#ffab00");
+  badge.mesh.scale.setScalar(0.65);
+  badge.mesh.position.set(0, 0.66, 0.08);
+  badge.mesh.visible = false;
+
+  const hitSphere = new THREE.Mesh(
+    new THREE.SphereGeometry(0.62, 10, 8),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false })
+  );
+  hitSphere.position.z = 0.18;
+
+  g.add(box, hazardTrim, slot, led, pivot, alertHalo, badge.mesh, hitSphere);
+  scene.add(g);
+
+  const lObj = {
+    group: g,
+    pivot,
+    ledMat,
+    gripMat,
+    alertHalo,
+    badge: badge.mesh,
+    bayId: cfg.bayId,
+    name: cfg.name,
+    pos: new THREE.Vector3(...cfg.pos),
+    tripped: false,
+    angle: 0.62,
+    targetAngle: 0.62,
+    sparkTimer: 0,
+    entry: null
+  };
+
+  lObj.hitSphere = hitSphere;
+  hitSphere.visible = false;
+  lObj.entry = vr.registerInteractive(g, {
+    radius: 1.05,
+    dwell: false,
+    dwellTime: 0.65,
+    onActivate: (hand) => resetLever(lObj, hand)
+  });
+
+  levers.push(lObj);
+}
+
+function tripRandomLever() {
+  const online = levers.filter((l) => !l.tripped);
+  if (!online.length) return;
+  const l = online[Math.floor(Math.random() * online.length)];
+  l.tripped = true;
+  l.targetAngle = -0.68; // Popped UP/OUT
+  l.entry.dwell = true;
+  l.hitSphere.visible = true;
+  l.ledMat.color.setHex(0xff2a44);
+  l.gripMat.color.setHex(0xff9100);
+  l.gripMat.emissive.setHex(0xcc5500);
+  l.alertHalo.visible = true;
+  l.badge.visible = true;
+
+  vr.sfx.lightning();
+  vr.sfx.error();
+  vr.particles.emit({ pos: l.pos, count: 20, color: 0xffaa00, speed: 3.6, spread: 1.0, life: 0.65, gravity: 3.0 });
+  vr.toast(`⚡ POWER SURGE: ${l.name}!`, "#ffab00", 1.8);
+}
+
+function resetLever(l, hand = null) {
+  if (!l.tripped || state.gameOver) return;
+  if (hand) hand._usedThisFrame = vr.time;
+  l.tripped = false;
+  l.targetAngle = 0.62;
+  l.entry.dwell = false;
+  l.hitSphere.visible = false;
+  l.ledMat.color.setHex(0x38ef7d);
+  l.gripMat.color.setHex(0x38ef7d);
+  l.gripMat.emissive.setHex(0x1b8a48);
+  l.alertHalo.visible = false;
+  l.badge.visible = false;
+
+  state.o2 = Math.min(100, state.o2 + 10);
+  state.hull = Math.min(100, state.hull + 8);
+  vr.sfx.grab();
+  vr.sfx.powerup();
+  vr.vibrate([25, 20, 40]);
+  vr.particles.emit({ pos: l.pos, count: 22, color: 0x00f0ff, speed: 3.5, spread: 1.0, life: 0.6, gravity: 1.0 });
+  addScore(150, `${l.name} RESTORED!`, "#00e5ff");
+
+  // Bonus: Restoring a Reactor Rod fires an automated defense lightning arc at nearest alien!
+  if (l.bayId === 3) zapNearestDrone(l.pos);
+}
+
+// --- D. EMERGENCY AIRLOCK PURGE PEDESTAL & PULSING RED 3D BUTTON ---
+const purgeGroup = new THREE.Group();
+purgeGroup.position.set(-6.35, 0, 1.85);
+purgeGroup.rotation.y = 2.25; // Angled clearly toward both Airlock Bay & Command Bridge!
+scene.add(purgeGroup);
+
+const purgePillar = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.44, 1.18, 12), MAT.darkMetal);
+purgePillar.position.y = 0.59;
+const purgeCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.12, 16), MAT.hazard);
+purgeCollar.position.y = 1.18;
+const purgeBtnMat = new THREE.MeshStandardMaterial({
+  color: 0xff1744,
+  emissive: 0xff1744,
+  emissiveIntensity: 1.1,
+  roughness: 0.2,
+  metalness: 0.3
+});
+const purgeBtnMesh = new THREE.Mesh(new THREE.SphereGeometry(0.26, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.55), purgeBtnMat);
+purgeBtnMesh.position.y = 1.22;
+
+const purgeGlow = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: vr.gfx.glowTexture("#ff1744"),
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false
+  })
+);
+purgeGlow.scale.set(1.35, 1.35, 1);
+purgeGlow.position.y = 1.32;
+
+const purgeBadge = makeLabelBadge("🚨 AIRLOCK PURGE", "SLAM / GAZE TO EJECT ALIENS", "#ff4060");
+purgeBadge.mesh.scale.setScalar(0.76);
+purgeBadge.mesh.position.set(0, 1.92, 0);
+
+const purgeHit = new THREE.Mesh(
+  new THREE.SphereGeometry(0.62, 10, 8),
+  new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false })
+);
+purgeHit.position.y = 1.32;
+
+purgeGroup.add(purgePillar, purgeCollar, purgeBtnMesh, purgeGlow, purgeBadge.mesh, purgeHit);
+const purgeWorldPos = new THREE.Vector3(-6.35, 1.3, 1.85);
+const airlockDoorPos = new THREE.Vector3(-10.8, 1.65, 0);
+
+const purgeEntry = vr.registerInteractive(purgeGroup, {
+  radius: 1.15,
+  dwell: true,
+  dwellTime: 0.68,
+  onActivate: (hand) => triggerAirlockPurge(hand)
+});
+
+function updatePurgeSign(ready, secs = 0) {
+  const g = purgeBadge.ctx;
+  const c = purgeBadge.canvas;
+  g.clearRect(0, 0, c.width, c.height);
+  g.fillStyle = "rgba(18, 6, 14, 0.9)";
+  g.strokeStyle = ready ? "#ff2a4d" : "#78909c";
+  g.lineWidth = 6;
+  safeRoundRect(g, 10, 10, c.width - 20, c.height - 20, 24);
+  g.fill();
+  g.stroke();
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillStyle = "#ffffff";
+  g.font = "900 38px 'Segoe UI', sans-serif";
+  g.fillText("🚨 AIRLOCK PURGE", c.width / 2, 58);
+  g.fillStyle = ready ? "#ff5c77" : "#b0bec5";
+  g.font = "700 25px 'Segoe UI', sans-serif";
+  g.fillText(ready ? "READY • SLAM / GAZE!" : `RECHARGING (${secs}s)`, c.width / 2, 112);
+  purgeBadge.tex.needsUpdate = true;
+}
+
+// --- E. FLOATING ZERO-G OXYGEN CANISTERS (POOLED) ---
+const MAX_CANISTERS = 6;
+const canisters = [];
+const canisterCapMat = new THREE.MeshStandardMaterial({ color: 0xe2f5ff, roughness: 0.22, metalness: 0.8 });
+const canisterBodyMat = new THREE.MeshStandardMaterial({
+  color: 0x00d4ff,
+  emissive: 0x0088bb,
+  emissiveIntensity: 0.85,
+  roughness: 0.2,
+  metalness: 0.5
+});
+
+for (let i = 0; i < MAX_CANISTERS; i++) {
+  const g = new THREE.Group();
+  g.visible = false;
+
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.34, 14), canisterBodyMat);
+  const capT = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 8), canisterCapMat);
+  capT.position.y = 0.17;
+  const capB = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 8), canisterCapMat);
+  capB.position.y = -0.17;
+  const valve = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.08, 8), MAT.chrome);
+  valve.position.y = 0.29;
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.07, 14), MAT.cyanGlow);
+
+  const aura = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture("#00f5ff"),
+      transparent: true,
+      opacity: 0.8,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false
+    })
+  );
+  aura.scale.set(0.95, 0.95, 1);
+
+  const hitSphere = new THREE.Mesh(
+    new THREE.SphereGeometry(0.46, 10, 8),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false })
+  );
+
+  g.add(body, capT, capB, valve, band, aura, hitSphere);
+  scene.add(g);
+
+  const cObj = {
+    group: g,
+    active: false,
+    reeled: false,
+    reelTargetHand: 0,
+    vel: new THREE.Vector3(),
+    rot: new THREE.Vector3(),
+    life: 0
+  };
+
+  vr.registerInteractive(g, {
+    radius: 0.85,
+    dwell: true,
+    dwellTime: 0.45,
+    onActivate: (hand) => {
+      if (!cObj.active || state.gameOver) return;
+      if (hand) hand._usedThisFrame = vr.time;
+      cObj.reeled = true;
+      cObj.reelTargetHand = hand ? hand.index : 0;
+      vr.sfx.grab();
+    }
+  });
+
+  canisters.push(cObj);
+}
+
+function spawnCanister(atPos = null) {
+  const slot = canisters.find((c) => !c.active);
+  if (!slot) return;
+  slot.active = true;
+  slot.reeled = false;
+  slot.life = 26;
+
+  if (atPos) {
+    slot.group.position.copy(atPos);
+  } else {
+    // Spawn drifting nicely in or near the player's current module so O2 is always huntable in 360°!
+    const bayCenter = BAYS[state.currentBay].pos;
+    const ang = Math.random() * Math.PI * 2;
+    const rad = 1.65 + Math.random() * 1.9;
+    slot.group.position.set(
+      THREE.MathUtils.clamp(bayCenter.x + Math.cos(ang) * rad, -9.8, 9.8),
+      1.05 + Math.random() * 1.25,
+      THREE.MathUtils.clamp(bayCenter.z + Math.sin(ang) * rad, -4.8, 9.8)
+    );
+  }
+  slot.vel.set((Math.random() - 0.5) * 0.28, (Math.random() - 0.5) * 0.14, (Math.random() - 0.5) * 0.28);
+  slot.rot.set((Math.random() - 0.5) * 1.6, (Math.random() - 0.5) * 1.6, (Math.random() - 0.5) * 1.2);
+  slot.group.visible = true;
+}
+
+function collectCanister(c) {
+  c.active = false;
+  c.reeled = false;
+  c.group.visible = false;
+  state.o2 = Math.min(100, state.o2 + 25);
+  vr.sfx.coin();
+  vr.sfx.bubble();
+  vr.vibrate(25);
+  vr.particles.emit({ pos: c.group.position, count: 18, color: 0x00f5ff, speed: 3.0, spread: 1.0, life: 0.55, gravity: -0.5 });
+  addScore(60, "OXYGEN +25%", "#00f5ff");
+}
+
+// --- F. XENOMORPH ALIEN DRONES & BIO-PLASMA ORBS (POOLED) ---
+const MAX_DRONES = 12;
+const drones = [];
+const droneLegGeo = new THREE.CylinderGeometry(0.024, 0.012, 0.44, 6);
+droneLegGeo.translate(0, -0.22, 0);
+
+function buildXenomorphDrone() {
+  const g = new THREE.Group();
+  g.visible = false;
+
+  const carapaceMat = new THREE.MeshStandardMaterial({
+    color: 0x182026,
+    emissive: 0x071a12,
+    emissiveIntensity: 0.6,
+    roughness: 0.22,
+    metalness: 0.82
+  });
+
+  // Elongated biomechanical xenomorph head + armored thorax + tail
+  const thorax = new THREE.Mesh(new THREE.CapsuleGeometry(0.19, 0.34, 6, 12), carapaceMat);
+  thorax.rotation.x = Math.PI / 2;
+
+  const crest = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.56, 8), carapaceMat);
+  crest.rotation.x = -Math.PI * 0.62;
+  crest.position.set(0, 0.1, -0.18);
+
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.58, 7), carapaceMat);
+  tail.rotation.x = -Math.PI * 0.45;
+  tail.position.set(0, -0.04, 0.46);
+
+  // Glowing bio-eyes
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x39ff14, toneMapped: false });
+  const eyeC = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 6), eyeMat);
+  eyeC.position.set(0, 0.05, -0.35);
+  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 6), eyeMat);
+  eyeL.position.set(-0.09, 0.03, -0.31);
+  const eyeR = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 6), eyeMat);
+  eyeR.position.set(0.09, 0.03, -0.31);
+
+  const aura = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture("#39ff14"),
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false
+    })
+  );
+  aura.scale.set(1.15, 1.15, 1);
+
+  // 6 Articulated Skittering Legs
+  const legs = [];
+  for (let l = 0; l < 6; l++) {
+    const side = l % 2 === 0 ? -1 : 1;
+    const row = Math.floor(l / 2) - 1;
+    const hip = new THREE.Group();
+    hip.position.set(side * 0.17, -0.04, row * 0.16);
+    const upper = new THREE.Mesh(droneLegGeo, carapaceMat);
+    upper.rotation.z = side * 0.95;
+    hip.add(upper);
+    g.add(hip);
+    legs.push({ hip, side, row, phase: l * 1.1 });
+  }
+
+  // Generous invisible raycast / gaze-dwell sphere
+  const hitSphere = new THREE.Mesh(
+    new THREE.SphereGeometry(0.56, 10, 8),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false })
+  );
+
+  g.add(thorax, crest, tail, eyeC, eyeL, eyeR, aura, hitSphere);
+  scene.add(g);
+
+  return { group: g, carapaceMat, eyeMat, aura, legs, tail };
+}
+
+for (let i = 0; i < MAX_DRONES; i++) {
+  const model = buildXenomorphDrone();
+  const dObj = {
+    ...model,
+    active: false,
+    purging: false,
+    type: 0, // 0: Skitter, 1: Spitter, 2: Brood Alpha
+    hp: 2,
+    maxHp: 2,
+    speed: 2.3,
+    orbitAngle: 0,
+    orbitDist: 2.1,
+    bobSeed: Math.random() * 10,
+    attackTimer: 2.0,
+    flashTimer: 0
+  };
+
+  vr.registerInteractive(dObj.group, {
+    radius: 0.8,
+    dwell: true,
+    dwellTime: 0.40,
+    onActivate: (hand) => {
+      if (!dObj.active || state.gameOver) return;
+      if (hand) hand._usedThisFrame = vr.time;
+      // Fire targeted plasma burst directly at gazed/clicked alien!
+      firePlasmaBolt(hand || vr.primaryHand, dObj.group.position, 2);
+    }
+  });
+
+  drones.push(dObj);
+}
+
+// Alien Bio-Acid Projectiles (shootable & gaze-destructible!)
+const MAX_ORBS = 8;
+const acidOrbs = [];
+const orbMat = new THREE.MeshBasicMaterial({ color: 0x76ff03, toneMapped: false });
+for (let i = 0; i < MAX_ORBS; i++) {
+  const g = new THREE.Group();
+  g.visible = false;
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), orbMat);
+  const glow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture("#76ff03"),
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false
+    })
+  );
+  glow.scale.set(0.6, 0.6, 1);
+  const orbHit = new THREE.Mesh(
+    new THREE.SphereGeometry(0.42, 8, 6),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false })
+  );
+  g.add(core, glow, orbHit);
+  scene.add(g);
+  const oObj = { group: g, active: false, vel: new THREE.Vector3(), life: 0 };
+  vr.registerInteractive(g, {
+    radius: 0.72,
+    dwell: true,
+    dwellTime: 0.30,
+    onActivate: (hand) => {
+      if (!oObj.active || state.gameOver) return;
+      if (hand) hand._usedThisFrame = vr.time;
+      oObj.active = false;
+      oObj.group.visible = false;
+      vr.sfx.laser();
+      vr.particles.emit({ pos: oObj.group.position, count: 14, color: 0x76ff03, speed: 3.4, spread: 1.0, life: 0.45, gravity: 1.0 });
+      addScore(35, "ACID ORB DEFLECTED", "#76ff03");
+    }
+  });
+  acidOrbs.push(oObj);
+}
+
+function spawnAlienDrone() {
+  const d = drones.find((x) => !x.active);
+  if (!d) return;
+
+  // Choose vent (preferring current bay or adjacent hub vents for dynamic 360° encounters)
+  const nearVents = VENTS.filter((v) => v.bayId === state.currentBay || v.bayId === 0);
+  const ventPool = Math.random() < 0.72 ? nearVents : VENTS;
+  const vent = ventPool[Math.floor(Math.random() * ventPool.length)];
+
+  const roll = Math.random();
+  let type = 0;
+  if (state.sector >= 3 && roll > 0.78) type = 2; // Brood Alpha
+  else if (state.sector >= 2 && roll > 0.48) type = 1; // Spitter Stalker
+
+  d.active = true;
+  d.purging = false;
+  d.type = type;
+  d.hp = type === 2 ? 4 : type === 1 ? 2 : 1;
+  d.maxHp = d.hp;
+  d.speed = type === 2 ? 1.85 : type === 1 ? 2.25 : 2.65 + Math.min(1.0, state.sector * 0.12);
+  d.orbitAngle = (Math.random() - 0.5) * Math.PI * 1.8;
+  d.orbitDist = 1.85 + Math.random() * 0.95;
+  d.attackTimer = 1.8 + Math.random() * 1.2;
+  d.flashTimer = 0;
+
+  const scale = type === 2 ? 1.38 : type === 1 ? 1.08 : 0.94;
+  d.group.scale.setScalar(scale);
+  d.carapaceMat.color.setHex(type === 2 ? 0x2d111b : type === 1 ? 0x1d1633 : 0x162226);
+  d.carapaceMat.emissive.setHex(type === 2 ? 0x3b0814 : type === 1 ? 0x200a40 : 0x071f14);
+  const eyeCol = type === 2 ? 0xff1744 : type === 1 ? 0xd500f9 : 0x39ff14;
+  d.eyeMat.color.setHex(eyeCol);
+
+  d.group.position.copy(vent.pos);
+  d.group.visible = true;
+
+  vr.particles.emit({ pos: vent.pos, count: 12, color: eyeCol, speed: 2.6, spread: 0.8, life: 0.55, gravity: 2.5 });
+  vr.sfx.spooky();
+}
+
+function damageDrone(d, dmg = 1) {
+  if (!d.active) return;
+  d.hp -= dmg;
+  d.flashTimer = 0.11;
+  d.carapaceMat.emissive.setHex(0xffffff);
+
+  if (d.hp <= 0) {
+    const killPos = d.group.position.clone();
+    const wasAlpha = d.type === 2;
+    d.active = false;
+    d.purging = false;
+    d.group.visible = false;
+
+    vr.sfx.hit();
+    vr.sfx.tone(520, 0.16, "sawtooth", 0.11, 0.25);
+    vr.vibrate(30);
+    vr.particles.emit({ pos: killPos, count: 26, color: 0x39ff14, speed: 4.8, spread: 1.15, life: 0.72, gravity: 2.2 });
+    vr.particles.emit({ pos: killPos, count: 10, color: 0x00e5ff, speed: 3.2, spread: 0.9, life: 0.45, gravity: 0.5 });
+
+    const pts = wasAlpha ? 200 : d.type === 1 ? 110 : 75;
+    addScore(pts, wasAlpha ? "BROOD ALPHA SHATTERED!" : "XENO SHATTERED!", "#39ff14");
+    if (wasAlpha || Math.random() < 0.28) spawnCanister(killPos);
+  } else {
+    vr.sfx.hit();
+    vr.particles.emit({ pos: d.group.position, count: 10, color: 0x39ff14, speed: 3.0, spread: 0.8, life: 0.4, gravity: 2.0 });
+  }
+}
+
+function zapNearestDrone(originPos) {
+  let best = null;
+  let bestD = Infinity;
+  for (const d of drones) {
+    if (!d.active) continue;
+    const dist = d.group.position.distanceTo(originPos);
+    if (dist < bestD) {
+      bestD = dist;
+      best = d;
+    }
+  }
+  if (best) {
+    vr.particles.emit({ pos: best.group.position, count: 20, color: 0x00f0ff, speed: 4.5, spread: 1.0, life: 0.6, gravity: 0 });
+    damageDrone(best, 4);
+  }
+}
+
+function triggerAirlockPurge(hand = null) {
+  if (state.gameOver) return;
+  if (hand) hand._usedThisFrame = vr.time;
+  if (state.purgeCooldown > 0) {
+    vr.sfx.error();
+    vr.toast(`PURGE RECHARGING (${Math.ceil(state.purgeCooldown)}s)`, "#ff8a80", 1.1);
+    return;
+  }
+
+  state.purgeCooldown = 14.0;
+  state.purgeFlash = 1.3;
+  purgeEntry.dwell = false;
+  purgeHit.visible = false;
+  purgeBtnMesh.position.y = 1.16;
+  updatePurgeSign(false, 14);
+
+  vr.sfx.explosion();
+  vr.sfx.swim();
+  vr.vibrate([45, 30, 65]);
+
+  let purgedCount = 0;
+  for (const d of drones) {
+    if (!d.active) continue;
+    // All drones in Airlock/Bridge or within 12.5m get sucked violently out the airlock!
+    if (d.group.position.x < 3.5 || d.group.position.distanceTo(airlockDoorPos) < 13.5) {
+      d.purging = true;
+      purgedCount++;
+    } else {
+      damageDrone(d, 1);
+    }
+  }
+  for (const orb of acidOrbs) {
+    orb.active = false;
+    orb.group.visible = false;
+  }
+
+  vr.particles.emit({ pos: airlockDoorPos, count: 36, color: 0xb2ebf2, speed: 6.0, spread: 1.5, life: 0.85, gravity: 0 });
+  if (purgedCount > 0) {
+    addScore(100 * purgedCount, `🌪 AIRLOCK PURGED x${purgedCount}!`, "#ff5252");
+  } else {
+    vr.toast("🌪 AIRLOCK DECOMPRESSED!", "#ff8a80", 1.3);
+  }
+}
+
+// --- G. PLAYER WRIST PLASMA BOLTS (POOLED) ---
+const MAX_BOLTS = 22;
+const plasmaBolts = [];
+const boltGeo = new THREE.CapsuleGeometry(0.028, 0.24, 4, 8);
+boltGeo.rotateX(Math.PI / 2);
+const boltMat = new THREE.MeshBasicMaterial({ color: 0x00f5ff, toneMapped: false });
+
+for (let i = 0; i < MAX_BOLTS; i++) {
+  const g = new THREE.Group();
+  g.visible = false;
+  const core = new THREE.Mesh(boltGeo, boltMat);
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture("#00e5ff"),
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false
+    })
+  );
+  halo.scale.set(0.42, 0.42, 1);
+  g.add(core, halo);
+  scene.add(g);
+  plasmaBolts.push({ group: g, active: false, vel: new THREE.Vector3(), life: 0, dmg: 1 });
+}
+
+const _aimDir = new THREE.Vector3();
+const _toTarget = new THREE.Vector3();
+
+function firePlasmaBolt(hand, explicitTargetPos = null, dmg = 1) {
+  if (state.gameOver) return;
+  const wt = wristTools[hand.index || 0];
+  if (!explicitTargetPos && wt.fireCooldown > 0) return;
+  wt.fireCooldown = 0.19;
+  wt.recoil = 1.0;
+
+  const bolt = plasmaBolts.find((b) => !b.active);
+  if (!bolt) return;
+
+  const startPos = hand.worldPos.clone();
+  if (explicitTargetPos) {
+    _aimDir.copy(explicitTargetPos).sub(startPos).normalize();
+  } else {
+    _aimDir.copy(hand.forward);
+    // Smart VR & Hand-Tracking Aim-Assist (subtle magnetic snap within 11° cone!)
+    let bestDot = 0.981;
+    let bestPos = null;
+    for (const d of drones) {
+      if (!d.active) continue;
+      _toTarget.copy(d.group.position).sub(startPos).normalize();
+      const dot = _aimDir.dot(_toTarget);
+      if (dot > bestDot) {
+        bestDot = dot;
+        bestPos = d.group.position;
+      }
+    }
+    for (const orb of acidOrbs) {
+      if (!orb.active) continue;
+      _toTarget.copy(orb.group.position).sub(startPos).normalize();
+      const dot = _aimDir.dot(_toTarget);
+      if (dot > bestDot) {
+        bestDot = dot;
+        bestPos = orb.group.position;
+      }
+    }
+    if (bestPos) {
+      _toTarget.copy(bestPos).sub(startPos).normalize();
+      _aimDir.lerp(_toTarget, 0.85).normalize();
+    }
+  }
+
+  bolt.active = true;
+  bolt.dmg = dmg;
+  bolt.life = 1.3;
+  bolt.group.position.copy(startPos).addScaledVector(_aimDir, 0.16);
+  bolt.group.lookAt(bolt.group.position.clone().add(_aimDir));
+  bolt.vel.copy(_aimDir).multiplyScalar(30);
+  bolt.group.visible = true;
+
+  vr.sfx.laser();
+  vr.vibrate(12);
+}
+
+// --- H. IN-VR "REBOOT STATION" HOLOGRAPHIC PEDESTAL (NO HEADSET REMOVAL NEEDED!) ---
+const rebootGroup = new THREE.Group();
+rebootGroup.visible = false;
+scene.add(rebootGroup);
+
+const rebootBase = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.48, 0.95, 14), MAT.darkMetal);
+rebootBase.position.y = 0.475;
+const rebootRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.03, 8, 24), MAT.cyanGlow);
+rebootRing.rotation.x = Math.PI / 2;
+rebootRing.position.y = 0.96;
+const rebootCrystal = new THREE.Mesh(
+  new THREE.OctahedronGeometry(0.22, 0),
+  new THREE.MeshStandardMaterial({
+    color: 0x00e5ff,
+    emissive: 0x00aacc,
+    emissiveIntensity: 1.0,
+    wireframe: false,
+    roughness: 0.15,
+    metalness: 0.7
+  })
+);
+rebootCrystal.position.y = 1.28;
+
+const rebootCanvas = document.createElement("canvas");
+rebootCanvas.width = 640;
+rebootCanvas.height = 320;
+const rebootCtx = rebootCanvas.getContext("2d");
+const rebootTex = new THREE.CanvasTexture(rebootCanvas);
+rebootTex.colorSpace = THREE.SRGBColorSpace;
+const rebootScreen = new THREE.Mesh(
+  new THREE.PlaneGeometry(1.36, 0.68),
+  new THREE.MeshBasicMaterial({ map: rebootTex, transparent: true, side: THREE.DoubleSide, toneMapped: false })
+);
+rebootScreen.position.y = 1.78;
+
+const rebootHit = new THREE.Mesh(
+  new THREE.SphereGeometry(0.85, 12, 10),
+  new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false })
+);
+rebootHit.position.y = 1.5;
+
+rebootGroup.add(rebootBase, rebootRing, rebootCrystal, rebootScreen, rebootHit);
+
+vr.registerInteractive(rebootGroup, {
+  radius: 1.2,
+  dwell: true,
+  dwellTime: 0.85,
+  onActivate: (hand) => {
+    if (!state.gameOver) return;
+    if (hand) hand._usedThisFrame = vr.time;
+    resetStation();
+  }
+});
+
+const _camWorldPos = new THREE.Vector3();
+const _tmpVec = new THREE.Vector3();
+const _tmpVec2 = new THREE.Vector3();
+const _moveDir = new THREE.Vector3();
+
+function triggerGameOver(reason) {
+  if (state.gameOver) return;
+  state.gameOver = true;
+  const isNewBest = vr.saveBest(state.score);
+  if (state.score > state.best) state.best = state.score;
+
+  vr.sfx.explosion();
+  vr.sfx.error();
+  vr.vibrate([80, 40, 120]);
+
+  // Draw crisp holographic summary on the 3D Reboot Pedestal
+  const g = rebootCtx;
+  g.clearRect(0, 0, 640, 320);
+  g.fillStyle = "rgba(5, 13, 28, 0.92)";
+  g.strokeStyle = "#00e5ff";
+  g.lineWidth = 6;
+  safeRoundRect(g, 12, 12, 616, 296, 28);
+  g.fill();
+  g.stroke();
+
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillStyle = "#ff5266";
+  g.font = "900 38px 'Segoe UI', sans-serif";
+  g.fillText(`⚠ ${reason}`, 320, 64);
+
+  g.fillStyle = "#ffffff";
+  g.font = "800 34px 'Segoe UI', sans-serif";
+  g.fillText(`SCORE: ${state.score}   •   SECTOR ${state.sector}`, 320, 130);
+
+  g.fillStyle = isNewBest ? "#ffd740" : "#80d8ff";
+  g.font = "700 26px 'Segoe UI', sans-serif";
+  g.fillText(isNewBest ? `★ NEW RECORD! BEST: ${state.best} ★` : `BEST SCORE: ${state.best}`, 320, 184);
+
+  g.fillStyle = "#00e5ff";
+  safeRoundRect(g, 90, 222, 460, 62, 31);
+  g.fill();
+  g.fillStyle = "#03121c";
+  g.font = "900 27px 'Segoe UI', sans-serif";
+  g.fillText("🔄 PINCH / CLICK / GAZE TO REBOOT", 320, 254);
+  rebootTex.needsUpdate = true;
+
+  // Ensure player & 3D Reboot Pedestal are cleanly inside open bay space (never behind a bulkhead!)
+  vr.rig.position.lerp(BAYS[state.currentBay].pos, 0.45);
+  const fwd = new THREE.Vector3(0, 0, -1).transformDirection(vr.camera.matrixWorld);
+  fwd.y = 0;
+  if (fwd.lengthSq() < 0.01) fwd.set(0, 0, -1);
+  fwd.normalize();
+
+  rebootGroup.position.copy(vr.rig.position).addScaledVector(fwd, 1.62);
+  clampToStationWalkable(rebootGroup.position);
+  if (rebootGroup.position.distanceTo(vr.rig.position) < 0.95) {
+    _tmpVec.copy(BAYS[state.currentBay].pos).sub(vr.rig.position);
+    if (_tmpVec.lengthSq() < 0.01) _tmpVec.set(0, 0, -1);
+    _tmpVec.normalize();
+    rebootGroup.position.copy(vr.rig.position).addScaledVector(_tmpVec, 1.55);
+  }
+  rebootGroup.position.y = 0;
+  rebootGroup.lookAt(vr.rig.position.x, 0, vr.rig.position.z);
+  rebootGroup.visible = true;
+}
+
+let lastPurgeSecShown = 0;
+
+function resetStation() {
+  lastPurgeSecShown = 0;
+  state.o2 = 100;
+  state.hull = 100;
+  state.score = 0;
+  state.best = vr.getBest();
+  state.sector = 1;
+  state.sectorTimer = 0;
+  state.combo = 1;
+  state.comboTimer = 0;
+  state.currentBay = 0;
+  state.transitActive = false;
+  state.purgeCooldown = 0;
+  state.purgeFlash = 0;
+  state.shockCooldown = 0;
+  state.breachSpawnTimer = 4.0;
+  state.leverTripTimer = 10.0;
+  state.alienSpawnTimer = 2.0;
+  state.canisterTimer = 0.8;
+  state.gameOver = false;
+
+  vr.rig.position.copy(BAYS[0].pos);
+  rebootGroup.visible = false;
+
+  for (const b of breaches) {
+    b.active = false;
+    b.progress = 0;
+    b.group.visible = false;
+  }
+  for (const l of levers) {
+    l.tripped = false;
+    l.angle = 0.62;
+    l.targetAngle = 0.62;
+    l.pivot.rotation.x = 0.62;
+    l.entry.dwell = false;
+    l.hitSphere.visible = false;
+    l.ledMat.color.setHex(0x38ef7d);
+    l.gripMat.color.setHex(0x38ef7d);
+    l.gripMat.emissive.setHex(0x1b8a48);
+    l.alertHalo.visible = false;
+    l.badge.visible = false;
+  }
+  for (const d of drones) {
+    d.active = false;
+    d.purging = false;
+    d.group.visible = false;
+  }
+  for (const orb of acidOrbs) {
+    orb.active = false;
+    orb.group.visible = false;
+  }
+  for (const c of canisters) {
+    c.active = false;
+    c.reeled = false;
+    c.group.visible = false;
+  }
+  for (const bolt of plasmaBolts) {
+    bolt.active = false;
+    bolt.group.visible = false;
+  }
+
+  purgeEntry.dwell = true;
+  purgeHit.visible = true;
+  purgeBtnMesh.position.y = 1.22;
+  updatePurgeSign(true);
+
+  // Seed initial floating O2 canisters so the station feels alive right away!
+  spawnCanister(new THREE.Vector3(-1.55, 1.55, -2.1));
+  spawnCanister(new THREE.Vector3(1.65, 1.68, -1.9));
+  spawnCanister(new THREE.Vector3(7.4, 1.55, 0.8));
+
+  vr.sfx.powerup();
+  vr.toast("🛸 STATION SYSTEMS ONLINE!", "#00e5ff", 1.8);
+}
+
+// Clamp WASD desktop exploration cleanly inside the cross-shaped multi-bay interior
+function clampToStationWalkable(p) {
+  p.y = 0;
+  if (Math.abs(p.z) <= 1.85) {
+    p.x = THREE.MathUtils.clamp(p.x, -10.2, 10.2);
+    p.z = THREE.MathUtils.clamp(p.z, -1.85, 1.85);
+    return;
+  }
+  if (Math.abs(p.x) <= 1.85 && p.z > 1.85) {
+    p.x = THREE.MathUtils.clamp(p.x, -3.1, 3.1);
+    p.z = THREE.MathUtils.clamp(p.z, -5.2, 8.6);
+    return;
+  }
+  // Inside main bridge or specific outer bay
+  if (p.x > 4.2) {
+    p.x = THREE.MathUtils.clamp(p.x, 4.2, 10.2);
+    p.z = THREE.MathUtils.clamp(p.z, -2.6, 2.6);
+  } else if (p.x < -4.2) {
+    p.x = THREE.MathUtils.clamp(p.x, -10.2, -4.2);
+    p.z = THREE.MathUtils.clamp(p.z, -2.6, 2.6);
+  } else if (p.z > 4.4) {
+    p.x = THREE.MathUtils.clamp(p.x, -3.1, 3.1);
+    p.z = THREE.MathUtils.clamp(p.z, 4.4, 8.6);
+  } else {
+    p.x = THREE.MathUtils.clamp(p.x, -3.8, 3.8);
+    p.z = THREE.MathUtils.clamp(p.z, -5.1, 4.4);
+  }
+}
+
+function detectCurrentBay(pos) {
+  if (pos.x > 4.3) return 1;
+  if (pos.x < -4.3) return 2;
+  if (pos.z > 4.3) return 3;
+  return 0;
+}
+
+function drawTacticalConsole(openBreaches, trippedCount, activeDrones) {
+  const g = consoleCtx;
+  g.clearRect(0, 0, 512, 220);
+  g.fillStyle = "rgba(4, 14, 28, 0.88)";
+  g.strokeStyle = openBreaches > 0 || state.o2 < 32 ? "#ff4d5a" : "#00e5ff";
+  g.lineWidth = 4;
+  safeRoundRect(g, 8, 8, 496, 204, 20);
+  g.fill();
+  g.stroke();
+
+  g.font = "900 24px 'Segoe UI', sans-serif";
+  g.fillStyle = "#00e5ff";
+  g.textAlign = "left";
+  g.fillText(`ORBITAL TELEMETRY • SECTOR ${state.sector}`, 26, 40);
+
+  // Hull bar
+  g.font = "700 20px 'Segoe UI', sans-serif";
+  g.fillStyle = "#d6ecff";
+  g.fillText(`HULL ${Math.ceil(state.hull)}%`, 26, 82);
+  g.fillStyle = "rgba(255,255,255,0.15)";
+  safeRoundRect(g, 155, 67, 325, 20, 10);
+  g.fill();
+  g.fillStyle = state.hull < 35 ? "#ff4d5a" : "#38ef7d";
+  safeRoundRect(g, 155, 67, Math.max(8, 325 * (state.hull / 100)), 20, 10);
+  g.fill();
+
+  // O2 bar
+  g.fillStyle = "#d6ecff";
+  g.fillText(`O2   ${Math.ceil(state.o2)}%`, 26, 122);
+  g.fillStyle = "rgba(255,255,255,0.15)";
+  safeRoundRect(g, 155, 107, 325, 20, 10);
+  g.fill();
+  g.fillStyle = state.o2 < 32 ? "#ff4d5a" : "#00e5ff";
+  safeRoundRect(g, 155, 107, Math.max(8, 325 * (state.o2 / 100)), 20, 10);
+  g.fill();
+
+  g.font = "700 20px 'Segoe UI', sans-serif";
+  g.fillStyle = "#ffd966";
+  g.fillText(
+    `BREACHES: ${openBreaches}   •   BREAKERS: ${trippedCount}   •   HOSTILES: ${activeDrones}`,
+    26,
+    174
+  );
+  consoleTex.needsUpdate = true;
+}
+
+// Initialize clean station state
+resetStation();
+
+// ---------------------------------------------------------------------------
+// 9. MAIN 60FPS VR GAME LOOP
+// ---------------------------------------------------------------------------
+vr.start((dt, time) => {
+  vr.camera.getWorldPosition(_camWorldPos);
+
+  // 1. Deep Space Ambient Animations (Earth rotation, Clouds, Satellites, Debris, Reactor)
+  earthMesh.rotation.y = time * 0.022;
+  earthClouds.rotation.y = time * 0.031;
+  satGroup.position.x = 9 + Math.sin(time * 0.16) * 5.5;
+  satGroup.position.y = 4.5 + Math.cos(time * 0.22) * 1.6;
+  satGroup.rotation.y = time * 0.25;
+  satBeacon.material.opacity = 0.35 + Math.max(0, Math.sin(time * 4.5)) * 0.65;
+
+  for (const d of orbitalDebris) {
+    d.mesh.rotation.x += d.rot.x * dt;
+    d.mesh.rotation.y += d.rot.y * dt;
+    d.mesh.position.y = d.baseY + Math.sin(time * 0.5 + d.phase) * 0.45;
+  }
+
+  reactorRings[0].rotation.x = time * 1.3;
+  reactorRings[0].rotation.y = time * 0.8;
+  reactorRings[1].rotation.y = -time * 1.5;
+  reactorRings[1].rotation.z = time * 1.0;
+  reactorRings[2].rotation.x = -time * 0.9;
+  reactorRings[2].rotation.z = -time * 1.4;
+  reactorSun.scale.setScalar(0.96 + Math.sin(time * 6.0) * 0.07);
+
+  // Zero-G floating station tools + gentle hand push physics
+  for (const p of zeroGProps) {
+    p.mesh.rotation.x += p.rot.x * dt;
+    p.mesh.rotation.y += p.rot.y * dt;
+    p.mesh.position.addScaledVector(p.vel, dt);
+    _tmpVec.copy(p.home).sub(p.mesh.position);
+    p.vel.addScaledVector(_tmpVec, 0.22 * dt);
+    p.vel.multiplyScalar(0.992);
+    for (const h of vr.hands) {
+      if (!h.active) continue;
+      if (p.mesh.position.distanceTo(h.worldPos) < 0.36) {
+        _tmpVec.copy(p.mesh.position).sub(h.worldPos).normalize();
+        p.vel.addScaledVector(_tmpVec, 1.8);
+      }
+    }
+  }
+
+  // 2. Player Zero-G Pull-Transit & Optional Desktop WASD Glide
+  if (state.transitActive) {
+    state.transitT = Math.min(1, state.transitT + dt * 2.3);
+    const ease = 1 - Math.pow(1 - state.transitT, 3);
+    vr.rig.position.lerpVectors(state.transitFrom, state.transitTo, ease);
+    if (state.transitT >= 1) state.transitActive = false;
+  } else if (!state.gameOver) {
+    const mx = (vr.keys.KeyD ? 1 : 0) - (vr.keys.KeyA ? 1 : 0);
+    const mz = (vr.keys.KeyS ? 1 : 0) - (vr.keys.KeyW ? 1 : 0);
+    if (mx !== 0 || mz !== 0) {
+      const fwd = new THREE.Vector3(0, 0, -1).transformDirection(vr.camera.matrixWorld);
+      fwd.y = 0;
+      if (fwd.lengthSq() > 0.001) fwd.normalize();
+      const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+      _moveDir.set(0, 0, 0).addScaledVector(right, mx).addScaledVector(fwd, -mz).normalize();
+      vr.rig.position.addScaledVector(_moveDir, 3.4 * dt);
+      clampToStationWalkable(vr.rig.position);
+      state.currentBay = detectCurrentBay(vr.rig.position);
+    }
+  }
+
+  // Update Bulkhead Transit Handles (hide current bay's handle, billboard others toward viewer)
+  for (const tn of transitNodes) {
+    const show = !state.gameOver && tn.bayId !== state.currentBay;
+    tn.group.visible = show;
+    if (show) {
+      tn.group.lookAt(_camWorldPos.x, tn.group.position.y, _camWorldPos.z);
+      tn.ring.rotation.z = time * 1.1;
+    }
+  }
+
+  // Count active station emergencies per bay
+  const bayAlert = [false, false, false, false];
+  let openBreaches = 0;
+  for (const b of breaches) {
+    if (b.active) {
+      openBreaches++;
+      bayAlert[b.bayId] = true;
+    }
+  }
+  let trippedLevers = 0;
+  let scrubberOffline = false;
+  let reactorUnstable = false;
+  for (const l of levers) {
+    if (l.tripped) {
+      trippedLevers++;
+      bayAlert[l.bayId] = true;
+      if (l.bayId === 1) scrubberOffline = true;
+      if (l.bayId === 3) reactorUnstable = true;
+    }
+  }
+  let activeDrones = 0;
+  for (const d of drones) {
+    if (d.active) {
+      activeDrones++;
+      bayAlert[detectCurrentBay(d.group.position)] = true;
+    }
+  }
+
+  // Update Holographic Mini-Station Radar on Command Console
+  holoRadar.rotation.y = time * 0.45;
+  for (let i = 0; i < 4; i++) {
+    if (bayAlert[i]) {
+      holoBayMats[i].color.setHex(Math.sin(time * 10) > 0 ? 0xff2a44 : 0xff9100);
+    } else {
+      holoBayMats[i].color.setHex(i === state.currentBay ? 0x38ef7d : 0x00e5ff);
+    }
+  }
+
+  // Dynamic Emergency Strobe Beacon + Flickering Overhead Light Strips
+  const emergencyActive = openBreaches > 0 || trippedLevers > 0 || state.o2 < 34 || state.hull < 40 || state.gameOver;
+  if (emergencyActive) {
+    beaconRotor.rotation.y += dt * 5.2;
+    beaconBulbMat.color.setHex(0xff2238);
+    coneMat.opacity = 0.16 + Math.sin(time * 8) * 0.04;
+    emergencyLight.intensity = 2.4;
+  } else {
+    beaconBulbMat.color.setHex(0x3a1016);
+    coneMat.opacity = 0;
+    emergencyLight.intensity = 0;
+  }
+
+  for (const strip of overheadStrips) {
+    if (bayAlert[strip.bayId]) {
+      const flick = Math.sin(time * 23 + strip.seed) * Math.cos(time * 11 + strip.seed) > -0.25 ? 1 : 0.22;
+      strip.mat.color.setRGB(1.0 * flick, 0.35 * flick, 0.3 * flick);
+    } else {
+      strip.mat.color.copy(strip.baseColor);
+    }
+  }
+  for (const cc of cryoCores) {
+    cc.mat.color.setHex(scrubberOffline ? 0xff6d00 : 0x00f0ff);
+    cc.mat.opacity = scrubberOffline ? 0.35 : 0.72;
+  }
+  reactorSunMat.color.setHex(reactorUnstable ? 0xff5722 : 0x00f0ff);
+
+  // If Game Over, animate Reboot Pedestal and update Visor HUD
+  if (state.gameOver) {
+    weldBeamGroup.visible = false;
+    weldTipGlow.visible = false;
+    rebootCrystal.rotation.y = time * 1.8;
+    rebootCrystal.position.y = 1.28 + Math.sin(time * 3) * 0.05;
+    vr.setHUD({
+      left: `O2 ${Math.ceil(state.o2)}%`,
+      center: "STATION OFFLINE",
+      right: `BEST ${state.best}`,
+      sub: "Pinch, Click or Gaze at REBOOT PEDESTAL to play again!",
+      bar: 0,
+      barColor: "#ff4d5a",
+      barLabel: `FINAL SCORE: ${state.score}`,
+      alert: true
+    });
+    return;
+  }
+
+  // 3. Timers: Combo, Sector Escalation, Oxygen & Hull Drain, Spawners
+  if (state.comboTimer > 0) {
+    state.comboTimer -= dt;
+    if (state.comboTimer <= 0) state.combo = 1;
+  }
+  if (state.shockCooldown > 0) state.shockCooldown -= dt;
+
+  // Airlock Purge cooldown
+  if (state.purgeFlash > 0) state.purgeFlash -= dt;
+  if (state.purgeCooldown > 0) {
+    state.purgeCooldown = Math.max(0, state.purgeCooldown - dt);
+    const sec = Math.ceil(state.purgeCooldown);
+    if (sec !== lastPurgeSecShown) {
+      lastPurgeSecShown = sec;
+      if (sec === 0) {
+        purgeEntry.dwell = true;
+        purgeHit.visible = true;
+        purgeBtnMesh.position.y = 1.22;
+        updatePurgeSign(true);
+        vr.toast("🚨 AIRLOCK PURGE READY!", "#ff5252", 1.2);
+      } else {
+        updatePurgeSign(false, sec);
+      }
+    }
+    purgeBtnMat.emissiveIntensity = 0.25;
+    purgeGlow.visible = false;
+  } else {
+    purgeBtnMat.emissiveIntensity = 0.9 + Math.sin(time * 6) * 0.35;
+    purgeGlow.visible = true;
+  }
+
+  // Sector progression every 34s
+  state.sectorTimer += dt;
+  if (state.sectorTimer >= 34) {
+    state.sectorTimer = 0;
+    state.sector++;
+    state.o2 = Math.min(100, state.o2 + 16);
+    state.hull = Math.min(100, state.hull + 12);
+    vr.sfx.powerup();
+    addScore(250, `★ SECTOR ${state.sector} REACHED! ★`, "#00e5ff");
+  }
+
+  // Oxygen & Hull Integrity Drain
+  const o2Drain =
+    1.28 +
+    Math.min(0.85, (state.sector - 1) * 0.14) +
+    openBreaches * 0.92 +
+    (scrubberOffline ? 0.72 : 0);
+  state.o2 = Math.max(0, state.o2 - o2Drain * dt);
+
+  const hullDrain = openBreaches * 0.68 + (reactorUnstable ? 0.55 : 0);
+  if (hullDrain > 0) {
+    state.hull = Math.max(0, state.hull - hullDrain * dt);
+  }
+
+  if (state.o2 <= 0) {
+    triggerGameOver("OXYGEN DEPLETED");
+    return;
+  }
+  if (state.hull <= 0) {
+    triggerGameOver("HULL INTEGRITY LOST");
+    return;
+  }
+
+  if (state.o2 < 28) {
+    state.lowO2BeepTimer -= dt;
+    if (state.lowO2BeepTimer <= 0) {
+      state.lowO2BeepTimer = 2.0;
+      vr.sfx.tone(880, 0.09, "sine", 0.08, 0.9);
+    }
+  }
+
+  // Periodic Spawners (scaled cleanly by Sector)
+  const maxActiveBreaches = Math.min(4, 1 + Math.floor(state.sector * 0.75));
+  state.breachSpawnTimer -= dt;
+  if (state.breachSpawnTimer <= 0) {
+    state.breachSpawnTimer = Math.max(6.5, 13.5 - state.sector * 0.9);
+    if (openBreaches < maxActiveBreaches) spawnBreach();
+  }
+
+  const maxTripped = Math.min(3, 1 + Math.floor((state.sector - 1) * 0.5));
+  state.leverTripTimer -= dt;
+  if (state.leverTripTimer <= 0) {
+    state.leverTripTimer = Math.max(9.0, 17.0 - state.sector * 0.9);
+    if (trippedLevers < maxTripped) tripRandomLever();
+  }
+
+  const maxSimulDrones = Math.min(MAX_DRONES, 3 + state.sector * 2);
+  state.alienSpawnTimer -= dt;
+  if (state.alienSpawnTimer <= 0) {
+    state.alienSpawnTimer = Math.max(1.45, 4.1 - state.sector * 0.34);
+    if (activeDrones < maxSimulDrones) spawnAlienDrone();
+  }
+
+  const activeCanisterCount = canisters.filter((c) => c.active).length;
+  state.canisterTimer -= dt;
+  if (state.canisterTimer <= 0) {
+    state.canisterTimer = activeCanisterCount === 0 ? 1.5 : 4.2;
+    if (activeCanisterCount < 4) spawnCanister();
+  }
+
+  // 4. Hull Breach Sparks & 3D Plasma Arc-Welding Check
+  let weldingNow = false;
+  let weldingHandIdx = -1;
+  let weldOrigin = null;
+  let weldTarget = null;
+
+  for (const b of breaches) {
+    if (!b.active) continue;
+    b.sparkTimer -= dt;
+    if (b.sparkTimer <= 0) {
+      b.sparkTimer = 0.28 + Math.random() * 0.35;
+      vr.particles.emit({ pos: b.pos, count: 5, color: 0xff7722, speed: 2.6, spread: 0.9, life: 0.48, gravity: 3.2 });
+    }
+    b.glowSprite.material.opacity = 0.65 + Math.sin(time * 14) * 0.25;
+
+    // Check if either hand is welding this breach OR center gaze is dwelling on it!
+    let weldRate = 0;
+    for (const h of vr.hands) {
+      if (!h.active) continue;
+      const dist = h.worldPos.distanceTo(b.pos);
+      if (dist > 11.5) continue;
+      const holdingBeam = h.action || h.point;
+      if (!holdingBeam && dist > 0.72) continue;
+
+      _tmpVec.copy(b.pos).sub(h.worldPos).normalize();
+      const dot = h.forward.dot(_tmpVec);
+      if (dist < 1.25 || dot > 0.91) {
+        weldRate = 0.74;
+        weldingNow = true;
+        weldingHandIdx = h.index;
+        weldOrigin = h.worldPos;
+        weldTarget = b.pos;
+        break;
+      }
+    }
+
+    // Closed-front VR headset gaze-hover continuous auto-weld!
+    if (weldRate === 0 && time - b.gazeHoveredAt < 0.12) {
+      weldRate = 0.58;
+      weldingNow = true;
+      weldingHandIdx = 0;
+      weldOrigin = vr.primaryHand.worldPos;
+      weldTarget = b.pos;
+    }
+
+    if (weldRate > 0) {
+      b.progress = Math.min(1, b.progress + weldRate * dt);
+      b.crackGroup.scale.setScalar(Math.max(0.25, 1 - b.progress * 0.75));
+      updateBreachRing(b);
+
+      state.weldSfxTimer -= dt;
+      if (state.weldSfxTimer <= 0) {
+        state.weldSfxTimer = 0.085;
+        vr.sfx.noise(0.06, 2800, 1.8, 0.07, "bandpass");
+        vr.particles.emit({ pos: b.pos, count: 5, color: 0x00f5ff, speed: 3.2, spread: 0.9, life: 0.35, gravity: 2.5 });
+      }
+      if (b.progress >= 1) {
+        sealBreach(b);
+      }
+    }
+  }
+
+  if (weldingNow && weldOrigin && weldTarget) {
+    const beamLen = Math.max(0.1, weldOrigin.distanceTo(weldTarget));
+    weldBeamGroup.position.copy(weldOrigin);
+    weldBeamGroup.lookAt(weldTarget);
+    weldBeamGroup.scale.set(0.85 + Math.random() * 0.35, 0.85 + Math.random() * 0.35, beamLen);
+    weldBeamGroup.visible = true;
+    weldTipGlow.position.copy(weldTarget);
+    weldTipGlow.scale.setScalar(0.45 + Math.random() * 0.25);
+    weldTipGlow.visible = true;
+  } else {
+    weldBeamGroup.visible = false;
+    weldTipGlow.visible = false;
+  }
+
+  // 5. Breaker Levers & Physical Hand Grab-Pull + Airlock Fist Slam
+  for (const l of levers) {
+    l.angle += (l.targetAngle - l.angle) * Math.min(1, dt * 12);
+    l.pivot.rotation.x = l.angle;
+    if (l.tripped) {
+      l.alertHalo.material.opacity = 0.5 + Math.sin(time * 9) * 0.38;
+      l.sparkTimer -= dt;
+      if (l.sparkTimer <= 0) {
+        l.sparkTimer = 0.55 + Math.random() * 0.5;
+        vr.particles.emit({ pos: l.pos, count: 4, color: 0xffab00, speed: 2.2, spread: 0.7, life: 0.4, gravity: 3.5 });
+      }
+      for (const h of vr.hands) {
+        if (h.active && h.action && h.worldPos.distanceTo(l.pos) < 0.78) {
+          resetLever(l, h);
+        }
+      }
+    }
+  }
+
+  for (const h of vr.hands) {
+    if (!h.active) continue;
+    // Physical punch on Airlock Purge button
+    if ((h.fist || h.action) && h.worldPos.distanceTo(purgeWorldPos) < 0.78 && state.purgeCooldown <= 0) {
+      triggerAirlockPurge(h);
+    }
+    // Open-Palm Kinetic Shockwave Shield (Space / real Open Palm gesture)
+    if (h.justOpenPalm && state.shockCooldown <= 0) {
+      let hitAny = false;
+      for (const d of drones) {
+        if (!d.active) continue;
+        if (d.group.position.distanceTo(vr.rig.position) < 4.5) {
+          _tmpVec.copy(d.group.position).sub(vr.rig.position).normalize();
+          d.group.position.addScaledVector(_tmpVec, 2.2);
+          d.attackTimer = Math.max(d.attackTimer, 1.8);
+          hitAny = true;
+        }
+      }
+      for (const orb of acidOrbs) {
+        if (!orb.active) continue;
+        if (orb.group.position.distanceTo(_camWorldPos) < 4.5) {
+          orb.active = false;
+          orb.group.visible = false;
+          vr.particles.emit({ pos: orb.group.position, count: 12, color: 0x00f0ff, speed: 3.2, spread: 1.0, life: 0.4, gravity: 0 });
+          hitAny = true;
+        }
+      }
+      if (hitAny) {
+        state.shockCooldown = 3.2;
+        vr.sfx.shield();
+        vr.vibrate(25);
+        vr.toast("🖐 KINETIC PULSE!", "#00e5ff", 1.0);
+      }
+    }
+  }
+
+  // 6. Wrist Plasma Blaster Firing & Recoil Animation
+  for (let i = 0; i < 2; i++) {
+    const h = vr.hands[i];
+    const wt = wristTools[i];
+    if (wt.fireCooldown > 0) wt.fireCooldown -= dt;
+    wt.recoil = Math.max(0, wt.recoil - dt * 7);
+    wt.cuff.position.z = -0.03 + wt.recoil * 0.025;
+    wt.muzzle.scale.setScalar(1 + wt.recoil * 0.7);
+
+    if (!h.active || weldingHandIdx === i) continue;
+    if (h._usedThisFrame === vr.time) continue;
+
+    // Check if pinching near/toward an O2 canister to tractor-grab it cleanly!
+    if (h.justAction || h.action) {
+      for (const c of canisters) {
+        if (!c.active || c.reeled) continue;
+        const d = h.worldPos.distanceTo(c.group.position);
+        _tmpVec.copy(c.group.position).sub(h.worldPos).normalize();
+        if (d < 0.85 || (d < 9.5 && h.forward.dot(_tmpVec) > 0.965)) {
+          c.reeled = true;
+          c.reelTargetHand = i;
+          h._usedThisFrame = vr.time;
+          vr.sfx.grab();
+          break;
+        }
+      }
+    }
+    if (h._usedThisFrame === vr.time) continue;
+
+    // Fire plasma bolt on pinch/fist/click/point (supports crisp single tap AND held rapid-fire!)
+    if (h.justAction || h.justPoint || ((h.action || h.point) && wt.fireCooldown <= 0)) {
+      firePlasmaBolt(h);
+    }
+  }
+
+  // 7. Update Floating Zero-G O2 Canisters
+  for (const c of canisters) {
+    if (!c.active) continue;
+    c.life -= dt;
+    if (c.life <= 0 && !c.reeled) {
+      c.active = false;
+      c.group.visible = false;
+      continue;
+    }
+
+    c.group.rotation.x += c.rot.x * dt;
+    c.group.rotation.y += c.rot.y * dt;
+
+    // Touch pickup with either hand
+    for (const h of vr.hands) {
+      if (h.active && h.worldPos.distanceTo(c.group.position) < 0.56) {
+        collectCanister(c);
+        break;
+      }
+    }
+    if (!c.active) continue;
+
+    if (c.reeled) {
+      const targetHand = vr.hands[c.reelTargetHand]?.active ? vr.hands[c.reelTargetHand] : vr.primaryHand;
+      _tmpVec.copy(targetHand.worldPos).sub(c.group.position);
+      const dist = _tmpVec.length();
+      if (dist < 0.35 || c.group.position.distanceTo(_camWorldPos) < 0.55) {
+        collectCanister(c);
+      } else {
+        c.group.position.addScaledVector(_tmpVec.normalize(), 16.5 * dt);
+      }
+    } else {
+      c.group.position.addScaledVector(c.vel, dt);
+      c.group.position.y += Math.sin(time * 2.2 + c.life) * 0.12 * dt;
+      c.group.position.x = THREE.MathUtils.clamp(c.group.position.x, -10.2, 10.2);
+      c.group.position.y = THREE.MathUtils.clamp(c.group.position.y, 0.75, 2.75);
+      c.group.position.z = THREE.MathUtils.clamp(c.group.position.z, -5.2, 10.2);
+    }
+  }
+
+  // 8. Update Player Plasma Bolts (Hit Xenomorph Drones, Acid Orbs, or Magnetize O2 Canisters!)
+  for (const bolt of plasmaBolts) {
+    if (!bolt.active) continue;
+    bolt.life -= dt;
+    if (bolt.life <= 0) {
+      bolt.active = false;
+      bolt.group.visible = false;
+      continue;
+    }
+    bolt.group.position.addScaledVector(bolt.vel, dt);
+
+    // Hit Xenomorph Drone?
+    let hit = false;
+    for (const d of drones) {
+      if (!d.active) continue;
+      const hitRad = d.type === 2 ? 0.78 : 0.62;
+      if (bolt.group.position.distanceTo(d.group.position) < hitRad) {
+        damageDrone(d, bolt.dmg);
+        hit = true;
+        break;
+      }
+    }
+    // Hit incoming Acid Orb?
+    if (!hit) {
+      for (const orb of acidOrbs) {
+        if (!orb.active) continue;
+        if (bolt.group.position.distanceTo(orb.group.position) < 0.45) {
+          orb.active = false;
+          orb.group.visible = false;
+          vr.particles.emit({ pos: orb.group.position, count: 14, color: 0x76ff03, speed: 3.4, spread: 1.0, life: 0.45, gravity: 1.0 });
+          addScore(35, "ACID ORB INTERCEPTED", "#76ff03");
+          hit = true;
+          break;
+        }
+      }
+    }
+    // Magnetize O2 canister if shot!
+    if (!hit) {
+      for (const c of canisters) {
+        if (!c.active || c.reeled) continue;
+        if (bolt.group.position.distanceTo(c.group.position) < 0.5) {
+          c.reeled = true;
+          c.reelTargetHand = 0;
+          vr.sfx.grab();
+          hit = true;
+          break;
+        }
+      }
+    }
+    if (hit) {
+      bolt.active = false;
+      bolt.group.visible = false;
+    }
+  }
+
+  // 9. Update Xenomorph Alien Drones & Bio-Acid Orbs
+  for (const d of drones) {
+    if (!d.active) continue;
+
+    if (d.flashTimer > 0) {
+      d.flashTimer -= dt;
+      if (d.flashTimer <= 0) {
+        d.carapaceMat.emissive.setHex(d.type === 2 ? 0x3b0814 : d.type === 1 ? 0x200a40 : 0x071f14);
+      }
+    }
+
+    // Skittering insectoid leg animation
+    for (const leg of d.legs) {
+      leg.hip.rotation.x = Math.sin(time * 16 + leg.phase) * 0.45;
+      leg.hip.rotation.y = Math.cos(time * 16 + leg.phase) * 0.25 * leg.side;
+    }
+    d.tail.rotation.y = Math.sin(time * 9 + d.bobSeed) * 0.35;
+
+    // Being violently sucked out the Airlock Blast Door!
+    if (d.purging) {
+      _tmpVec.copy(airlockDoorPos).sub(d.group.position);
+      const dist = _tmpVec.length();
+      d.group.rotation.z += dt * 14;
+      d.group.rotation.y += dt * 9;
+      if (dist < 0.75) {
+        d.active = false;
+        d.purging = false;
+        d.group.visible = false;
+        d.group.rotation.set(0, 0, 0);
+        vr.particles.emit({ pos: airlockDoorPos, count: 22, color: 0x39ff14, speed: 5.0, spread: 1.2, life: 0.65, gravity: 0 });
+        vr.sfx.hit();
+      } else {
+        d.group.position.addScaledVector(_tmpVec.normalize(), 15.0 * dt);
+      }
+      continue;
+    }
+
+    // Smart corridor navigation: route via Command Hub archway if in a different wing than player!
+    const droneBay = detectCurrentBay(d.group.position);
+    let goalPos = _tmpVec2;
+    if (droneBay !== 0 && state.currentBay !== 0 && droneBay !== state.currentBay) {
+      goalPos.set(0, 1.55, 0);
+    } else {
+      d.orbitAngle += dt * (d.type === 1 ? 0.55 : 0.28);
+      goalPos.set(
+        vr.rig.position.x + Math.sin(d.orbitAngle) * d.orbitDist,
+        1.25 + Math.sin(time * 2.6 + d.bobSeed) * 0.42,
+        vr.rig.position.z - Math.cos(d.orbitAngle) * d.orbitDist
+      );
+    }
+
+    _tmpVec.copy(goalPos).sub(d.group.position);
+    const distToGoal = _tmpVec.length();
+    if (distToGoal > 0.15) {
+      d.group.position.addScaledVector(_tmpVec.normalize(), Math.min(distToGoal, d.speed * dt));
+    }
+    d.group.lookAt(_camWorldPos.x, d.group.position.y * 0.7 + _camWorldPos.y * 0.3, _camWorldPos.z);
+
+    // Alien Attack (Melee slash or Acid-Plasma Spit)
+    const distToPlayer = d.group.position.distanceTo(_camWorldPos);
+    d.attackTimer -= dt;
+    if (d.attackTimer <= 0) {
+      if (d.type === 1 && distToPlayer < 9.5) {
+        // Spitter Drone fires glowing shootable green acid orb!
+        d.attackTimer = 3.1;
+        const orb = acidOrbs.find((o) => !o.active);
+        if (orb) {
+          orb.active = true;
+          orb.life = 4.0;
+          orb.group.position.copy(d.group.position);
+          orb.vel.copy(_camWorldPos).sub(d.group.position).normalize().multiplyScalar(4.4);
+          orb.group.visible = true;
+          vr.sfx.tone(420, 0.14, "sawtooth", 0.07, 1.6);
+        }
+      } else if (distToPlayer < 3.1) {
+        // Skitter / Brood Alpha melee slash!
+        d.attackTimer = 2.35;
+        const o2Hit = d.type === 2 ? 7 : 4.5;
+        const hullHit = d.type === 2 ? 6 : 3.5;
+        state.o2 = Math.max(0, state.o2 - o2Hit);
+        state.hull = Math.max(0, state.hull - hullHit);
+        vr.sfx.hit();
+        vr.vibrate(35);
+        vr.particles.emit({ pos: d.group.position, count: 10, color: 0xff3d57, speed: 3.0, spread: 0.9, life: 0.4, gravity: 1.5 });
+      } else {
+        d.attackTimer = 0.8;
+      }
+    }
+  }
+
+  for (const orb of acidOrbs) {
+    if (!orb.active) continue;
+    orb.life -= dt;
+    if (orb.life <= 0) {
+      orb.active = false;
+      orb.group.visible = false;
+      continue;
+    }
+    orb.group.position.addScaledVector(orb.vel, dt);
+    if (orb.group.position.distanceTo(_camWorldPos) < 0.55) {
+      orb.active = false;
+      orb.group.visible = false;
+      state.o2 = Math.max(0, state.o2 - 5);
+      state.hull = Math.max(0, state.hull - 3);
+      vr.sfx.hit();
+      vr.vibrate(30);
+    }
+  }
+
+  // Airlock decompression wind vortex particles during purge flash
+  if (state.purgeFlash > 0) {
+    vr.particles.emit({
+      pos: new THREE.Vector3(-6.5, 1.6, (Math.random() - 0.5) * 2.5),
+      count: 4,
+      color: 0xb2ebf2,
+      speed: 5.5,
+      spread: 0.8,
+      life: 0.45,
+      gravity: 0
+    });
+  }
+
+  // 10. Update Diegetic 3D Tactical Console & Stereo-Safe Visor HUD
+  state.consoleDrawTimer -= dt;
+  if (state.consoleDrawTimer <= 0) {
+    state.consoleDrawTimer = 0.25;
+    drawTacticalConsole(openBreaches, trippedLevers, activeDrones);
+  }
+
+  const o2Int = Math.ceil(state.o2);
+  const hullInt = Math.ceil(state.hull);
+  const bayName = BAYS[state.currentBay].name;
+  const subParts = [`HULL ${hullInt}%`, bayName];
+  if (openBreaches > 0) subParts.push(`BREACHES: ${openBreaches}`);
+  if (trippedLevers > 0) subParts.push(`BREAKERS: ${trippedLevers}`);
+  subParts.push(`ALIENS: ${activeDrones}`);
+
+  const barCol = o2Int < 30 ? "#ff4d5a" : o2Int < 55 ? "#ffb74d" : "#38ef7d";
+  vr.setHUD({
+    left: `O2 ${o2Int}%`,
+    center: `SECTOR ${state.sector}`,
+    right: `SCORE ${state.score}`,
+    sub: subParts.join(" • "),
+    bar: Math.round(state.o2) / 100,
+    barColor: barCol,
+    barLabel: state.combo >= 2 ? `OXYGEN  •  COMBO x${Math.floor(state.combo)}` : "OXYGEN SUPPLY",
+    alert: emergencyActive
+  });
+});
+</script>
+</body>
+</html>

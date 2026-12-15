@@ -1,0 +1,2569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Cyber Hacker VR – VR Arcade</title>
+</head>
+<body>
+<script type="module">
+import * as THREE from "../../lib/three.module.min.js";
+import { VREngine } from "../../engine/vr-engine.js";
+
+/* ============================================================================
+   GAME 6: CYBER HACKER VR
+   Flagship 3D Smartphone-VR + Camera Hand-Tracking + Gaze-Dwell + Desktop Game
+   ============================================================================ */
+
+const vr = new VREngine({
+  id: "cyber-hacker",
+  title: "Cyber Hacker VR",
+  icon: "💻",
+  subtitle:
+    "Jack into a glowing 3D Tron mainframe! Tap holographic hex-keys to crack Access Ciphers, twist & route the 3D Encryption Data-Cube, and shatter incoming Black-ICE viruses.",
+  accent: "#00f0ff",
+  eyeHeight: 1.6,
+  fov: 76,
+  far: 260,
+  numHands: 2,
+  ambientPreset: "cyber",
+  instructions: [
+    ["✋ Touch / 👌 Pinch", "Press 3D Holo-Keys (A1–F6) to crack Access Ciphers"],
+    ["🔄 Twist / Drag / ⟲⟳", "Rotate 3D Encryption Cube & link Color Conduit Ports"],
+    ["🖐️ Swat / Aim / Space", "Shatter Red Black-ICE Virus Drones along data-lanes"],
+    ["🥽 VR Gaze-Dwell", "Look at any key, port, rotate button or virus to activate"]
+  ]
+});
+
+const scene = vr.scene;
+scene.background = new THREE.Color(0x02040c);
+scene.fog = new THREE.FogExp2(0x030615, 0.0135);
+scene.environment = vr.gfx.makeEnvMap(0x00f0ff, 0x1a083b, 0x02040a);
+
+// Sky dome with digital star-field
+const skyDome = vr.gfx.skyDome(0x040a20, 0x170733, 0x010208, 420, 195);
+scene.add(skyDome);
+
+/* ----------------------------------------------------------------------------
+   CONSTANTS & PALETTE
+   ---------------------------------------------------------------------------- */
+const KEY_DEFS = [
+  { code: "A1", hex: "#00f0ff", num: 0x00f0ff, freq: 523.25, label: "CYAN" },
+  { code: "B2", hex: "#ff2ad4", num: 0xff2ad4, freq: 587.33, label: "MAGENTA" },
+  { code: "C3", hex: "#ffd000", num: 0xffd000, freq: 659.25, label: "GOLD" },
+  { code: "D4", hex: "#39ff14", num: 0x39ff14, freq: 783.99, label: "LIME" },
+  { code: "E5", hex: "#ff7b00", num: 0xff7b00, freq: 880.00, label: "ORANGE" },
+  { code: "F6", hex: "#b366ff", num: 0xb366ff, freq: 1046.50, label: "VIOLET" }
+];
+
+function getLevelConfig(lvl) {
+  if (lvl === 1) {
+    return {
+      name: "SUBNET GATE",
+      accent: "#00f0ff",
+      accentNum: 0x00f0ff,
+      ciphersNeeded: 1,
+      cipherLen: 3,
+      conduits: 2,
+      spawnEvery: 6.4,
+      virusSpeed: 2.25
+    };
+  }
+  if (lvl === 2) {
+    return {
+      name: "NEURAL CIPHER",
+      accent: "#ff2ad4",
+      accentNum: 0xff2ad4,
+      ciphersNeeded: 2,
+      cipherLen: 4,
+      conduits: 3,
+      spawnEvery: 5.2,
+      virusSpeed: 2.65
+    };
+  }
+  if (lvl === 3) {
+    return {
+      name: "QUANTUM VAULT",
+      accent: "#ffd000",
+      accentNum: 0xffd000,
+      ciphersNeeded: 2,
+      cipherLen: 5,
+      conduits: 3,
+      spawnEvery: 4.35,
+      virusSpeed: 3.05
+    };
+  }
+  const extra = lvl - 4;
+  return {
+    name: lvl === 4 ? "BLACK-ICE CORE" : `BLACK-ICE CORE v${lvl}`,
+    accent: lvl % 2 === 0 ? "#ff2a6d" : "#b366ff",
+    accentNum: lvl % 2 === 0 ? 0xff2a6d : 0xb366ff,
+    ciphersNeeded: extra >= 2 ? 3 : 2,
+    cipherLen: Math.min(6, 5 + (extra >= 1 ? 1 : 0)),
+    conduits: 4,
+    spawnEvery: Math.max(2.45, 3.75 - extra * 0.22),
+    virusSpeed: Math.min(4.65, 3.4 + extra * 0.2)
+  };
+}
+
+/* ----------------------------------------------------------------------------
+   DYNAMIC LIGHTING
+   ---------------------------------------------------------------------------- */
+const hemiLight = new THREE.HemisphereLight(0x55ddff, 0x1d0638, 0.82);
+scene.add(hemiLight);
+
+const coreLight = new THREE.PointLight(0x00f0ff, 4.2, 55, 1.4);
+coreLight.position.set(0, 5.0, -16);
+scene.add(coreLight);
+
+const deckLight = new THREE.PointLight(0x00f0ff, 2.2, 8.5, 1.5);
+deckLight.position.set(0, 2.05, -0.95);
+scene.add(deckLight);
+
+const leftAccentLight = new THREE.PointLight(0xff2ad4, 1.65, 9, 1.6);
+leftAccentLight.position.set(-2.2, 2.2, -1.4);
+scene.add(leftAccentLight);
+
+const rightAccentLight = new THREE.PointLight(0x7c4dff, 1.65, 9, 1.6);
+rightAccentLight.position.set(2.2, 2.2, -1.4);
+scene.add(rightAccentLight);
+
+/* ----------------------------------------------------------------------------
+   INFINITE NEON GRID FLOOR, CEILING & JACK-IN PLATFORM
+   ---------------------------------------------------------------------------- */
+const floorGridTex = vr.gfx.gridTexture("#020510", "#00e5ff", 8, 2);
+floorGridTex.repeat.set(72, 72);
+const floorMat = new THREE.MeshStandardMaterial({
+  map: floorGridTex,
+  emissiveMap: floorGridTex,
+  emissive: new THREE.Color(0x00b8dd),
+  emissiveIntensity: 0.78,
+  metalness: 0.78,
+  roughness: 0.24
+});
+const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(220, 220), floorMat);
+floorMesh.rotation.x = -Math.PI / 2;
+scene.add(floorMesh);
+
+const ceilGridTex = vr.gfx.gridTexture("#040212", "#b026ff", 8, 2);
+ceilGridTex.repeat.set(56, 56);
+const ceilMat = new THREE.MeshBasicMaterial({
+  map: ceilGridTex,
+  transparent: true,
+  opacity: 0.62
+});
+const ceilMesh = new THREE.Mesh(new THREE.PlaneGeometry(220, 220), ceilMat);
+ceilMesh.rotation.x = Math.PI / 2;
+ceilMesh.position.y = 19.5;
+scene.add(ceilMesh);
+
+// Elevated Neural Jack-In Dais beneath player feet
+const daisGroup = new THREE.Group();
+const daisNoise = vr.gfx.noiseTexture("#0a1326", "#050914", 420);
+daisNoise.repeat.set(4, 4);
+const daisBase = new THREE.Mesh(
+  new THREE.CylinderGeometry(1.65, 1.88, 0.06, 6),
+  new THREE.MeshStandardMaterial({
+    map: daisNoise,
+    color: 0x0d1b33,
+    metalness: 0.85,
+    roughness: 0.22
+  })
+);
+daisBase.position.y = 0.03;
+daisGroup.add(daisBase);
+
+for (let rIdx = 0; rIdx < 3; rIdx++) {
+  const rInner = 0.62 + rIdx * 0.42;
+  const rMesh = new THREE.Mesh(
+    new THREE.RingGeometry(rInner, rInner + 0.03, 6),
+    new THREE.MeshBasicMaterial({
+      color: rIdx % 2 === 0 ? 0x00f0ff : 0xff2ad4,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.75
+    })
+  );
+  rMesh.rotation.x = -Math.PI / 2;
+  rMesh.position.y = 0.063;
+  daisGroup.add(rMesh);
+}
+scene.add(daisGroup);
+
+/* ----------------------------------------------------------------------------
+   TOWERING DATA-MONOLITHS & SCROLLING LIGHT STREAMS (InstancedMesh)
+   ---------------------------------------------------------------------------- */
+function makeMonolithTexture() {
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 256;
+  const g = c.getContext("2d");
+  g.fillStyle = "#050916";
+  g.fillRect(0, 0, 128, 256);
+
+  // Subtle circuit channels
+  g.strokeStyle = "rgba(0, 240, 255, 0.26)";
+  g.lineWidth = 2;
+  for (let x = 16; x < 128; x += 24) {
+    g.beginPath();
+    g.moveTo(x, 0);
+    g.lineTo(x, 256);
+    g.stroke();
+  }
+  for (let i = 0; i < 36; i++) {
+    const x = 10 + ((i * 29) % 108);
+    const y = (i * 43) % 244;
+    g.fillStyle = i % 3 === 0 ? "rgba(255, 42, 212, 0.55)" : "rgba(0, 240, 255, 0.55)";
+    g.fillRect(x, y, 8, 3);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 3);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const monolithTex = makeMonolithTexture();
+const MONOLITH_COUNT = 48;
+const monolithGeo = new THREE.BoxGeometry(1, 1, 1);
+const monolithMat = new THREE.MeshStandardMaterial({
+  map: monolithTex,
+  emissiveMap: monolithTex,
+  emissive: new THREE.Color(0x88eeff),
+  emissiveIntensity: 0.72,
+  metalness: 0.82,
+  roughness: 0.2
+});
+const monolithInst = new THREE.InstancedMesh(monolithGeo, monolithMat, MONOLITH_COUNT);
+
+const monolithData = [];
+const dummy = new THREE.Object3D();
+
+for (let i = 0; i < MONOLITH_COUNT; i++) {
+  let x, z, w, h;
+  if (i < 24) {
+    // Receding cyber-canyon flanking the central mainframe highway
+    const side = i % 2 === 0 ? -1 : 1;
+    const row = Math.floor(i / 2);
+    x = side * (5.6 + (row % 3) * 2.4 + Math.sin(i * 1.9) * 0.8);
+    z = -5.5 - row * 4.6;
+    w = 1.7 + (i % 3) * 0.45;
+    h = 11 + ((i * 7) % 9);
+  } else {
+    // 360-degree outer cyberspace skyline ring
+    const idx = i - 24;
+    const ang = (idx / 24) * Math.PI * 2 + 0.13;
+    const rad = 16 + (idx % 4) * 5.5;
+    x = Math.sin(ang) * rad;
+    z = Math.cos(ang) * rad;
+    // Keep front central mainframe corridor unobstructed
+    if (z < -3 && Math.abs(x) < 5.0) x += x >= 0 ? 5.5 : -5.5;
+    w = 2.0 + (idx % 3) * 0.6;
+    h = 12 + ((idx * 5) % 8);
+  }
+  dummy.position.set(x, h * 0.5, z);
+  dummy.rotation.set(0, 0, 0);
+  dummy.scale.set(w, h, w);
+  dummy.updateMatrix();
+  monolithInst.setMatrixAt(i, dummy.matrix);
+  monolithData.push({ x, z, w, h });
+}
+monolithInst.instanceMatrix.needsUpdate = true;
+scene.add(monolithInst);
+
+// Scrolling neon data-packets running vertically along monolith faces
+const STREAM_COUNT = 144;
+const streamGeo = new THREE.BoxGeometry(0.13, 1.45, 0.13);
+const streamMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const streamInst = new THREE.InstancedMesh(streamGeo, streamMat, STREAM_COUNT);
+const streamItems = [];
+const tmpCol = new THREE.Color();
+
+for (let i = 0; i < STREAM_COUNT; i++) {
+  const m = monolithData[i % MONOLITH_COUNT];
+  const face = i % 4;
+  const offset = m.w * 0.52;
+  const jitter = ((i * 37) % 10 - 5) * 0.12 * m.w;
+  let sx = m.x, sz = m.z;
+  if (face === 0) { sz += offset; sx += jitter; }
+  else if (face === 1) { sz -= offset; sx += jitter; }
+  else if (face === 2) { sx += offset; sz += jitter; }
+  else { sx -= offset; sz += jitter; }
+
+  const dir = i % 2 === 0 ? 1 : -1;
+  const speed = (2.8 + (i % 7) * 0.85) * dir;
+  const y = ((i * 3.1) % m.h);
+  const cDef = KEY_DEFS[i % KEY_DEFS.length];
+  tmpCol.setHex(cDef.num);
+  streamInst.setColorAt(i, tmpCol);
+  streamItems.push({ x: sx, z: sz, y, maxH: m.h, speed, scaleY: 0.7 + (i % 4) * 0.35 });
+}
+streamInst.instanceColor.needsUpdate = true;
+scene.add(streamInst);
+
+/* ----------------------------------------------------------------------------
+   ROTATING CENTRAL 3D HOLOGRAPHIC MAINFRAME CORE & 3 INCOMING DATA-LANES
+   ---------------------------------------------------------------------------- */
+const mainframeGroup = new THREE.Group();
+mainframeGroup.position.set(0, 4.5, -18.5);
+scene.add(mainframeGroup);
+
+const coreInnerMat = new THREE.MeshStandardMaterial({
+  color: 0x00f0ff,
+  emissive: 0x00aaff,
+  emissiveIntensity: 0.95,
+  metalness: 0.85,
+  roughness: 0.14
+});
+const coreInner = new THREE.Mesh(new THREE.IcosahedronGeometry(1.75, 1), coreInnerMat);
+mainframeGroup.add(coreInner);
+
+const coreWireMat = new THREE.MeshBasicMaterial({
+  color: 0x00f0ff,
+  wireframe: true,
+  transparent: true,
+  opacity: 0.65
+});
+const coreWire = new THREE.Mesh(new THREE.IcosahedronGeometry(2.35, 1), coreWireMat);
+mainframeGroup.add(coreWire);
+
+const coreRings = [];
+const ringConfigs = [
+  { r: 2.95, c: 0x00f0ff },
+  { r: 3.45, c: 0xff2ad4 },
+  { r: 3.95, c: 0xffd000 }
+];
+for (const rc of ringConfigs) {
+  const rm = new THREE.Mesh(
+    new THREE.TorusGeometry(rc.r, 0.045, 10, 48),
+    new THREE.MeshBasicMaterial({ color: rc.c, transparent: true, opacity: 0.82 })
+  );
+  mainframeGroup.add(rm);
+  coreRings.push(rm);
+}
+
+// Vertical Mainframe Energy Spire connecting floor to ceiling
+const spireMesh = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.22, 0.68, 19.5, 12, 1, true),
+  new THREE.MeshBasicMaterial({
+    color: 0x00e5ff,
+    transparent: true,
+    opacity: 0.14,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+spireMesh.position.set(0, 5.25, 0);
+mainframeGroup.add(spireMesh);
+
+const coreGlowSprite = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: vr.gfx.glowTexture("#00f0ff"),
+    color: 0x00f0ff,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+coreGlowSprite.scale.set(11.5, 11.5, 1);
+mainframeGroup.add(coreGlowSprite);
+
+// 3 Incoming Virus Data-Lanes (Left, Center, Right) converging from Mainframe to Cyber-Deck
+const LANE_DEFS = [
+  { start: new THREE.Vector3(-2.35, 1.85, -15.0), end: new THREE.Vector3(-0.38, 1.48, -0.82) },
+  { start: new THREE.Vector3(0.0, 2.15, -15.0), end: new THREE.Vector3(0.0, 1.58, -0.82) },
+  { start: new THREE.Vector3(2.35, 1.85, -15.0), end: new THREE.Vector3(0.38, 1.48, -0.82) }
+];
+
+const laneVisuals = [];
+for (let i = 0; i < 3; i++) {
+  const ld = LANE_DEFS[i];
+  const pts = [
+    ld.start.clone().add(new THREE.Vector3(-0.14, -0.1, 0)),
+    ld.end.clone().add(new THREE.Vector3(-0.08, -0.08, 0)),
+    ld.start.clone().add(new THREE.Vector3(0.14, -0.1, 0)),
+    ld.end.clone().add(new THREE.Vector3(0.08, -0.08, 0))
+  ];
+  const railGeo = new THREE.BufferGeometry().setFromPoints(pts);
+  const railMat = new THREE.LineBasicMaterial({
+    color: 0x00d8ff,
+    transparent: true,
+    opacity: 0.34
+  });
+  const rails = new THREE.LineSegments(railGeo, railMat);
+  scene.add(rails);
+
+  // Far injection gate ring
+  const gateRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.42, 0.025, 8, 24),
+    new THREE.MeshBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.55 })
+  );
+  gateRing.position.copy(ld.start);
+  gateRing.lookAt(ld.end);
+  scene.add(gateRing);
+
+  laneVisuals.push({ rails, railMat, gateRing, alertTimer: 0 });
+}
+
+/* ----------------------------------------------------------------------------
+   WRAP-AROUND 3D CURVED CYBER-DECK WORKSTATION
+   ---------------------------------------------------------------------------- */
+const workstation = new THREE.Group();
+scene.add(workstation);
+
+const deckGridTex = vr.gfx.gridTexture("#060c1d", "#00c8ff", 6, 2);
+deckGridTex.repeat.set(3, 2);
+const deckBodyMat = new THREE.MeshStandardMaterial({
+  map: deckGridTex,
+  color: 0x101d38,
+  emissive: 0x04182e,
+  emissiveIntensity: 0.7,
+  metalness: 0.85,
+  roughness: 0.22
+});
+const deckTrimMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
+
+// 7 curved wrap-around console segments
+for (let s = -3; s <= 3; s++) {
+  const ang = s * 0.23; // spans ~ -40 deg to +40 deg
+  const rad = 0.84;
+  const segGroup = new THREE.Group();
+  segGroup.position.set(Math.sin(ang) * rad, 1.03, -Math.cos(ang) * rad);
+  segGroup.rotation.y = -ang;
+
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.055, 0.34), deckBodyMat);
+  slab.rotation.x = 0.22;
+  segGroup.add(slab);
+
+  const frontTrim = new THREE.Mesh(new THREE.BoxGeometry(0.225, 0.012, 0.014), deckTrimMat);
+  frontTrim.position.set(0, 0.04, 0.165);
+  segGroup.add(frontTrim);
+
+  if (s % 2 === 0) {
+    const leg = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.018, 0.028, 1.02, 6),
+      new THREE.MeshStandardMaterial({ color: 0x0b1528, metalness: 0.9, roughness: 0.25 })
+    );
+    leg.position.set(0, -0.51, -0.05);
+    segGroup.add(leg);
+  }
+  workstation.add(segGroup);
+}
+
+/* ----------------------------------------------------------------------------
+   MECHANIC 1: 3D HOLOGRAPHIC HEX-KEYBOARD (A1–F6) & ACCESS CIPHER DISPLAY
+   ---------------------------------------------------------------------------- */
+function makeKeyCapTexture(def) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d");
+  g.clearRect(0, 0, 256, 256);
+
+  // Hexagonal neon key badge
+  const cx = 128, cy = 128, r = 112;
+  g.fillStyle = "rgba(6, 12, 28, 0.92)";
+  g.strokeStyle = def.hex;
+  g.lineWidth = 10;
+  g.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3 - Math.PI / 6;
+    const px = cx + Math.cos(a) * r;
+    const py = cy + Math.sin(a) * r;
+    if (i === 0) g.moveTo(px, py);
+    else g.lineTo(px, py);
+  }
+  g.closePath();
+  g.fill();
+  g.stroke();
+
+  // Inner subtle ring
+  g.strokeStyle = "rgba(255,255,255,0.25)";
+  g.lineWidth = 3;
+  g.beginPath();
+  g.arc(cx, cy, 78, 0, Math.PI * 2);
+  g.stroke();
+
+  // Main key code (A1..F6)
+  g.fillStyle = "#ffffff";
+  g.font = "900 76px 'Segoe UI', system-ui, sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.shadowColor = def.hex;
+  g.shadowBlur = 18;
+  g.fillText(def.code, cx, cy - 8);
+
+  // Color subtitle
+  g.shadowBlur = 0;
+  g.fillStyle = def.hex;
+  g.font = "800 22px 'Segoe UI', system-ui, sans-serif";
+  g.fillText(def.label, cx, cy + 54);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const holoKeys = [];
+const keyWorldTmp = new THREE.Vector3();
+
+for (let i = 0; i < 6; i++) {
+  const def = KEY_DEFS[i];
+  const t = (i - 2.5) / 2.5; // -1 .. +1
+  const ang = t * 0.65;
+  const rad = 0.74;
+
+  const anchor = new THREE.Group();
+  anchor.position.set(
+    Math.sin(ang) * rad,
+    1.185 + Math.abs(t) * 0.032,
+    -Math.cos(ang) * rad
+  );
+  anchor.rotation.y = -ang;
+  anchor.rotation.x = 0.56; // tilted ~32 deg up toward player eyes & hands
+  workstation.add(anchor);
+
+  // Stationary glowing base socket
+  const socketMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.088, 0.095, 0.014, 6),
+    new THREE.MeshBasicMaterial({
+      color: def.num,
+      transparent: true,
+      opacity: 0.35
+    })
+  );
+  socketMesh.position.y = -0.022;
+  anchor.add(socketMesh);
+
+  // Moving 3D Hex Keycap
+  const capGroup = new THREE.Group();
+  anchor.add(capGroup);
+
+  const capMat = new THREE.MeshStandardMaterial({
+    color: 0x0b162c,
+    emissive: new THREE.Color(def.num),
+    emissiveIntensity: 0.42,
+    metalness: 0.75,
+    roughness: 0.2
+  });
+  const capPrism = new THREE.Mesh(new THREE.CylinderGeometry(0.076, 0.084, 0.038, 6), capMat);
+  capGroup.add(capPrism);
+
+  // Crisp top hologram face
+  const topFace = new THREE.Mesh(
+    new THREE.CircleGeometry(0.075, 6),
+    new THREE.MeshBasicMaterial({
+      map: makeKeyCapTexture(def),
+      transparent: true,
+      toneMapped: false
+    })
+  );
+  topFace.rotation.x = -Math.PI / 2;
+  topFace.rotation.z = Math.PI / 6;
+  topFace.position.y = 0.0205;
+  capGroup.add(topFace);
+
+  // Target guide halo ring (pulses when this key is next in the Access Cipher)
+  const targetRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.082, 0.096, 6),
+    new THREE.MeshBasicMaterial({
+      color: def.num,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.9,
+      toneMapped: false
+    })
+  );
+  targetRing.rotation.x = -Math.PI / 2;
+  targetRing.rotation.z = Math.PI / 6;
+  targetRing.position.y = 0.026;
+  targetRing.visible = false;
+  capGroup.add(targetRing);
+
+  const keyObj = {
+    index: i,
+    def,
+    anchor,
+    capGroup,
+    capMat,
+    targetRing,
+    depress: 0,
+    flash: 0,
+    lastPressAt: -10,
+    handInside: [false, false]
+  };
+  holoKeys.push(keyObj);
+
+  vr.registerInteractive(capGroup, {
+    label: `Holo-Key ${def.code}`,
+    radius: 0.16,
+    dwell: true,
+    dwellTime: 0.7,
+    onActivate: (hand) => {
+      markInteractiveUsed();
+      triggerHoloKey(i, hand);
+    },
+    onHover: () => {
+      keyObj.flash = Math.max(keyObj.flash, 0.25);
+    }
+  });
+}
+
+// 3D Access Cipher Sequence Holo-Display directly above the Holo-Keyboard
+const cipherCanvas = document.createElement("canvas");
+cipherCanvas.width = 832;
+cipherCanvas.height = 208;
+const cipherCtx = cipherCanvas.getContext("2d");
+const cipherTex = new THREE.CanvasTexture(cipherCanvas);
+cipherTex.colorSpace = THREE.SRGBColorSpace;
+
+const cipherBoard = new THREE.Group();
+cipherBoard.position.set(0, 1.38, -0.94);
+cipherBoard.lookAt(0, 1.6, 0);
+workstation.add(cipherBoard);
+
+const cipherPlane = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.84, 0.21),
+  new THREE.MeshBasicMaterial({
+    map: cipherTex,
+    transparent: true,
+    toneMapped: false
+  })
+);
+cipherBoard.add(cipherPlane);
+
+const cipherGlowTrim = new THREE.Mesh(
+  new THREE.BoxGeometry(0.86, 0.008, 0.01),
+  new THREE.MeshBasicMaterial({ color: 0x00f0ff })
+);
+cipherGlowTrim.position.set(0, 0.108, 0);
+cipherBoard.add(cipherGlowTrim);
+
+/* ----------------------------------------------------------------------------
+   MECHANIC 2: 3D GESTURE CONDUIT ROUTING & ROTATING ENCRYPTION DATA-CUBE
+   ---------------------------------------------------------------------------- */
+const conduitBay = new THREE.Group();
+conduitBay.position.set(0.62, 1.52, -1.02);
+conduitBay.lookAt(0, 1.56, 0);
+workstation.add(conduitBay);
+
+// Conduit Header Holo-Banner
+const conduitCanvas = document.createElement("canvas");
+conduitCanvas.width = 576;
+conduitCanvas.height = 112;
+const conduitCtx = conduitCanvas.getContext("2d");
+const conduitTex = new THREE.CanvasTexture(conduitCanvas);
+conduitTex.colorSpace = THREE.SRGBColorSpace;
+
+const conduitBanner = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.56, 0.11),
+  new THREE.MeshBasicMaterial({ map: conduitTex, transparent: true, toneMapped: false })
+);
+conduitBanner.position.set(0, 0.255, 0);
+conduitBay.add(conduitBanner);
+
+// Translucent Holo-Backing Frame
+const bayBackMat = new THREE.MeshBasicMaterial({
+  color: 0x07152b,
+  transparent: true,
+  opacity: 0.48,
+  side: THREE.DoubleSide
+});
+const conduitBack = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 0.44), bayBackMat);
+conduitBack.position.set(0, 0.0, -0.14);
+conduitBay.add(conduitBack);
+
+// 4 Source Ports mounted vertically on left rail of Conduit Bay
+const sourcePorts = [];
+for (let i = 0; i < 4; i++) {
+  const portGroup = new THREE.Group();
+  portGroup.position.set(-0.21, 0.125 - i * 0.084, 0.02);
+  conduitBay.add(portGroup);
+
+  const housing = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.036, 0.04, 0.022, 6),
+    new THREE.MeshStandardMaterial({ color: 0x10203a, metalness: 0.85, roughness: 0.25 })
+  );
+  housing.rotation.x = Math.PI / 2;
+  portGroup.add(housing);
+
+  const coreMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff, toneMapped: false });
+  const coreOrb = new THREE.Mesh(new THREE.SphereGeometry(0.024, 14, 10), coreMat);
+  coreOrb.position.z = 0.012;
+  portGroup.add(coreOrb);
+
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0x00f0ff,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.85,
+    toneMapped: false
+  });
+  const selRing = new THREE.Mesh(new THREE.RingGeometry(0.033, 0.045, 18), ringMat);
+  selRing.position.z = 0.015;
+  portGroup.add(selRing);
+
+  const portObj = {
+    slotIndex: i,
+    colorIdx: i,
+    activeInLevel: true,
+    linked: false,
+    group: portGroup,
+    coreMat,
+    ringMat,
+    selRing
+  };
+  sourcePorts.push(portObj);
+
+  vr.registerInteractive(portGroup, {
+    label: `Source Port ${i + 1}`,
+    radius: 0.11,
+    dwell: true,
+    dwellTime: 0.66,
+    onActivate: () => {
+      markInteractiveUsed();
+      onSourcePortActivated(portObj);
+    }
+  });
+}
+
+// Floating 3D Encryption Data-Cube (rotatable via wrist twist, drag, or ⟲/⟳ buttons)
+const cubeAnchor = new THREE.Group();
+cubeAnchor.position.set(0.085, 0.01, 0.0);
+conduitBay.add(cubeAnchor);
+
+const cubePivot = new THREE.Group();
+cubeAnchor.add(cubePivot);
+
+const cubeTex = vr.gfx.gridTexture("#061228", "#00f0ff", 4, 3);
+const cubeBodyMat = new THREE.MeshStandardMaterial({
+  map: cubeTex,
+  color: 0x102445,
+  emissive: 0x005577,
+  emissiveIntensity: 0.65,
+  metalness: 0.86,
+  roughness: 0.18
+});
+const cubeBody = new THREE.Mesh(new THREE.BoxGeometry(0.185, 0.185, 0.185), cubeBodyMat);
+cubePivot.add(cubeBody);
+
+const cubeCage = new THREE.Mesh(
+  new THREE.BoxGeometry(0.195, 0.195, 0.195),
+  new THREE.MeshBasicMaterial({
+    color: 0x00f0ff,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.55
+  })
+);
+cubePivot.add(cubeCage);
+
+// Clicking/pinching the cube body directly starts hand-drag / twist mode
+let cubeDraggingHand = null;
+let cubeDragLastX = 0;
+
+vr.registerInteractive(cubeBody, {
+  label: "Encryption Data-Cube",
+  radius: 0.12,
+  dwell: false,
+  onActivate: (hand) => {
+    markInteractiveUsed();
+    cubeDraggingHand = hand;
+    cubeDragLastX = hand.localPos.x;
+    vr.sfx.click();
+  }
+});
+
+// 4 Color Logic Nodes mounted on the 4 vertical faces of the 3D Encryption Data-Cube
+const FACE_CONFIGS = [
+  { pos: [0, 0.025, 0.096], rotY: 0, normal: new THREE.Vector3(0, 0, 1) },          // Front
+  { pos: [0.096, -0.025, 0], rotY: Math.PI / 2, normal: new THREE.Vector3(1, 0, 0) }, // Right
+  { pos: [0, 0.025, -0.096], rotY: Math.PI, normal: new THREE.Vector3(0, 0, -1) },   // Back
+  { pos: [-0.096, -0.025, 0], rotY: -Math.PI / 2, normal: new THREE.Vector3(-1, 0, 0) } // Left
+];
+
+const logicNodes = [];
+for (let f = 0; f < 4; f++) {
+  const fc = FACE_CONFIGS[f];
+  const nodeVisual = new THREE.Group();
+  nodeVisual.position.set(fc.pos[0], fc.pos[1], fc.pos[2]);
+  nodeVisual.rotation.y = fc.rotY;
+  cubePivot.add(nodeVisual);
+
+  const gemMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff, toneMapped: false });
+  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.027, 0), gemMat);
+  gem.position.z = 0.012;
+  nodeVisual.add(gem);
+
+  // Interactive docking halo (visible & clickable ONLY when face is rotated toward player!)
+  const dockGroup = new THREE.Group();
+  dockGroup.position.z = 0.016;
+  nodeVisual.add(dockGroup);
+
+  const dockRingMat = new THREE.MeshBasicMaterial({
+    color: 0x00f0ff,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.9,
+    toneMapped: false
+  });
+  const dockRing = new THREE.Mesh(new THREE.RingGeometry(0.032, 0.046, 6), dockRingMat);
+  dockGroup.add(dockRing);
+
+  const hitDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(0.052, 12),
+    new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0.01,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    })
+  );
+  dockGroup.add(hitDisc);
+
+  const nodeObj = {
+    faceIndex: f,
+    colorIdx: f,
+    activeInLevel: true,
+    linked: false,
+    facingFront: f === 0,
+    localNormal: fc.normal.clone(),
+    nodeVisual,
+    dockGroup,
+    gemMat,
+    dockRingMat
+  };
+  logicNodes.push(nodeObj);
+
+  vr.registerInteractive(dockGroup, {
+    label: `Logic Node ${f + 1}`,
+    radius: 0.115,
+    dwell: true,
+    dwellTime: 0.66,
+    onActivate: () => {
+      markInteractiveUsed();
+      onLogicNodeActivated(nodeObj);
+    }
+  });
+}
+
+// 3D Holo-Buttons: ⟲ ROTATE LEFT and ⟳ ROTATE RIGHT below the Encryption Cube
+function makeSmallButtonTex(text, hex = "#00f0ff") {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 96;
+  const g = c.getContext("2d");
+  g.fillStyle = "rgba(8, 18, 38, 0.92)";
+  g.strokeStyle = hex;
+  g.lineWidth = 6;
+  g.beginPath();
+  g.roundRect(8, 8, 240, 80, 20);
+  g.fill();
+  g.stroke();
+  g.fillStyle = "#ffffff";
+  g.font = "900 34px 'Segoe UI', system-ui, sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(text, 128, 50);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+let cubeAngle = 0;
+let cubeTargetAngle = 0;
+
+function rotateCubeStep(dir) {
+  if (state.gameOver) return;
+  cubeTargetAngle += dir * (Math.PI / 2);
+  vr.sfx.tone(dir > 0 ? 440 : 370, 0.09, "triangle", 0.1, 1.35);
+}
+
+const rotLeftBtn = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.155, 0.058),
+  new THREE.MeshBasicMaterial({
+    map: makeSmallButtonTex("⟲ TURN L", "#00f0ff"),
+    transparent: true,
+    toneMapped: false
+  })
+);
+rotLeftBtn.position.set(0.0, -0.175, 0.03);
+conduitBay.add(rotLeftBtn);
+
+const rotRightBtn = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.155, 0.058),
+  new THREE.MeshBasicMaterial({
+    map: makeSmallButtonTex("TURN R ⟳", "#00f0ff"),
+    transparent: true,
+    toneMapped: false
+  })
+);
+rotRightBtn.position.set(0.175, -0.175, 0.03);
+conduitBay.add(rotRightBtn);
+
+vr.registerInteractive(rotLeftBtn, {
+  label: "Rotate Cube Left",
+  radius: 0.1,
+  dwell: true,
+  dwellTime: 0.62,
+  onActivate: () => {
+    markInteractiveUsed();
+    rotateCubeStep(-1);
+  }
+});
+
+vr.registerInteractive(rotRightBtn, {
+  label: "Rotate Cube Right",
+  radius: 0.1,
+  dwell: true,
+  dwellTime: 0.62,
+  onActivate: () => {
+    markInteractiveUsed();
+    rotateCubeStep(1);
+  }
+});
+
+// 3D Laser Data-Beams (4 persistent Conduit Link beams + 1 live Drag/Selection Tether beam)
+function createLaserBeam(radiusCore = 0.008, radiusGlow = 0.02) {
+  const grp = new THREE.Group();
+  grp.visible = false;
+  const geoCore = new THREE.CylinderGeometry(radiusCore, radiusCore, 1, 8);
+  geoCore.translate(0, 0.5, 0);
+  geoCore.rotateX(Math.PI / 2); // aligns cylinder length along +Z for easy lookAt + scale.z
+  const matCore = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+  const core = new THREE.Mesh(geoCore, matCore);
+  grp.add(core);
+
+  const geoGlow = new THREE.CylinderGeometry(radiusGlow, radiusGlow, 1, 8);
+  geoGlow.translate(0, 0.5, 0);
+  geoGlow.rotateX(Math.PI / 2);
+  const matGlow = new THREE.MeshBasicMaterial({
+    color: 0x00f0ff,
+    transparent: true,
+    opacity: 0.42,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false
+  });
+  const glow = new THREE.Mesh(geoGlow, matGlow);
+  grp.add(glow);
+
+  scene.add(grp);
+  return { grp, matCore, matGlow };
+}
+
+const WHITE_COL = new THREE.Color(0xffffff);
+function positionBeam(beam, pA, pB, colorHex) {
+  const dist = pA.distanceTo(pB);
+  if (dist < 0.005) {
+    beam.grp.visible = false;
+    return;
+  }
+  beam.grp.visible = true;
+  beam.grp.position.copy(pA);
+  beam.grp.lookAt(pB);
+  beam.grp.scale.set(1, 1, dist);
+  beam.matGlow.color.setHex(colorHex);
+  beam.matCore.color.setHex(colorHex).lerp(WHITE_COL, 0.55);
+}
+
+const conduitBeams = [
+  createLaserBeam(0.007, 0.019),
+  createLaserBeam(0.007, 0.019),
+  createLaserBeam(0.007, 0.019),
+  createLaserBeam(0.007, 0.019)
+];
+const liveTetherBeam = createLaserBeam(0.0055, 0.015);
+
+/* ----------------------------------------------------------------------------
+   LEFT CYBER-DECK HOLO-BAY: FIREWALL TELEMETRY & EMP OVERDRIVE PURGE BUTTON
+   ---------------------------------------------------------------------------- */
+const statusBay = new THREE.Group();
+statusBay.position.set(-0.62, 1.52, -1.02);
+statusBay.lookAt(0, 1.56, 0);
+workstation.add(statusBay);
+
+const statusBack = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.44), bayBackMat);
+statusBack.position.set(0, 0, -0.04);
+statusBay.add(statusBack);
+
+const statusCanvas = document.createElement("canvas");
+statusCanvas.width = 512;
+statusCanvas.height = 320;
+const statusCtx = statusCanvas.getContext("2d");
+const statusTex = new THREE.CanvasTexture(statusCanvas);
+statusTex.colorSpace = THREE.SRGBColorSpace;
+
+const statusScreen = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.5, 0.31),
+  new THREE.MeshBasicMaterial({ map: statusTex, transparent: true, toneMapped: false })
+);
+statusScreen.position.set(0, 0.05, 0);
+statusBay.add(statusScreen);
+
+// 3D EMP OVERDRIVE Holo-Button
+const empBtnCanvas = document.createElement("canvas");
+empBtnCanvas.width = 384;
+empBtnCanvas.height = 96;
+const empBtnCtx = empBtnCanvas.getContext("2d");
+const empBtnTex = new THREE.CanvasTexture(empBtnCanvas);
+empBtnTex.colorSpace = THREE.SRGBColorSpace;
+
+const empBtnGroup = new THREE.Group();
+empBtnGroup.position.set(0, -0.165, 0.02);
+statusBay.add(empBtnGroup);
+
+const empBtnMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.38, 0.095),
+  new THREE.MeshBasicMaterial({ map: empBtnTex, transparent: true, toneMapped: false })
+);
+empBtnGroup.add(empBtnMesh);
+
+vr.registerInteractive(empBtnGroup, {
+  label: "EMP Overdrive Purge",
+  radius: 0.16,
+  dwell: true,
+  dwellTime: 0.72,
+  onActivate: () => {
+    markInteractiveUsed();
+    activateEmpPurge();
+  }
+});
+
+// Expanding 3D EMP Shockwave Torus
+const empWaveMesh = new THREE.Mesh(
+  new THREE.TorusGeometry(0.6, 0.05, 10, 48),
+  new THREE.MeshBasicMaterial({
+    color: 0x38ef7d,
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+empWaveMesh.rotation.x = Math.PI / 2;
+empWaveMesh.visible = false;
+scene.add(empWaveMesh);
+let empWaveTime = -1;
+
+/* ----------------------------------------------------------------------------
+   MECHANIC 3: RED BLACK-ICE VIRUS DRONE POOL, DEFENDER BEAMS & 3D VOXEL DEBRIS
+   ---------------------------------------------------------------------------- */
+const MAX_VIRUSES = 6;
+const virusPool = [];
+const redGlowTex = vr.gfx.glowTexture("#ff1744");
+
+for (let i = 0; i < MAX_VIRUSES; i++) {
+  const vGroup = new THREE.Group();
+  vGroup.visible = false;
+  scene.add(vGroup);
+
+  const core = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.16, 0),
+    new THREE.MeshStandardMaterial({
+      color: 0x24030c,
+      emissive: 0xff1138,
+      emissiveIntensity: 0.95,
+      metalness: 0.75,
+      roughness: 0.2
+    })
+  );
+  vGroup.add(core);
+
+  const cage = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.22, 0),
+    new THREE.MeshBasicMaterial({
+      color: 0xff2a55,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.85
+    })
+  );
+  vGroup.add(cage);
+
+  // 6 Crimson Spike Cones
+  const spikeGeo = new THREE.ConeGeometry(0.042, 0.17, 4);
+  const spikeMat = new THREE.MeshBasicMaterial({ color: 0xff1744, toneMapped: false });
+  const dirs = [
+    [1, 0, 0], [-1, 0, 0],
+    [0, 1, 0], [0, -1, 0],
+    [0, 0, 1], [0, 0, -1]
+  ];
+  for (const d of dirs) {
+    const sp = new THREE.Mesh(spikeGeo, spikeMat);
+    sp.position.set(d[0] * 0.2, d[1] * 0.2, d[2] * 0.2);
+    sp.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(d[0], d[1], d[2]));
+    vGroup.add(sp);
+  }
+
+  const aura = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: redGlowTex,
+      color: 0xff1744,
+      transparent: true,
+      opacity: 0.8,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  aura.scale.set(0.85, 0.85, 1);
+  vGroup.add(aura);
+
+  const vEntry = {
+    active: false,
+    lane: 0,
+    progress: 0,
+    hoverAttack: 0,
+    seed: i * 1.7,
+    group: vGroup,
+    core,
+    cage,
+    aura
+  };
+  virusPool.push(vEntry);
+
+  vr.registerInteractive(vGroup, {
+    label: "Black-ICE Virus Drone",
+    radius: 0.38,
+    dwell: true,
+    dwellTime: 0.42,
+    onActivate: (hand) => {
+      markInteractiveUsed();
+      shatterVirus(vEntry, hand, false);
+    }
+  });
+}
+
+// Pooled 3D Voxel Shatter Cubes (1 single InstancedMesh draw call!)
+const VOXEL_COUNT = 64;
+const voxelInst = new THREE.InstancedMesh(
+  new THREE.BoxGeometry(0.075, 0.075, 0.075),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
+  VOXEL_COUNT
+);
+voxelInst.frustumCulled = false;
+const voxelData = [];
+for (let i = 0; i < VOXEL_COUNT; i++) {
+  dummy.position.set(0, -999, 0);
+  dummy.scale.set(0.001, 0.001, 0.001);
+  dummy.updateMatrix();
+  voxelInst.setMatrixAt(i, dummy.matrix);
+  voxelInst.setColorAt(i, new THREE.Color(0xff1744));
+  voxelData.push({
+    life: 0,
+    maxLife: 0.8,
+    pos: new THREE.Vector3(0, -999, 0),
+    vel: new THREE.Vector3(),
+    rot: new THREE.Vector3(),
+    spin: new THREE.Vector3()
+  });
+}
+voxelInst.instanceMatrix.needsUpdate = true;
+voxelInst.instanceColor.needsUpdate = true;
+scene.add(voxelInst);
+let voxelCursor = 0;
+
+function spawnVoxelBurst(origin, count = 12, primaryHex = 0xff1744, secondaryHex = 0x00f0ff) {
+  for (let k = 0; k < count; k++) {
+    const idx = voxelCursor;
+    voxelCursor = (voxelCursor + 1) % VOXEL_COUNT;
+    const v = voxelData[idx];
+    v.life = v.maxLife = 0.65 + Math.random() * 0.35;
+    v.pos.copy(origin).add(
+      new THREE.Vector3(
+        (Math.random() - 0.5) * 0.16,
+        (Math.random() - 0.5) * 0.16,
+        (Math.random() - 0.5) * 0.16
+      )
+    );
+    v.vel.set(
+      (Math.random() - 0.5) * 4.4,
+      0.8 + Math.random() * 3.2,
+      (Math.random() - 0.5) * 4.4
+    );
+    v.rot.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+    v.spin.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
+    tmpCol.setHex(k % 4 === 0 ? secondaryHex : primaryHex);
+    voxelInst.setColorAt(idx, tmpCol);
+  }
+  voxelInst.instanceColor.needsUpdate = true;
+}
+
+// Defender Shot Pulse Beams (pool of 4)
+const defenderShots = [
+  createLaserBeam(0.009, 0.026),
+  createLaserBeam(0.009, 0.026),
+  createLaserBeam(0.009, 0.026),
+  createLaserBeam(0.009, 0.026)
+].map((b) => ({ beam: b, timer: 0 }));
+let shotCursor = 0;
+
+function fireDefenderBeam(fromPos, toPos, hex = 0x00f0ff) {
+  const s = defenderShots[shotCursor];
+  shotCursor = (shotCursor + 1) % defenderShots.length;
+  positionBeam(s.beam, fromPos, toPos, hex);
+  s.timer = 0.16;
+}
+
+/* ----------------------------------------------------------------------------
+   3D "RE-JACK IN" LOCKOUT HOLO-PANEL & PEDESTAL BUTTON
+   ---------------------------------------------------------------------------- */
+const lockoutGroup = new THREE.Group();
+lockoutGroup.position.set(0, 1.5, -0.92);
+lockoutGroup.visible = false;
+scene.add(lockoutGroup);
+
+const lockoutCanvas = document.createElement("canvas");
+lockoutCanvas.width = 640;
+lockoutCanvas.height = 320;
+const lockoutCtx = lockoutCanvas.getContext("2d");
+const lockoutTex = new THREE.CanvasTexture(lockoutCanvas);
+lockoutTex.colorSpace = THREE.SRGBColorSpace;
+
+const lockoutCard = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.68, 0.34),
+  new THREE.MeshBasicMaterial({ map: lockoutTex, transparent: true, toneMapped: false })
+);
+lockoutCard.position.set(0, 0.13, 0);
+lockoutGroup.add(lockoutCard);
+
+const rejackBtnGroup = new THREE.Group();
+rejackBtnGroup.position.set(0, -0.14, 0.04);
+rejackBtnGroup.visible = false;
+lockoutGroup.add(rejackBtnGroup);
+
+const rejackCap = new THREE.Mesh(
+  new THREE.BoxGeometry(0.42, 0.11, 0.045),
+  new THREE.MeshStandardMaterial({
+    color: 0x062624,
+    emissive: 0x00f0ff,
+    emissiveIntensity: 0.75,
+    metalness: 0.75,
+    roughness: 0.2
+  })
+);
+rejackBtnGroup.add(rejackCap);
+
+const rejackFace = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.41, 0.102),
+  new THREE.MeshBasicMaterial({
+    map: makeSmallButtonTex("⚡ RE-JACK IN", "#38ef7d"),
+    transparent: true,
+    toneMapped: false
+  })
+);
+rejackFace.position.z = 0.024;
+rejackBtnGroup.add(rejackFace);
+
+vr.registerInteractive(rejackBtnGroup, {
+  label: "Re-Jack In",
+  radius: 0.32,
+  dwell: true,
+  dwellTime: 0.82,
+  onActivate: () => {
+    markInteractiveUsed();
+    if (state.gameOver) resetGame();
+  }
+});
+
+/* ----------------------------------------------------------------------------
+   GAME STATE & INTERLOCKING PUZZLE LOGIC
+   ---------------------------------------------------------------------------- */
+const state = {
+  level: 1,
+  cfg: getLevelConfig(1),
+  score: 0,
+  best: vr.getBest(),
+  tracePct: 1.0,            // 1.0 -> 100% System Integrity / Trace Countdown
+  traceFrozenTimer: 0,      // >0 while EMP Overdrive freezes trace
+  empCharge: 0.35,          // 0..1
+  ciphersDone: 0,
+  cipherSeq: [],
+  cipherStep: 0,
+  cipherComplete: false,
+  conduitsDone: 0,
+  conduitsTotal: 2,
+  conduitsComplete: false,
+  selectedEndpoint: null,   // { type: "port" | "node", obj }
+  spawnTimer: 2.6,
+  breachCelebration: 0,
+  damageFlash: 0,
+  gameOver: false,
+  hudDirty: true
+};
+
+let interactiveUsedFrame = -1;
+let frameCounter = 0;
+function markInteractiveUsed() {
+  interactiveUsedFrame = frameCounter;
+}
+
+function generateCipherSequence(len) {
+  const seq = [];
+  let prev = -1;
+  for (let i = 0; i < len; i++) {
+    let pick = Math.floor(Math.random() * KEY_DEFS.length);
+    if (pick === prev) pick = (pick + 1 + Math.floor(Math.random() * 5)) % KEY_DEFS.length;
+    seq.push(pick);
+    prev = pick;
+  }
+  return seq;
+}
+
+function setupConduitPuzzle(count) {
+  state.conduitsTotal = count;
+  state.conduitsDone = 0;
+  state.conduitsComplete = false;
+  state.selectedEndpoint = null;
+
+  // Pick `count` distinct key colors for this Firewall Level's Conduit Matrix
+  const pool = [0, 1, 2, 3, 4, 5];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  const chosenColors = pool.slice(0, count);
+
+  // Assign Source Ports
+  for (let i = 0; i < 4; i++) {
+    const p = sourcePorts[i];
+    if (i < count) {
+      p.activeInLevel = true;
+      p.linked = false;
+      p.colorIdx = chosenColors[i];
+      p.group.visible = true;
+      const hexNum = KEY_DEFS[p.colorIdx].num;
+      p.coreMat.color.setHex(hexNum);
+      p.ringMat.color.setHex(hexNum);
+    } else {
+      p.activeInLevel = false;
+      p.linked = false;
+      p.group.visible = false;
+    }
+    conduitBeams[i].grp.visible = false;
+  }
+
+  // Assign Logic Nodes across distinct faces of the 3D Encryption Data-Cube
+  // Ensure at least one required node starts on a side/back face so rotating the cube is always part of the puzzle!
+  const faceOrder = [1, 2, 3, 0]; // prioritizes right, back, left, then front
+  for (let f = 0; f < 4; f++) {
+    logicNodes[f].activeInLevel = false;
+    logicNodes[f].linked = false;
+    logicNodes[f].nodeVisual.visible = false;
+    logicNodes[f].dockGroup.visible = false;
+  }
+  for (let i = 0; i < count; i++) {
+    const faceIdx = faceOrder[i];
+    const node = logicNodes[faceIdx];
+    node.activeInLevel = true;
+    node.linked = false;
+    node.colorIdx = chosenColors[i];
+    node.nodeVisual.visible = true;
+    const hexNum = KEY_DEFS[node.colorIdx].num;
+    node.gemMat.color.setHex(hexNum);
+    node.dockRingMat.color.setHex(hexNum);
+  }
+
+  // Rotate cube to a clean starting angle
+  cubeTargetAngle = Math.round(cubeTargetAngle / (Math.PI / 2)) * (Math.PI / 2);
+  redrawConduitBanner();
+}
+
+function setupFirewallLevel(lvl) {
+  state.level = lvl;
+  state.cfg = getLevelConfig(lvl);
+  state.ciphersDone = 0;
+  state.cipherComplete = false;
+  state.cipherStep = 0;
+  state.cipherSeq = generateCipherSequence(state.cfg.cipherLen);
+
+  setupConduitPuzzle(state.cfg.conduits);
+
+  // Apply level theme accent to Mainframe Core
+  coreInnerMat.color.setHex(state.cfg.accentNum);
+  coreInnerMat.emissive.setHex(state.cfg.accentNum);
+  coreWireMat.color.setHex(state.cfg.accentNum);
+  coreGlowSprite.material.color.setHex(state.cfg.accentNum);
+  coreLight.color.setHex(state.cfg.accentNum);
+  cipherGlowTrim.material.color.setHex(state.cfg.accentNum);
+
+  redrawCipherDisplay();
+  redrawStatusScreen();
+  redrawEmpButton();
+}
+
+/* ----------------------------------------------------------------------------
+   CANVAS HOLO-UI RENDERERS
+   ---------------------------------------------------------------------------- */
+function redrawCipherDisplay(wrongFlash = false) {
+  const g = cipherCtx;
+  const W = cipherCanvas.width;
+  const H = cipherCanvas.height;
+  g.clearRect(0, 0, W, H);
+
+  // Translucent cyber panel
+  g.fillStyle = wrongFlash ? "rgba(65, 8, 22, 0.88)" : "rgba(5, 13, 30, 0.85)";
+  g.strokeStyle = wrongFlash ? "#ff2a55" : state.cipherComplete ? "#38ef7d" : state.cfg.accent;
+  g.lineWidth = 4;
+  g.beginPath();
+  g.roundRect(8, 8, W - 16, H - 16, 22);
+  g.fill();
+  g.stroke();
+
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+
+  if (state.cipherComplete) {
+    g.fillStyle = "#38ef7d";
+    g.font = "900 32px 'Segoe UI', system-ui, sans-serif";
+    g.fillText("✓ ACCESS CIPHERS CRACKED!", W / 2, 74);
+    g.fillStyle = "#b8f5ff";
+    g.font = "700 23px 'Segoe UI', system-ui, sans-serif";
+    g.fillText("ROTATE ENCRYPTION CUBE & LINK CONDUIT PORTS →", W / 2, 136);
+    cipherTex.needsUpdate = true;
+    return;
+  }
+
+  // Header
+  g.fillStyle = "#b8e7ff";
+  g.font = "800 22px 'Segoe UI', system-ui, sans-serif";
+  g.fillText(
+    `ACCESS CIPHER [${state.ciphersDone + 1}/${state.cfg.ciphersNeeded}] — TAP HOLO-KEYS IN SEQUENCE`,
+    W / 2,
+    42
+  );
+
+  // Cipher token chips
+  const n = state.cipherSeq.length;
+  const chipW = 104;
+  const gap = 18;
+  const totalW = n * chipW + (n - 1) * gap;
+  const startX = (W - totalW) * 0.5;
+
+  for (let i = 0; i < n; i++) {
+    const def = KEY_DEFS[state.cipherSeq[i]];
+    const x = startX + i * (chipW + gap);
+    const y = 76;
+    const h = 102;
+    const done = i < state.cipherStep;
+    const active = i === state.cipherStep;
+
+    g.fillStyle = done
+      ? "rgba(24, 92, 58, 0.85)"
+      : active
+      ? "rgba(16, 36, 68, 0.96)"
+      : "rgba(9, 18, 36, 0.82)";
+    g.strokeStyle = done ? "#38ef7d" : def.hex;
+    g.lineWidth = active ? 6 : 3;
+    g.beginPath();
+    g.roundRect(x, y, chipW, h, 16);
+    g.fill();
+    g.stroke();
+
+    if (done) {
+      g.fillStyle = "#38ef7d";
+      g.font = "900 40px 'Segoe UI', system-ui, sans-serif";
+      g.fillText("✓", x + chipW / 2, y + 44);
+      g.font = "700 20px 'Segoe UI', system-ui, sans-serif";
+      g.fillText(def.code, x + chipW / 2, y + 80);
+    } else {
+      g.fillStyle = "#ffffff";
+      g.font = active ? "900 38px 'Segoe UI', system-ui, sans-serif" : "800 32px 'Segoe UI', system-ui, sans-serif";
+      g.fillText(def.code, x + chipW / 2, y + 42);
+      g.fillStyle = def.hex;
+      g.font = "800 17px 'Segoe UI', system-ui, sans-serif";
+      g.fillText(active ? `▲ ${def.label}` : def.label, x + chipW / 2, y + 79);
+    }
+  }
+
+  cipherTex.needsUpdate = true;
+}
+
+function redrawConduitBanner() {
+  const g = conduitCtx;
+  const W = conduitCanvas.width;
+  const H = conduitCanvas.height;
+  g.clearRect(0, 0, W, H);
+
+  g.fillStyle = "rgba(5, 14, 30, 0.88)";
+  g.strokeStyle = state.conduitsComplete ? "#38ef7d" : "#00f0ff";
+  g.lineWidth = 4;
+  g.beginPath();
+  g.roundRect(6, 6, W - 12, H - 12, 18);
+  g.fill();
+  g.stroke();
+
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  if (state.conduitsComplete) {
+    g.fillStyle = "#38ef7d";
+    g.font = "900 28px 'Segoe UI', system-ui, sans-serif";
+    g.fillText("✓ CONDUIT CUBE SYNCHRONIZED", W / 2, 40);
+    g.fillStyle = "#b8f5ff";
+    g.font = "700 20px 'Segoe UI', system-ui, sans-serif";
+    g.fillText("COMPLETE ACCESS CIPHER ON HOLO-KEYS", W / 2, 76);
+  } else {
+    g.fillStyle = "#00f0ff";
+    g.font = "900 26px 'Segoe UI', system-ui, sans-serif";
+    g.fillText(`CONDUIT CUBE [${state.conduitsDone}/${state.conduitsTotal}]`, W / 2, 36);
+    const subMsg = state.selectedEndpoint
+      ? `LINK ${KEY_DEFS[state.selectedEndpoint.obj.colorIdx].label} → ROTATE CUBE & TAP MATCH`
+      : "SELECT PORT • TWIST / ⟲⟳ CUBE • LINK NODE";
+    g.fillStyle = state.selectedEndpoint ? KEY_DEFS[state.selectedEndpoint.obj.colorIdx].hex : "#c2e4ff";
+    g.font = "700 19px 'Segoe UI', system-ui, sans-serif";
+    g.fillText(subMsg, W / 2, 76);
+  }
+  conduitTex.needsUpdate = true;
+}
+
+function redrawStatusScreen() {
+  const g = statusCtx;
+  const W = statusCanvas.width;
+  const H = statusCanvas.height;
+  g.clearRect(0, 0, W, H);
+
+  g.fillStyle = "rgba(5, 13, 28, 0.88)";
+  g.strokeStyle = state.cfg.accent;
+  g.lineWidth = 4;
+  g.beginPath();
+  g.roundRect(8, 8, W - 16, H - 16, 20);
+  g.fill();
+  g.stroke();
+
+  g.textAlign = "left";
+  g.textBaseline = "middle";
+
+  g.fillStyle = state.cfg.accent;
+  g.font = "900 25px 'Segoe UI', system-ui, sans-serif";
+  g.fillText(`LVL ${state.level}: ${state.cfg.name}`, 28, 44);
+
+  g.fillStyle = state.cipherComplete ? "#38ef7d" : "#e5f6ff";
+  g.font = "800 22px 'Segoe UI', system-ui, sans-serif";
+  g.fillText(
+    `${state.cipherComplete ? "✓" : "◈"} CIPHER LOCKS: ${state.ciphersDone}/${state.cfg.ciphersNeeded}`,
+    28,
+    98
+  );
+
+  g.fillStyle = state.conduitsComplete ? "#38ef7d" : "#e5f6ff";
+  g.fillText(
+    `${state.conduitsComplete ? "✓" : "◈"} CONDUIT CUBE: ${state.conduitsDone}/${state.conduitsTotal}`,
+    28,
+    140
+  );
+
+  const traceDisp = Math.ceil(state.tracePct * 100);
+  g.fillStyle = state.traceFrozenTimer > 0 ? "#4df7ff" : traceDisp <= 25 ? "#ff4060" : "#ffd000";
+  g.fillText(
+    state.traceFrozenTimer > 0
+      ? `❄ TRACE FROZEN (${state.traceFrozenTimer.toFixed(1)}s)`
+      : `⚡ SYSTEM INTEGRITY: ${traceDisp}%`,
+    28,
+    188
+  );
+
+  g.fillStyle = "#ffffff";
+  g.font = "900 26px 'Segoe UI', system-ui, sans-serif";
+  g.fillText(`CREDITS: ${state.score}`, 28, 240);
+
+  g.fillStyle = "#9ec6e6";
+  g.font = "700 20px 'Segoe UI', system-ui, sans-serif";
+  g.fillText(`BEST RECORD: ${Math.max(state.best, state.score)}`, 28, 278);
+
+  statusTex.needsUpdate = true;
+}
+
+function redrawEmpButton() {
+  const g = empBtnCtx;
+  const W = empBtnCanvas.width;
+  const H = empBtnCanvas.height;
+  g.clearRect(0, 0, W, H);
+
+  const ready = state.empCharge >= 0.999;
+  const pct = Math.min(1, state.empCharge);
+
+  g.fillStyle = "rgba(6, 16, 32, 0.92)";
+  g.strokeStyle = ready ? "#38ef7d" : "#00b8d4";
+  g.lineWidth = ready ? 6 : 3;
+  g.beginPath();
+  g.roundRect(6, 6, W - 12, H - 12, 18);
+  g.fill();
+  g.stroke();
+
+  if (pct > 0.01) {
+    g.fillStyle = ready ? "rgba(56, 239, 125, 0.34)" : "rgba(0, 240, 255, 0.22)";
+    g.beginPath();
+    g.roundRect(10, 10, (W - 20) * pct, H - 20, 14);
+    g.fill();
+  }
+
+  g.fillStyle = ready ? "#38ef7d" : "#bceeff";
+  g.font = "900 28px 'Segoe UI', system-ui, sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(ready ? "⚡ EMP PURGE READY!" : `⚡ EMP CHARGE ${Math.floor(pct * 100)}%`, W / 2, H / 2 + 1);
+  empBtnTex.needsUpdate = true;
+}
+
+function redrawLockoutCard() {
+  const g = lockoutCtx;
+  const W = lockoutCanvas.width;
+  const H = lockoutCanvas.height;
+  g.clearRect(0, 0, W, H);
+
+  g.fillStyle = "rgba(18, 5, 14, 0.94)";
+  g.strokeStyle = "#ff2a55";
+  g.lineWidth = 6;
+  g.beginPath();
+  g.roundRect(10, 10, W - 20, H - 20, 26);
+  g.fill();
+  g.stroke();
+
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+
+  g.fillStyle = "#ff3b6b";
+  g.font = "900 38px 'Segoe UI', system-ui, sans-serif";
+  g.fillText("⚠ TRACE LOCKOUT ⚠", W / 2, 58);
+
+  g.fillStyle = "#e8f7ff";
+  g.font = "800 25px 'Segoe UI', system-ui, sans-serif";
+  g.fillText(`REACHED FIREWALL LVL ${state.level}: ${state.cfg.name}`, W / 2, 118);
+
+  g.fillStyle = "#ffd000";
+  g.font = "900 34px 'Segoe UI', system-ui, sans-serif";
+  g.fillText(`DATA CREDITS: ${state.score}`, W / 2, 174);
+
+  g.fillStyle = "#38ef7d";
+  g.font = "800 24px 'Segoe UI', system-ui, sans-serif";
+  g.fillText(`HIGH SCORE: ${state.best}`, W / 2, 224);
+
+  g.fillStyle = "#9ec6e6";
+  g.font = "600 20px 'Segoe UI', system-ui, sans-serif";
+  g.fillText("PINCH, TOUCH, CLICK OR GAZE BELOW TO RE-JACK IN", W / 2, 274);
+
+  lockoutTex.needsUpdate = true;
+}
+
+/* ----------------------------------------------------------------------------
+   GAMEPLAY ACTIONS: HOLO-KEYBOARD, CONDUITS, EMP, VIRUSES & LEVEL BREACH
+   ---------------------------------------------------------------------------- */
+function addScore(pts) {
+  const mult = 1 + (state.level - 1) * 0.25;
+  const gained = Math.round(pts * mult);
+  state.score += gained;
+  if (state.score > state.best) {
+    state.best = state.score;
+    vr.saveBest(state.best);
+  }
+  return gained;
+}
+
+function addEmpCharge(amount) {
+  const wasReady = state.empCharge >= 0.999;
+  state.empCharge = Math.min(1, state.empCharge + amount);
+  if (!wasReady && state.empCharge >= 0.999) {
+    vr.sfx.powerup();
+    vr.toast("⚡ EMP PURGE CHARGED!", "#38ef7d", 1.4);
+  }
+  redrawEmpButton();
+}
+
+function triggerHoloKey(keyIdx, hand) {
+  if (state.gameOver) return;
+  const key = holoKeys[keyIdx];
+  if (vr.time - key.lastPressAt < 0.24) return;
+  key.lastPressAt = vr.time;
+  key.depress = 1.0;
+  key.flash = 1.0;
+
+  key.capGroup.getWorldPosition(keyWorldTmp);
+  vr.vibrate(22);
+
+  if (state.cipherComplete) {
+    // Musical synth feedback even after cipher lock is cracked
+    vr.sfx.tone(key.def.freq, 0.12, "triangle", 0.09, 1.04);
+    vr.particles.emit({
+      pos: keyWorldTmp,
+      count: 8,
+      color: key.def.num,
+      speed: 1.8,
+      spread: 0.7,
+      life: 0.4,
+      gravity: 1.2
+    });
+    return;
+  }
+
+  const expectedIdx = state.cipherSeq[state.cipherStep];
+  if (keyIdx === expectedIdx) {
+    // Crisp ascending harmonic synth tone
+    vr.sfx.tone(key.def.freq, 0.16, "triangle", 0.13, 1.06);
+    vr.sfx.tone(key.def.freq * 1.5, 0.11, "sine", 0.06, 1.02);
+    vr.particles.emit({
+      pos: keyWorldTmp,
+      count: 16,
+      color: key.def.num,
+      speed: 2.6,
+      spread: 0.9,
+      life: 0.55,
+      gravity: 1.4
+    });
+
+    state.cipherStep++;
+    addScore(40);
+    addEmpCharge(0.14);
+
+    if (state.cipherStep >= state.cipherSeq.length) {
+      state.ciphersDone++;
+      const bonus = addScore(120);
+      state.tracePct = Math.min(1, state.tracePct + 0.08);
+      vr.sfx.coin();
+
+      if (state.ciphersDone >= state.cfg.ciphersNeeded) {
+        state.cipherComplete = true;
+        redrawCipherDisplay(false);
+        redrawStatusScreen();
+        vr.toast(`CIPHER LOCK CRACKED! +${bonus}`, "#38ef7d", 1.5);
+        checkFirewallBreach();
+      } else {
+        state.cipherStep = 0;
+        state.cipherSeq = generateCipherSequence(state.cfg.cipherLen);
+        redrawCipherDisplay(false);
+        redrawStatusScreen();
+        vr.toast(`CIPHER ${state.ciphersDone}/${state.cfg.ciphersNeeded} OK! +${bonus}`, key.def.hex, 1.3);
+      }
+    } else {
+      redrawCipherDisplay(false);
+    }
+  } else {
+    // Wrong key pressed — crisp warning tone + light trace penalty
+    vr.sfx.error();
+    vr.vibrate([30, 20, 30]);
+    state.tracePct = Math.max(0.02, state.tracePct - 0.03);
+    vr.particles.emit({
+      pos: keyWorldTmp,
+      count: 12,
+      color: 0xff2a55,
+      speed: 2.4,
+      spread: 0.8,
+      life: 0.45,
+      gravity: 2.0
+    });
+    const needed = KEY_DEFS[expectedIdx];
+    vr.toast(`NEED [${needed.code}] ${needed.label}!`, "#ff4d6d", 1.1);
+    redrawCipherDisplay(true);
+    redrawStatusScreen();
+    setTimeout(() => {
+      if (!state.gameOver) redrawCipherDisplay(false);
+    }, 260);
+  }
+}
+
+function onSourcePortActivated(port) {
+  if (state.gameOver || !port.activeInLevel || port.linked) return;
+
+  if (state.selectedEndpoint && state.selectedEndpoint.type === "node") {
+    attemptConduitLink(port, state.selectedEndpoint.obj);
+    return;
+  }
+
+  if (state.selectedEndpoint && state.selectedEndpoint.obj === port) {
+    state.selectedEndpoint = null;
+    vr.sfx.release();
+  } else {
+    state.selectedEndpoint = { type: "port", obj: port };
+    vr.sfx.grab();
+    vr.sfx.tone(KEY_DEFS[port.colorIdx].freq, 0.1, "sine", 0.09, 1.15);
+  }
+  redrawConduitBanner();
+}
+
+function onLogicNodeActivated(node) {
+  if (state.gameOver || !node.activeInLevel || node.linked || !node.facingFront) return;
+
+  if (state.selectedEndpoint && state.selectedEndpoint.type === "port") {
+    attemptConduitLink(state.selectedEndpoint.obj, node);
+    return;
+  }
+
+  if (state.selectedEndpoint && state.selectedEndpoint.obj === node) {
+    state.selectedEndpoint = null;
+    vr.sfx.release();
+  } else {
+    state.selectedEndpoint = { type: "node", obj: node };
+    vr.sfx.grab();
+    vr.sfx.tone(KEY_DEFS[node.colorIdx].freq, 0.1, "sine", 0.09, 1.15);
+  }
+  redrawConduitBanner();
+}
+
+const linkPosTmp = new THREE.Vector3();
+function attemptConduitLink(port, node) {
+  if (port.linked || node.linked) return;
+
+  if (port.colorIdx === node.colorIdx) {
+    port.linked = true;
+    node.linked = true;
+    state.selectedEndpoint = null;
+    state.conduitsDone++;
+
+    const def = KEY_DEFS[port.colorIdx];
+    node.nodeVisual.getWorldPosition(linkPosTmp);
+    vr.particles.emit({
+      pos: linkPosTmp,
+      count: 22,
+      color: def.num,
+      speed: 3.0,
+      spread: 1.0,
+      life: 0.6,
+      gravity: 1.0
+    });
+
+    vr.sfx.tone(def.freq, 0.14, "triangle", 0.13, 1.25);
+    vr.sfx.shield();
+    vr.vibrate(35);
+
+    const gained = addScore(110);
+    addEmpCharge(0.24);
+    state.tracePct = Math.min(1, state.tracePct + 0.06);
+
+    if (state.conduitsDone >= state.conduitsTotal) {
+      state.conduitsComplete = true;
+      vr.toast(`CONDUITS LINKED! +${gained}`, "#38ef7d", 1.5);
+    } else {
+      vr.toast(`${def.label} CONDUIT LINKED! +${gained}`, def.hex, 1.2);
+    }
+    redrawConduitBanner();
+    redrawStatusScreen();
+    checkFirewallBreach();
+  } else {
+    vr.sfx.error();
+    vr.vibrate([25, 25, 25]);
+    vr.toast("COLOR MISMATCH — ROTATE CUBE TO MATCH!", "#ff4d6d", 1.3);
+    state.selectedEndpoint = null;
+    redrawConduitBanner();
+  }
+}
+
+function checkFirewallBreach() {
+  if (!state.cipherComplete || !state.conduitsComplete || state.gameOver) return;
+
+  // FIREWALL BREACHED! Advance to next escalated Security Level!
+  const breachBonus = addScore(350);
+  state.tracePct = Math.min(1, state.tracePct + 0.36);
+  state.breachCelebration = 1.6;
+  vr.sfx.success();
+  vr.vibrate([40, 30, 70]);
+
+  // Shatter all active Black-ICE drones in a celebratory shockwave
+  for (const v of virusPool) {
+    if (v.active) shatterVirus(v, null, true);
+  }
+  empWaveTime = 0;
+  empWaveMesh.visible = true;
+  empWaveMesh.material.color.setHex(0x00f0ff);
+
+  vr.particles.emit({
+    pos: new THREE.Vector3(0, 2.2, -3.5),
+    count: 42,
+    color: state.cfg.accentNum,
+    speed: 5.5,
+    spread: 1.5,
+    life: 0.9,
+    gravity: 1.5
+  });
+
+  const nextLevel = state.level + 1;
+  const nextCfg = getLevelConfig(nextLevel);
+  vr.toast(`FIREWALL BREACHED! +${breachBonus} → LVL ${nextLevel}: ${nextCfg.name}`, "#38ef7d", 2.2);
+
+  setupFirewallLevel(nextLevel);
+}
+
+function activateEmpPurge() {
+  if (state.gameOver) return;
+  if (state.empCharge < 0.999) {
+    vr.sfx.click();
+    vr.toast(`EMP CHARGING (${Math.floor(state.empCharge * 100)}%)`, "#00f0ff", 1.0);
+    return;
+  }
+
+  state.empCharge = 0;
+  state.traceFrozenTimer = 6.0;
+  redrawEmpButton();
+  redrawStatusScreen();
+
+  empWaveTime = 0;
+  empWaveMesh.visible = true;
+  empWaveMesh.material.color.setHex(0x38ef7d);
+
+  vr.sfx.lightning();
+  vr.sfx.shield();
+  vr.vibrate([45, 25, 65]);
+
+  let purged = 0;
+  for (const v of virusPool) {
+    if (v.active) {
+      shatterVirus(v, null, true);
+      purged++;
+    }
+  }
+  const bonus = addScore(100 + purged * 50);
+  vr.toast(`⚡ EMP OVERDRIVE! TRACE FROZEN 6s (+${bonus})`, "#38ef7d", 1.8);
+}
+
+function spawnVirusDrone() {
+  const slot = virusPool.find((v) => !v.active);
+  if (!slot) return;
+
+  // Pick a lane that isn't overcrowded
+  const laneOrder = [0, 1, 2].sort(() => Math.random() - 0.5);
+  let chosenLane = laneOrder[0];
+  for (const l of laneOrder) {
+    const busy = virusPool.some((v) => v.active && v.lane === l && v.progress < 0.35);
+    if (!busy) {
+      chosenLane = l;
+      break;
+    }
+  }
+
+  slot.active = true;
+  slot.lane = chosenLane;
+  slot.progress = 0;
+  slot.hoverAttack = 0;
+  slot.group.position.copy(LANE_DEFS[chosenLane].start);
+  slot.group.visible = true;
+
+  laneVisuals[chosenLane].alertTimer = 1.1;
+  vr.sfx.tone(290, 0.14, "sawtooth", 0.06, 1.45);
+}
+
+const virusShatterPos = new THREE.Vector3();
+const visorShootOrigin = new THREE.Vector3();
+
+function shatterVirus(v, hand, fromEmp = false) {
+  if (!v.active) return;
+  v.group.getWorldPosition(virusShatterPos);
+  v.active = false;
+  v.group.visible = false;
+
+  if (!fromEmp) {
+    if (hand && hand.active) {
+      fireDefenderBeam(hand.worldPos, virusShatterPos, 0x00f0ff);
+    } else {
+      visorShootOrigin.set(0, -0.08, -0.25).applyMatrix4(vr.camera.matrixWorld);
+      fireDefenderBeam(visorShootOrigin, virusShatterPos, 0x00f0ff);
+    }
+    vr.sfx.laser();
+    vr.sfx.explosion();
+    vr.vibrate(30);
+
+    const gained = addScore(85);
+    state.tracePct = Math.min(1, state.tracePct + 0.035);
+    addEmpCharge(0.24);
+    vr.toast(`BLACK-ICE SHATTERED! +${gained}`, "#00f0ff", 1.0);
+    redrawStatusScreen();
+  }
+
+  spawnVoxelBurst(virusShatterPos, 14, 0xff1744, 0x00f0ff);
+  vr.particles.emit({
+    pos: virusShatterPos,
+    count: 24,
+    color: 0xff2255,
+    speed: 4.4,
+    spread: 1.2,
+    life: 0.68,
+    gravity: 2.2
+  });
+}
+
+function triggerTraceLockout() {
+  state.gameOver = true;
+  state.tracePct = 0;
+  state.selectedEndpoint = null;
+  liveTetherBeam.grp.visible = false;
+
+  for (const v of virusPool) {
+    v.active = false;
+    v.group.visible = false;
+  }
+
+  vr.saveBest(state.score);
+  state.best = Math.max(state.best, vr.getBest());
+
+  vr.sfx.explosion();
+  vr.sfx.spooky();
+  vr.vibrate([70, 40, 110]);
+
+  lockoutGroup.visible = true;
+  rejackBtnGroup.visible = true;
+  cipherBoard.visible = false;
+  redrawLockoutCard();
+  redrawStatusScreen();
+  vr.toast("TRACE COMPLETE — SYSTEM LOCKOUT!", "#ff2a55", 2.4);
+}
+
+function resetGame() {
+  state.score = 0;
+  state.best = vr.getBest();
+  state.tracePct = 1.0;
+  state.traceFrozenTimer = 0;
+  state.empCharge = 0.4;
+  state.spawnTimer = 2.5;
+  state.breachCelebration = 0;
+  state.damageFlash = 0;
+  state.gameOver = false;
+  state.selectedEndpoint = null;
+  lockoutGroup.visible = false;
+  rejackBtnGroup.visible = false;
+  cipherBoard.visible = true;
+
+  for (const v of virusPool) {
+    v.active = false;
+    v.group.visible = false;
+  }
+
+  vr.sfx.powerup();
+  setupFirewallLevel(1);
+  vr.toast("NEURAL LINK ESTABLISHED — CRACK THE MAINFRAME!", "#00f0ff", 1.8);
+}
+
+// Optional Desktop Numpad / Enter shortcuts (zero conflict with VREngine bindings)
+window.addEventListener("keydown", (e) => {
+  if (!vr.started) return;
+  if (state.gameOver && (e.code === "Enter" || e.code === "NumpadEnter")) {
+    resetGame();
+    return;
+  }
+  const numMap = {
+    Numpad1: 0, Numpad2: 1, Numpad3: 2,
+    Numpad4: 3, Numpad5: 4, Numpad6: 5
+  };
+  if (numMap[e.code] !== undefined) {
+    triggerHoloKey(numMap[e.code], vr.primaryHand);
+  }
+});
+
+// Initialize Level 1
+setupFirewallLevel(1);
+
+/* ----------------------------------------------------------------------------
+   MAIN VR UPDATE LOOP
+   ---------------------------------------------------------------------------- */
+const tmpVecA = new THREE.Vector3();
+const tmpVecB = new THREE.Vector3();
+const tmpVecC = new THREE.Vector3();
+const camWorldPos = new THREE.Vector3();
+const prevHandRoll = [0, 0];
+let rollInitialized = false;
+let hudTick = 0;
+
+vr.start((dt, time) => {
+  frameCounter++;
+  vr.camera.getWorldPosition(camWorldPos);
+
+  /* 1. ENVIRONMENT, GRID SCROLL, DATA STREAMS & MAINFRAME CORE ANIMATION */
+  floorGridTex.offset.y = (time * 0.48) % 1;
+  ceilGridTex.offset.y = -(time * 0.32) % 1;
+
+  for (let i = 0; i < STREAM_COUNT; i++) {
+    const s = streamItems[i];
+    s.y += s.speed * dt;
+    if (s.speed > 0 && s.y > s.maxH) s.y -= s.maxH;
+    if (s.speed < 0 && s.y < 0) s.y += s.maxH;
+    dummy.position.set(s.x, s.y, s.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, s.scaleY, 1);
+    dummy.updateMatrix();
+    streamInst.setMatrixAt(i, dummy.matrix);
+  }
+  streamInst.instanceMatrix.needsUpdate = true;
+
+  // Mainframe Core gyroscopic rotation & synth pulse
+  const beat = 0.5 + 0.5 * Math.sin(time * 4.4);
+  coreInner.rotation.y = time * 0.65;
+  coreInner.rotation.x = time * 0.38;
+  coreWire.rotation.y = -time * 0.45;
+  coreWire.rotation.z = time * 0.3;
+  coreRings[0].rotation.x = time * 0.8;
+  coreRings[0].rotation.y = time * 0.4;
+  coreRings[1].rotation.y = -time * 0.95;
+  coreRings[1].rotation.z = time * 0.5;
+  coreRings[2].rotation.z = -time * 0.7;
+  coreRings[2].rotation.x = Math.sin(time * 0.6) * 0.8;
+
+  const coreScale = 1 + beat * 0.06 + (state.breachCelebration > 0 ? 0.18 : 0);
+  coreInner.scale.setScalar(coreScale);
+  coreLight.intensity = 3.6 + beat * 1.6;
+
+  if (state.breachCelebration > 0) {
+    state.breachCelebration = Math.max(0, state.breachCelebration - dt);
+  }
+  if (state.damageFlash > 0) {
+    state.damageFlash = Math.max(0, state.damageFlash - dt * 2.5);
+    deckLight.color.setHex(0xff1744);
+    deckLight.intensity = 2.4 + state.damageFlash * 2.5;
+  } else {
+    deckLight.color.setHex(state.cfg.accentNum);
+    deckLight.intensity = 2.0 + beat * 0.45;
+  }
+
+  // EMP Shockwave ring animation
+  if (empWaveTime >= 0) {
+    empWaveTime += dt;
+    const prog = empWaveTime / 0.85;
+    if (prog >= 1) {
+      empWaveMesh.visible = false;
+      empWaveTime = -1;
+    } else {
+      empWaveMesh.position.set(0, 1.5, -1.0);
+      const s = 1 + prog * 26;
+      empWaveMesh.scale.set(s, s, 1 + prog * 3);
+      empWaveMesh.material.opacity = (1 - prog) * 0.85;
+    }
+  }
+
+  // Update 3D Voxel Debris Pool
+  let voxelsActive = false;
+  for (let i = 0; i < VOXEL_COUNT; i++) {
+    const vx = voxelData[i];
+    if (vx.life <= 0) continue;
+    voxelsActive = true;
+    vx.life -= dt;
+    if (vx.life <= 0) {
+      dummy.position.set(0, -999, 0);
+      dummy.scale.set(0.001, 0.001, 0.001);
+      dummy.updateMatrix();
+      voxelInst.setMatrixAt(i, dummy.matrix);
+      continue;
+    }
+    vx.vel.y -= 5.2 * dt;
+    vx.pos.addScaledVector(vx.vel, dt);
+    vx.rot.addScaledVector(vx.spin, dt);
+    const sc = Math.max(0.01, vx.life / vx.maxLife);
+    dummy.position.copy(vx.pos);
+    dummy.rotation.set(vx.rot.x, vx.rot.y, vx.rot.z);
+    dummy.scale.setScalar(sc);
+    dummy.updateMatrix();
+    voxelInst.setMatrixAt(i, dummy.matrix);
+  }
+  if (voxelsActive) voxelInst.instanceMatrix.needsUpdate = true;
+
+  // Update Defender Shot Beams
+  for (const s of defenderShots) {
+    if (s.timer > 0) {
+      s.timer -= dt;
+      s.beam.matGlow.opacity = Math.max(0, (s.timer / 0.16) * 0.7);
+      if (s.timer <= 0) s.beam.grp.visible = false;
+    }
+  }
+
+  // Update Data-Lane Alert Flashes
+  for (const lv of laneVisuals) {
+    if (lv.alertTimer > 0) {
+      lv.alertTimer = Math.max(0, lv.alertTimer - dt);
+      const flash = Math.sin(time * 24) > 0;
+      lv.railMat.color.setHex(flash ? 0xff1744 : 0xff7700);
+      lv.railMat.opacity = 0.78;
+      lv.gateRing.material.color.setHex(0xff1744);
+      lv.gateRing.scale.setScalar(1.22);
+    } else {
+      lv.railMat.color.setHex(0x00d8ff);
+      lv.railMat.opacity = 0.32;
+      lv.gateRing.material.color.setHex(state.cfg.accentNum);
+      lv.gateRing.scale.setScalar(1.0);
+    }
+  }
+
+  /* 2. PHYSICAL 3D HAND PROXIMITY ON HOLO-KEYBOARD & KEY ANIMATION */
+  const nextCipherKey = !state.cipherComplete && !state.gameOver ? state.cipherSeq[state.cipherStep] : -1;
+
+  for (let i = 0; i < holoKeys.length; i++) {
+    const k = holoKeys[i];
+    k.anchor.getWorldPosition(tmpVecA);
+
+    // Physical 3D hand touch detection with hysteresis
+    if (!state.gameOver) {
+      for (let hIdx = 0; hIdx < vr.hands.length; hIdx++) {
+        const h = vr.hands[hIdx];
+        if (!h.active) {
+          k.handInside[hIdx] = false;
+          continue;
+        }
+        const d = h.worldPos.distanceTo(tmpVecA);
+        if (d < 0.108) {
+          if (!k.handInside[hIdx]) {
+            k.handInside[hIdx] = true;
+            triggerHoloKey(i, h);
+          }
+        } else if (d > 0.145) {
+          k.handInside[hIdx] = false;
+        }
+      }
+    }
+
+    // Spring-back depression & emissive glow animation
+    k.depress = Math.max(0, k.depress - dt * 5.2);
+    k.flash = Math.max(0, k.flash - dt * 3.8);
+    k.capGroup.position.y = -k.depress * 0.026;
+
+    const isTarget = i === nextCipherKey;
+    k.targetRing.visible = isTarget;
+    if (isTarget) {
+      const p = 1 + 0.09 * Math.sin(time * 7.5);
+      k.targetRing.scale.set(p, p, 1);
+      k.targetRing.material.opacity = 0.65 + 0.35 * Math.sin(time * 7.5);
+    }
+    k.capMat.emissiveIntensity = 0.38 + (isTarget ? 0.35 : 0) + k.flash * 1.1;
+  }
+
+  /* 3. 3D ENCRYPTION DATA-CUBE ROTATION (WRIST ROLL, HAND DRAG & SMOOTH SNAP) */
+  if (!rollInitialized) {
+    prevHandRoll[0] = vr.hands[0].roll;
+    prevHandRoll[1] = vr.hands[1].roll;
+    rollInitialized = true;
+  }
+
+  cubeAnchor.getWorldPosition(tmpVecB);
+
+  for (let hIdx = 0; hIdx < vr.hands.length; hIdx++) {
+    const h = vr.hands[hIdx];
+    const dRoll = h.roll - prevHandRoll[hIdx];
+    prevHandRoll[hIdx] = h.roll;
+    if (!h.active || state.gameOver) continue;
+
+    // Apply wrist twist when Q/E or Mouse Wheel is used, OR when camera hand twists near/facing Conduit Bay
+    if (Math.abs(dRoll) > 0.002 && Math.abs(dRoll) < 0.65) {
+      const nearCube = h.worldPos.distanceTo(tmpVecB) < 0.55;
+      const keyTwist = !h.tracked || vr.keys.KeyQ || vr.keys.KeyE;
+      if (nearCube || keyTwist || cubeDraggingHand === h) {
+        cubeTargetAngle += dRoll * 1.85;
+      }
+    }
+  }
+
+  // Hand pinch-drag left/right on the Encryption Cube
+  if (cubeDraggingHand) {
+    if (!cubeDraggingHand.active || !cubeDraggingHand.action) {
+      cubeDraggingHand = null;
+      // Gently magnetic-snap to nearest 45/90 deg orientation if close
+      const snapUnit = Math.PI / 2;
+      const nearest = Math.round(cubeTargetAngle / snapUnit) * snapUnit;
+      if (Math.abs(cubeTargetAngle - nearest) < 0.35) cubeTargetAngle = nearest;
+    } else {
+      const dx = cubeDraggingHand.localPos.x - cubeDragLastX;
+      cubeDragLastX = cubeDraggingHand.localPos.x;
+      cubeTargetAngle += dx * 5.4;
+    }
+  }
+
+  // Pinch-Drag-Release Conduit Connection convenience:
+  // If user pinched a Source Port (or Node), dragged hand over a matching endpoint, and released pinch:
+  for (const h of vr.hands) {
+    if (!h.active || !h.justReleasedAction || !state.selectedEndpoint || state.gameOver) continue;
+    if (state.selectedEndpoint.type === "port") {
+      // Check if hand or ray is pointing at any front-facing unlinked Logic Node
+      let targetNode = null;
+      let bestDist = 0.16;
+      for (const node of logicNodes) {
+        if (!node.activeInLevel || node.linked || !node.facingFront) continue;
+        node.dockGroup.getWorldPosition(tmpVecA);
+        const d = h.worldPos.distanceTo(tmpVecA);
+        if (d < bestDist) {
+          bestDist = d;
+          targetNode = node;
+        }
+      }
+      if (!targetNode) {
+        const frontDocks = logicNodes
+          .filter((n) => n.activeInLevel && !n.linked && n.facingFront)
+          .map((n) => n.dockGroup);
+        const hits = h.raycaster.intersectObjects(frontDocks, true);
+        if (hits.length) {
+          const ho = hits[0].object;
+          targetNode = logicNodes.find((n) => n.dockGroup === ho || n.dockGroup.getObjectById(ho.id));
+        }
+      }
+      if (targetNode) {
+        attemptConduitLink(state.selectedEndpoint.obj, targetNode);
+      }
+    } else if (state.selectedEndpoint.type === "node") {
+      let targetPort = null;
+      let bestDist = 0.15;
+      for (const port of sourcePorts) {
+        if (!port.activeInLevel || port.linked) continue;
+        port.group.getWorldPosition(tmpVecA);
+        const d = h.worldPos.distanceTo(tmpVecA);
+        if (d < bestDist) {
+          bestDist = d;
+          targetPort = port;
+        }
+      }
+      if (!targetPort) {
+        const activePortGroups = sourcePorts
+          .filter((p) => p.activeInLevel && !p.linked)
+          .map((p) => p.group);
+        const hits = h.raycaster.intersectObjects(activePortGroups, true);
+        if (hits.length) {
+          const ho = hits[0].object;
+          targetPort = sourcePorts.find((p) => p.group === ho || p.group.getObjectById(ho.id));
+        }
+      }
+      if (targetPort) {
+        attemptConduitLink(targetPort, state.selectedEndpoint.obj);
+      }
+    }
+  }
+
+  cubeAngle = THREE.MathUtils.lerp(cubeAngle, cubeTargetAngle, Math.min(1, dt * 11));
+  cubePivot.rotation.y = cubeAngle;
+  cubePivot.position.y = Math.sin(time * 2.6) * 0.012;
+  cubePivot.updateMatrixWorld(true);
+
+  // Determine which Cube Logic Nodes are rotated into the front hemisphere facing the player
+  for (const node of logicNodes) {
+    if (!node.activeInLevel) {
+      node.dockGroup.visible = false;
+      continue;
+    }
+    node.nodeVisual.getWorldPosition(tmpVecA);
+    tmpVecC.copy(camWorldPos).sub(tmpVecA).normalize();
+    const worldNormal = tmpVecB.copy(node.localNormal).transformDirection(cubePivot.matrixWorld);
+    const facingDot = worldNormal.dot(tmpVecC);
+    node.facingFront = facingDot > 0.24;
+    node.dockGroup.visible = node.facingFront && !node.linked;
+
+    const isSel = state.selectedEndpoint && state.selectedEndpoint.obj === node;
+    const pulse = isSel ? 1.28 + 0.15 * Math.sin(time * 10) : 1.0;
+    node.dockGroup.scale.setScalar(pulse);
+  }
+
+  // Pulse Source Ports & update persistent 3D Conduit Laser Data-Beams
+  for (let i = 0; i < 4; i++) {
+    const port = sourcePorts[i];
+    if (!port.activeInLevel) {
+      conduitBeams[i].grp.visible = false;
+      continue;
+    }
+    const isSel = state.selectedEndpoint && state.selectedEndpoint.obj === port;
+    port.selRing.scale.setScalar(isSel ? 1.32 + 0.14 * Math.sin(time * 11) : port.linked ? 0.85 : 1.0);
+    port.ringMat.opacity = port.linked ? 0.35 : isSel ? 1.0 : 0.78;
+
+    if (port.linked) {
+      const matchedNode = logicNodes.find((n) => n.activeInLevel && n.linked && n.colorIdx === port.colorIdx);
+      if (matchedNode) {
+        port.group.getWorldPosition(tmpVecA);
+        matchedNode.nodeVisual.getWorldPosition(tmpVecB);
+        positionBeam(conduitBeams[i], tmpVecA, tmpVecB, KEY_DEFS[port.colorIdx].num);
+      }
+    } else {
+      conduitBeams[i].grp.visible = false;
+    }
+  }
+
+  // Update Live Holographic Selection Tether Beam from active Port/Node to Hand
+  if (state.selectedEndpoint && !state.gameOver) {
+    const ep = state.selectedEndpoint.obj;
+    const srcObj = state.selectedEndpoint.type === "port" ? ep.group : ep.nodeVisual;
+    srcObj.getWorldPosition(tmpVecA);
+    tmpVecB.copy(vr.primaryHand.worldPos);
+    positionBeam(liveTetherBeam, tmpVecA, tmpVecB, KEY_DEFS[ep.colorIdx].num);
+  } else {
+    liveTetherBeam.grp.visible = false;
+  }
+
+  // Pulse EMP Button when fully charged & allow direct physical 3D hand touch
+  if (state.empCharge >= 0.999 && !state.gameOver) {
+    empBtnGroup.scale.setScalar(1 + 0.05 * Math.sin(time * 7));
+    empBtnGroup.getWorldPosition(tmpVecA);
+    for (const h of vr.hands) {
+      if (h.active && h.worldPos.distanceTo(tmpVecA) < 0.12) {
+        activateEmpPurge();
+        break;
+      }
+    }
+  } else {
+    empBtnGroup.scale.setScalar(1);
+  }
+
+  /* 4. TRACE COUNTDOWN, BLACK-ICE VIRUS SPAWNING, FLIGHT & INTERCEPTION */
+  if (!state.gameOver) {
+    // Trace Integrity countdown
+    if (state.traceFrozenTimer > 0) {
+      state.traceFrozenTimer = Math.max(0, state.traceFrozenTimer - dt);
+    } else {
+      const drainRate = 0.0125 + Math.min(0.008, (state.level - 1) * 0.0014);
+      state.tracePct = Math.max(0, state.tracePct - drainRate * dt);
+      if (state.tracePct <= 0) {
+        triggerTraceLockout();
+      }
+    }
+
+    // Spawn Black-ICE Virus Drones
+    state.spawnTimer -= dt;
+    if (state.spawnTimer <= 0) {
+      spawnVirusDrone();
+      state.spawnTimer = state.cfg.spawnEvery * (0.85 + Math.random() * 0.3);
+    }
+
+    // Hand Open-Palm / Point / Unclaimed-Action Long-Range Cyber-Pulse Shot
+    for (const h of vr.hands) {
+      if (!h.active) continue;
+      const wantsBlast =
+        h.justOpenPalm ||
+        h.justPoint ||
+        (h.justAction && interactiveUsedFrame !== frameCounter && !cubeDraggingHand);
+      if (!wantsBlast) continue;
+
+      let bestVirus = null;
+      let bestRayDist = 0.48;
+      for (const v of virusPool) {
+        if (!v.active) continue;
+        v.group.getWorldPosition(tmpVecA);
+        // Reject behind hand
+        tmpVecB.copy(tmpVecA).sub(h.raycaster.ray.origin);
+        if (tmpVecB.dot(h.raycaster.ray.direction) < 0.2) continue;
+        const perpDist = h.raycaster.ray.distanceToPoint(tmpVecA);
+        if (perpDist < bestRayDist) {
+          bestRayDist = perpDist;
+          bestVirus = v;
+        }
+      }
+      if (bestVirus) {
+        shatterVirus(bestVirus, h, false);
+      }
+    }
+
+    // Update active Black-ICE Virus Drones
+    for (const v of virusPool) {
+      if (!v.active) continue;
+      const ld = LANE_DEFS[v.lane];
+      const totalDist = ld.start.distanceTo(ld.end);
+
+      if (v.progress < 1) {
+        const freezeSlow = state.traceFrozenTimer > 0 ? 0.32 : 1.0;
+        v.progress = Math.min(1, v.progress + ((state.cfg.virusSpeed * freezeSlow) / totalDist) * dt);
+      } else {
+        v.hoverAttack += dt;
+      }
+
+      tmpVecA.lerpVectors(ld.start, ld.end, v.progress);
+      // Agile cyber-weave oscillation along the data-lane
+      const weaveAmp = (1 - v.progress) * 0.24 + 0.03;
+      tmpVecA.x += Math.sin(time * 3.8 + v.seed) * weaveAmp;
+      tmpVecA.y += Math.cos(time * 4.5 + v.seed) * weaveAmp * 0.65;
+      v.group.position.copy(tmpVecA);
+
+      v.core.rotation.x += dt * 2.8;
+      v.core.rotation.y += dt * 3.4;
+      v.cage.rotation.y -= dt * 2.4;
+      v.cage.rotation.z += dt * 1.9;
+
+      const warnScale = v.progress >= 1 ? 1.18 + 0.16 * Math.sin(time * 18) : 1.0;
+      v.group.scale.setScalar(warnScale);
+
+      // Physical 3D Hand Melee Swat / Punch Interception!
+      let swatted = false;
+      for (const h of vr.hands) {
+        if (!h.active) continue;
+        if (h.worldPos.distanceTo(tmpVecA) < 0.36) {
+          if (h.openPalm || h.action || h.point || h.speed > 0.32) {
+            shatterVirus(v, h, false);
+            swatted = true;
+            break;
+          }
+        }
+      }
+      if (swatted) continue;
+
+      // Detonate against Firewall Integrity if left un-swatted at the barrier
+      if (v.hoverAttack >= 1.15) {
+        v.active = false;
+        v.group.visible = false;
+        state.damageFlash = 1.0;
+        state.tracePct = Math.max(0, state.tracePct - 0.11);
+        spawnVoxelBurst(tmpVecA, 10, 0xff1744, 0xff8800);
+        vr.particles.emit({
+          pos: tmpVecA,
+          count: 20,
+          color: 0xff1744,
+          speed: 3.6,
+          spread: 1.1,
+          life: 0.55,
+          gravity: 2.0
+        });
+        vr.sfx.hit();
+        vr.vibrate([50, 30, 60]);
+        vr.toast("⚠ BLACK-ICE BREACH! -11% INTEGRITY", "#ff2a55", 1.3);
+        redrawStatusScreen();
+        if (state.tracePct <= 0) {
+          triggerTraceLockout();
+          break;
+        }
+      }
+    }
+  } else {
+    // Subtle pulse on 3D RE-JACK IN holo-button during Lockout + physical 3D hand touch
+    rejackBtnGroup.scale.setScalar(1 + 0.045 * Math.sin(time * 5.5));
+    rejackBtnGroup.getWorldPosition(tmpVecA);
+    for (const h of vr.hands) {
+      if (h.active && h.worldPos.distanceTo(tmpVecA) < 0.16) {
+        resetGame();
+        break;
+      }
+    }
+  }
+
+  /* 5. STEREO-SAFE 3D VISOR HUD REFRESH (~6 Hz to keep canvas uploads ultra-light) */
+  hudTick += dt;
+  if (hudTick >= 0.16) {
+    hudTick = 0;
+    redrawStatusScreen();
+
+    const activeViruses = virusPool.filter((v) => v.active).length;
+    const traceNum = Math.ceil(state.tracePct * 100);
+
+    if (state.gameOver) {
+      vr.setHUD({
+        left: `CREDITS ${state.score}`,
+        center: "⚠ TRACE LOCKOUT",
+        right: `BEST ${state.best}`,
+        sub: "Activate 3D '⚡ RE-JACK IN' holo-button ahead to hack again",
+        bar: 0,
+        barColor: "#ff2a55",
+        barLabel: "CONNECTION TERMINATED",
+        alert: true
+      });
+    } else {
+      const nextTask = !state.cipherComplete
+        ? `Cipher [${KEY_DEFS[state.cipherSeq[state.cipherStep]].code}] (${state.ciphersDone}/${state.cfg.ciphersNeeded})`
+        : "Ciphers ✓";
+      const conduitTask = !state.conduitsComplete
+        ? `Conduits ${state.conduitsDone}/${state.conduitsTotal}`
+        : "Conduits ✓";
+
+      vr.setHUD({
+        left: `LVL ${state.level} • ${state.cfg.name}`,
+        center: state.traceFrozenTimer > 0 ? `❄ FROZEN ${state.traceFrozenTimer.toFixed(1)}s` : `TRACE ${traceNum}%`,
+        right: `CREDITS ${state.score}`,
+        sub: `${nextTask} • ${conduitTask} • Black-ICE: ${activeViruses}`,
+        bar: state.tracePct,
+        barColor:
+          state.traceFrozenTimer > 0
+            ? "#00f0ff"
+            : state.tracePct > 0.45
+            ? "#38ef7d"
+            : state.tracePct > 0.22
+            ? "#ffd000"
+            : "#ff2a55",
+        barLabel: state.traceFrozenTimer > 0 ? "EMP TRACE FREEZE ACTIVE" : "SYSTEM INTEGRITY / TRACE TIMER",
+        alert: state.tracePct <= 0.22 || activeViruses >= 3
+      });
+    }
+  }
+});
+</script>
+</body>
+</html>

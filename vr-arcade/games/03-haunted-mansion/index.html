@@ -1,0 +1,2960 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Haunted Mansion VR – VR Arcade</title>
+</head>
+<body>
+<script type="module">
+import * as THREE from "../../lib/three.module.min.js";
+import { VREngine } from "../../engine/vr-engine.js";
+
+const vr = new VREngine({
+  id: "haunted-mansion",
+  title: "Haunted Mansion VR",
+  icon: "🏚️",
+  subtitle: "Sweep your 3D brass UV flashlight through 5 cursed Victorian rooms, search creaking drawers & chests for skeleton keys, solve tactile puzzles, and banish specters!",
+  accent: "#b388ff",
+  eyeHeight: 1.6,
+  fov: 76,
+  far: 180,
+  numHands: 2,
+  ambientPreset: "spooky",
+  instructions: [
+    ["🔦 Aim / Gaze", "Focus flashlight beam on specters (~1.2s) to banish them"],
+    ["👌 Pinch / Dwell", "Open drawers, chests & doors; tap or gaze 3D puzzles"],
+    ["✋ Open Palm / 1", "Unleash UV Flash Burst to stun & scorch nearby ghosts"],
+    ["🔄 Wrist / Q·E", "Crank the Crypt Wheel & turn head 360° with VR gyro"]
+  ]
+});
+
+const scene = vr.scene;
+scene.fog = new THREE.FogExp2(0x07050f, 0.056);
+scene.environment = vr.gfx.makeEnvMap(0x473678, 0x1a132c, 0x07050d);
+
+const sky = vr.gfx.skyDome(0x06091a, 0x15102a, 0x040308, 280, 135);
+scene.add(sky);
+
+// Full Moon visible through stained-glass windows & outside the final Attic Crypt Exit
+const moonGroup = new THREE.Group();
+moonGroup.position.set(-14, 24, -68);
+const moonDisc = new THREE.Mesh(
+  new THREE.SphereGeometry(4.2, 20, 16),
+  new THREE.MeshBasicMaterial({ color: 0xfff5dc, fog: false })
+);
+const moonHalo = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: vr.gfx.glowTexture("#b9c9ff"),
+    transparent: true,
+    opacity: 0.65,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false
+  })
+);
+moonHalo.scale.set(26, 26, 1);
+moonGroup.add(moonDisc, moonHalo);
+scene.add(moonGroup);
+
+// Compact 5-light mobile-friendly PBR lighting rig
+const hemiLight = new THREE.HemisphereLight(0x5c69aa, 0x281812, 0.56);
+scene.add(hemiLight);
+
+const stormLight = new THREE.DirectionalLight(0xb8d0ff, 0.42);
+stormLight.position.set(-12, 18, -10);
+scene.add(stormLight);
+
+const chandelierLightA = new THREE.PointLight(0xff9d42, 3.4, 9.5, 1.25);
+const chandelierLightB = new THREE.PointLight(0xff8430, 2.2, 8.5, 1.35);
+scene.add(chandelierLightA, chandelierLightB);
+
+const flashSpot = new THREE.SpotLight(0xfff0d4, 11.5, 15.5, 0.47, 0.68, 1.15);
+scene.add(flashSpot, flashSpot.target);
+
+// ---------------------------------------------------------------------------
+// Procedural Victorian & Arcane Textures (100% Canvas2D, Zero External URLs)
+// ---------------------------------------------------------------------------
+function makeWoodTex(cBase = "#3b2316", cGrain = "#24130b", planks = true) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d");
+  g.fillStyle = cBase;
+  g.fillRect(0, 0, 256, 256);
+
+  for (let i = 0; i < 120; i++) {
+    g.fillStyle = i % 2 === 0 ? cGrain : "rgba(255,205,155,0.045)";
+    const y = (i * 19) % 256;
+    g.fillRect(0, y, 256, 1 + (i % 3));
+  }
+  if (planks) {
+    g.strokeStyle = "rgba(10,5,2,0.65)";
+    g.lineWidth = 3;
+    for (let y = 0; y < 256; y += 64) {
+      g.beginPath();
+      g.moveTo(0, y);
+      g.lineTo(256, y);
+      g.stroke();
+      const jointX = ((y / 64) * 96 + 48) % 256;
+      g.beginPath();
+      g.moveTo(jointX, y);
+      g.lineTo(jointX, y + 64);
+      g.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+function makeWainscotTex(cBase = "#341d12", cTrim = "#52301f") {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d");
+  g.fillStyle = cBase;
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 60; i++) {
+    g.fillStyle = "rgba(0,0,0,0.12)";
+    g.fillRect((i * 23) % 256, 0, 2, 256);
+  }
+  g.strokeStyle = cTrim;
+  g.lineWidth = 8;
+  g.strokeRect(18, 22, 92, 212);
+  g.strokeRect(146, 22, 92, 212);
+  g.strokeStyle = "rgba(0,0,0,0.55)";
+  g.lineWidth = 3;
+  g.strokeRect(24, 28, 80, 200);
+  g.strokeRect(152, 28, 80, 200);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+function makeWallpaperTex(bg = "#2b1321", motif = "#4b2238") {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d");
+  g.fillStyle = bg;
+  g.fillRect(0, 0, 256, 256);
+
+  // Subtle vertical Victorian stripes
+  g.fillStyle = "rgba(255,255,255,0.025)";
+  for (let x = 0; x < 256; x += 32) {
+    g.fillRect(x, 0, 12, 256);
+  }
+  // Damask diamond flourishes
+  g.strokeStyle = motif;
+  g.lineWidth = 3;
+  for (let gy = 32; gy < 256; gy += 64) {
+    for (let gx = 32; gx < 256; gx += 64) {
+      const off = ((gy / 64) % 2) * 32;
+      const cx = (gx + off) % 256;
+      g.beginPath();
+      g.moveTo(cx, gy - 18);
+      g.lineTo(cx + 14, gy);
+      g.lineTo(cx, gy + 18);
+      g.lineTo(cx - 14, gy);
+      g.closePath();
+      g.stroke();
+      g.beginPath();
+      g.arc(cx, gy, 5, 0, Math.PI * 2);
+      g.stroke();
+    }
+  }
+  // Aged grime spots
+  g.fillStyle = "rgba(0,0,0,0.14)";
+  for (let i = 0; i < 85; i++) {
+    const x = (Math.sin(i * 73.1) * 0.5 + 0.5) * 256;
+    const y = (Math.cos(i * 41.7) * 0.5 + 0.5) * 256;
+    g.beginPath();
+    g.arc(x, y, 3 + (i % 7), 0, Math.PI * 2);
+    g.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+function makeMarbleCheckerTex() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d");
+  const cells = 4;
+  const s = 256 / cells;
+  for (let y = 0; y < cells; y++) {
+    for (let x = 0; x < cells; x++) {
+      g.fillStyle = (x + y) % 2 === 0 ? "#2c2836" : "#15131c";
+      g.fillRect(x * s, y * s, s, s);
+      g.strokeStyle = "rgba(255,255,255,0.06)";
+      g.lineWidth = 2;
+      g.strokeRect(x * s + 1, y * s + 1, s - 2, s - 2);
+    }
+  }
+  for (let i = 0; i < 45; i++) {
+    g.strokeStyle = "rgba(200,190,230,0.05)";
+    g.beginPath();
+    const x = (i * 47) % 256;
+    const y = (i * 83) % 256;
+    g.moveTo(x, y);
+    g.lineTo(x + 28, y + 14);
+    g.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+function makeCarpetTex(main = "#4e1120", gold = "#b0893e") {
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 256;
+  const g = c.getContext("2d");
+  g.fillStyle = main;
+  g.fillRect(0, 0, 128, 256);
+  g.strokeStyle = gold;
+  g.lineWidth = 6;
+  g.strokeRect(10, 0, 108, 256);
+  g.lineWidth = 2;
+  g.strokeRect(18, 0, 92, 256);
+  for (let y = 32; y < 256; y += 64) {
+    g.beginPath();
+    g.moveTo(64, y - 18);
+    g.lineTo(82, y);
+    g.lineTo(64, y + 18);
+    g.lineTo(46, y);
+    g.closePath();
+    g.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+function makeStainedGlassTex(paletteIdx = 0) {
+  const palettes = [
+    ["#2a4bb8", "#7d2ae8", "#c82858", "#d89628"],
+    ["#1e6b7b", "#4f2ca6", "#a8244d", "#74b84b"],
+    ["#392988", "#8f246b", "#d97828", "#3aa6c9"]
+  ];
+  const pal = palettes[paletteIdx % palettes.length];
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 512;
+  const g = c.getContext("2d");
+  g.fillStyle = "#0b0c16";
+  g.fillRect(0, 0, 256, 512);
+
+  // Colored glass lancet mosaic panes
+  const cols = 4, rows = 8;
+  const cw = 256 / cols, ch = 360 / rows;
+  for (let r = 0; r < rows; r++) {
+    for (let col = 0; col < cols; col++) {
+      g.fillStyle = pal[(r + col * 2) % pal.length];
+      g.fillRect(col * cw + 5, 140 + r * ch + 5, cw - 10, ch - 10);
+      const grd = g.createRadialGradient(
+        col * cw + cw * 0.5, 140 + r * ch + ch * 0.5, 2,
+        col * cw + cw * 0.5, 140 + r * ch + ch * 0.5, cw * 0.65
+      );
+      grd.addColorStop(0, "rgba(255,255,255,0.35)");
+      grd.addColorStop(1, "rgba(0,0,0,0.35)");
+      g.fillStyle = grd;
+      g.fillRect(col * cw + 5, 140 + r * ch + 5, cw - 10, ch - 10);
+    }
+  }
+
+  // Upper Gothic Rose Window Medallion
+  const rcx = 128, rcy = 76;
+  for (let s = 0; s < 12; s++) {
+    const a0 = (s / 12) * Math.PI * 2;
+    const a1 = ((s + 1) / 12) * Math.PI * 2;
+    g.beginPath();
+    g.moveTo(rcx, rcy);
+    g.arc(rcx, rcy, 58, a0, a1);
+    g.closePath();
+    g.fillStyle = pal[s % pal.length];
+    g.fill();
+    g.lineWidth = 4;
+    g.strokeStyle = "#11131d";
+    g.stroke();
+  }
+  g.beginPath();
+  g.arc(rcx, rcy, 20, 0, Math.PI * 2);
+  g.fillStyle = "#ffe08a";
+  g.fill();
+  g.lineWidth = 5;
+  g.strokeStyle = "#11131d";
+  g.stroke();
+
+  // Heavy lead outer frame
+  g.strokeStyle = "#0e1018";
+  g.lineWidth = 12;
+  g.strokeRect(6, 6, 244, 500);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const RUNE_DEFS = [
+  { name: "MOON", color: "#4df3ff", bg: "#0c2430" },
+  { name: "EYE", color: "#ffcc44", bg: "#2b2009" },
+  { name: "SIGIL", color: "#d484ff", bg: "#231033" },
+  { name: "CROWN", color: "#4cff9a", bg: "#0c2b1c" }
+];
+
+function drawRuneGlyph(g, idx, cx, cy, r, color) {
+  g.save();
+  g.strokeStyle = color;
+  g.fillStyle = color;
+  g.shadowColor = color;
+  g.shadowBlur = 16;
+  g.lineWidth = Math.max(3, r * 0.13);
+  g.lineCap = "round";
+  g.lineJoin = "round";
+
+  if (idx === 0) {
+    // Crescent Moon
+    g.beginPath();
+    g.arc(cx - r * 0.08, cy, r * 0.68, -Math.PI * 0.72, Math.PI * 0.72, false);
+    g.arc(cx + r * 0.28, cy, r * 0.56, Math.PI * 0.62, -Math.PI * 0.62, true);
+    g.closePath();
+    g.stroke();
+    g.globalAlpha = 0.35;
+    g.fill();
+  } else if (idx === 1) {
+    // All-Seeing Eye
+    g.beginPath();
+    g.moveTo(cx - r * 0.78, cy);
+    g.quadraticCurveTo(cx, cy - r * 0.66, cx + r * 0.78, cy);
+    g.quadraticCurveTo(cx, cy + r * 0.66, cx - r * 0.78, cy);
+    g.closePath();
+    g.stroke();
+    g.beginPath();
+    g.arc(cx, cy, r * 0.27, 0, Math.PI * 2);
+    g.fill();
+  } else if (idx === 2) {
+    // Eldritch Diamond Sigil
+    g.beginPath();
+    g.moveTo(cx, cy - r * 0.78);
+    g.lineTo(cx + r * 0.62, cy);
+    g.lineTo(cx, cy + r * 0.78);
+    g.lineTo(cx - r * 0.62, cy);
+    g.closePath();
+    g.stroke();
+    g.beginPath();
+    g.moveTo(cx - r * 0.42, cy);
+    g.lineTo(cx + r * 0.42, cy);
+    g.moveTo(cx, cy - r * 0.42);
+    g.lineTo(cx, cy + r * 0.42);
+    g.stroke();
+  } else {
+    // Alchemical Triangle + Star Dot
+    g.beginPath();
+    g.moveTo(cx, cy - r * 0.75);
+    g.lineTo(cx + r * 0.72, cy + r * 0.58);
+    g.lineTo(cx - r * 0.72, cy + r * 0.58);
+    g.closePath();
+    g.stroke();
+    g.beginPath();
+    g.arc(cx, cy + r * 0.14, r * 0.18, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.restore();
+}
+
+const runeTexCache = new Map();
+function getRuneTex(idx) {
+  if (runeTexCache.has(idx)) return runeTexCache.get(idx);
+  const def = RUNE_DEFS[idx % 4];
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d");
+  g.fillStyle = def.bg;
+  g.fillRect(0, 0, 256, 256);
+
+  g.strokeStyle = "#8a6d3b";
+  g.lineWidth = 12;
+  g.strokeRect(10, 10, 236, 236);
+
+  g.strokeStyle = def.color;
+  g.lineWidth = 4;
+  g.beginPath();
+  g.arc(128, 118, 86, 0, Math.PI * 2);
+  g.stroke();
+
+  drawRuneGlyph(g, idx % 4, 128, 118, 66, def.color);
+
+  g.font = "900 24px 'Segoe UI', sans-serif";
+  g.fillStyle = def.color;
+  g.textAlign = "center";
+  g.fillText(def.name, 128, 232);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  runeTexCache.set(idx, tex);
+  return tex;
+}
+
+function makePortraitTex(seed = 0, calm = false) {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 320;
+  const g = c.getContext("2d");
+
+  const bgs = ["#1a0f1d", "#111926", "#1d1410"];
+  g.fillStyle = bgs[seed % bgs.length];
+  g.fillRect(0, 0, 256, 320);
+
+  const grd = g.createRadialGradient(128, 132, 16, 128, 140, 150);
+  grd.addColorStop(0, calm ? "rgba(255,214,120,0.28)" : "rgba(220,40,70,0.28)");
+  grd.addColorStop(1, "rgba(0,0,0,0.78)");
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 256, 320);
+
+  // Victorian coat silhouette
+  g.fillStyle = "#0b0910";
+  g.beginPath();
+  g.moveTo(36, 320);
+  g.quadraticCurveTo(52, 200, 128, 196);
+  g.quadraticCurveTo(204, 200, 220, 320);
+  g.closePath();
+  g.fill();
+
+  // High collar & cravat
+  g.fillStyle = "#d8d0c5";
+  g.beginPath();
+  g.moveTo(108, 198);
+  g.lineTo(128, 244);
+  g.lineTo(148, 198);
+  g.closePath();
+  g.fill();
+
+  // Pale gothic face
+  g.fillStyle = "#bfb6c8";
+  g.beginPath();
+  g.ellipse(128, 134, 42, 54, 0, 0, Math.PI * 2);
+  g.fill();
+
+  // Hair / Victorian hat silhouette
+  g.fillStyle = "#16121c";
+  g.beginPath();
+  g.arc(128, 114, 46, Math.PI * 0.95, Math.PI * 2.05);
+  g.fill();
+
+  // Glowing eyes (crimson when cursed/tilted, calm gold when straightened)
+  const eyeCol = calm ? "#ffd86b" : "#ff2e4c";
+  g.fillStyle = eyeCol;
+  g.shadowColor = eyeCol;
+  g.shadowBlur = 16;
+  g.beginPath();
+  g.arc(112, 128, 6.5, 0, Math.PI * 2);
+  g.arc(144, 128, 6.5, 0, Math.PI * 2);
+  g.fill();
+  g.shadowBlur = 0;
+
+  // Inner gold mat
+  g.strokeStyle = calm ? "#d4af37" : "#7a3b48";
+  g.lineWidth = 10;
+  g.strokeRect(10, 10, 236, 300);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeCluePortraitTex(runes) {
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 288;
+  const g = c.getContext("2d");
+  g.fillStyle = "#140e1f";
+  g.fillRect(0, 0, 512, 288);
+
+  g.strokeStyle = "#c9a24b";
+  g.lineWidth = 12;
+  g.strokeRect(10, 10, 492, 268);
+  g.strokeStyle = "rgba(179,136,255,0.45)";
+  g.lineWidth = 3;
+  g.strokeRect(22, 22, 468, 244);
+
+  g.font = "900 28px 'Segoe UI', sans-serif";
+  g.fillStyle = "#f2d68a";
+  g.textAlign = "center";
+  g.fillText("GRIMOIRE SEAL • MATCH BELOW", 256, 56);
+
+  for (let i = 0; i < 3; i++) {
+    const rIdx = runes[i];
+    const def = RUNE_DEFS[rIdx];
+    const cx = 106 + i * 150;
+    const cy = 156;
+    g.fillStyle = def.bg;
+    g.beginPath();
+    g.arc(cx, cy, 56, 0, Math.PI * 2);
+    g.fill();
+    g.lineWidth = 4;
+    g.strokeStyle = def.color;
+    g.stroke();
+    drawRuneGlyph(g, rIdx, cx, cy, 42, def.color);
+
+    g.font = "800 20px 'Segoe UI', sans-serif";
+    g.fillStyle = def.color;
+    g.fillText(def.name, cx, 238);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makePlaqueTex(mainText, subText = "", accent = "#ffd97d", w = 256, h = 128) {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const g = c.getContext("2d");
+  g.fillStyle = "#16111f";
+  g.fillRect(0, 0, w, h);
+  g.strokeStyle = accent;
+  g.lineWidth = 8;
+  g.strokeRect(6, 6, w - 12, h - 12);
+
+  g.fillStyle = accent;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  if (subText) {
+    g.font = `900 ${Math.round(h * 0.36)}px 'Segoe UI', serif`;
+    g.fillText(mainText, w / 2, h * 0.38);
+    g.font = `700 ${Math.round(h * 0.18)}px 'Segoe UI', sans-serif`;
+    g.fillStyle = "#dfd4f5";
+    g.fillText(subText, w / 2, h * 0.74);
+  } else {
+    g.font = `900 ${Math.round(h * 0.52)}px 'Segoe UI', serif`;
+    g.fillText(mainText, w / 2, h * 0.52);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// ---------------------------------------------------------------------------
+// Shared Materials & Invisible Hitbox Helper
+// ---------------------------------------------------------------------------
+const woodFloorTex = makeWoodTex("#361f13", "#1f1008", true);
+woodFloorTex.repeat.set(3, 3);
+
+const marbleTex = makeMarbleCheckerTex();
+marbleTex.repeat.set(3, 3);
+
+const wainscotTex = makeWainscotTex("#321c12", "#52301e");
+wainscotTex.repeat.set(3, 1);
+
+const carpetTex = makeCarpetTex("#521122", "#c89d46");
+carpetTex.repeat.set(1, 3);
+
+const darkWoodMat = new THREE.MeshStandardMaterial({
+  map: makeWoodTex("#3b2214", "#211109", false),
+  roughness: 0.42,
+  metalness: 0.1
+});
+const mahoganyMat = new THREE.MeshStandardMaterial({
+  color: 0x4a2618,
+  roughness: 0.36,
+  metalness: 0.12
+});
+const brassMat = new THREE.MeshStandardMaterial({
+  color: 0xd9ad4b,
+  roughness: 0.24,
+  metalness: 0.86
+});
+const darkIronMat = new THREE.MeshStandardMaterial({
+  color: 0x23252e,
+  roughness: 0.42,
+  metalness: 0.78
+});
+const stoneMat = new THREE.MeshStandardMaterial({
+  map: vr.gfx.noiseTexture("#363342", "#22202b", 450),
+  roughness: 0.78,
+  metalness: 0.08
+});
+const velvetMat = new THREE.MeshStandardMaterial({
+  color: 0x611329,
+  roughness: 0.75,
+  metalness: 0.05
+});
+const candleWaxMat = new THREE.MeshStandardMaterial({
+  color: 0xf0e4c8,
+  roughness: 0.6,
+  metalness: 0.0
+});
+const hitBoxMat = new THREE.MeshBasicMaterial({
+  transparent: true,
+  opacity: 0.0,
+  depthWrite: false
+});
+
+function addHitBox(parent, w, h, d, x = 0, y = 0, z = 0) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), hitBoxMat);
+  m.position.set(x, y, z);
+  parent.add(m);
+  return m;
+}
+
+// ---------------------------------------------------------------------------
+// Reusable 3D Prop Builders (Skeleton Key, Chandelier, Candle, Door, Chest)
+// ---------------------------------------------------------------------------
+function createSkeletonKeyMesh(scale = 1.0) {
+  const g = new THREE.Group();
+  const keyGoldMat = new THREE.MeshStandardMaterial({
+    color: 0xffd75e,
+    emissive: 0x996600,
+    emissiveIntensity: 0.75,
+    roughness: 0.18,
+    metalness: 0.92
+  });
+  const bow = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.02, 10, 20), keyGoldMat);
+  bow.position.y = 0.16;
+  const gem = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.038, 0),
+    new THREE.MeshBasicMaterial({ color: 0x7cf6ff })
+  );
+  gem.position.y = 0.16;
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.26, 10), keyGoldMat);
+  shaft.position.y = -0.02;
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.025, 12), keyGoldMat);
+  collar.position.y = 0.06;
+  const bit1 = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.026, 0.018), keyGoldMat);
+  bit1.position.set(0.032, -0.1, 0);
+  const bit2 = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.024, 0.018), keyGoldMat);
+  bit2.position.set(0.025, -0.138, 0);
+
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture("#ffd54f"),
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  halo.scale.set(0.55, 0.55, 1);
+
+  g.add(bow, gem, shaft, collar, bit1, bit2, halo);
+  g.scale.setScalar(scale);
+  return g;
+}
+
+function createChandelier() {
+  const g = new THREE.Group();
+  const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.65, 8), darkIronMat);
+  chain.position.y = 0.32;
+  const hub = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), brassMat);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.026, 8, 24), darkIronMat);
+  ring.rotation.x = Math.PI / 2;
+  g.add(chain, hub, ring);
+
+  const flames = [];
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const cx = Math.cos(a) * 0.52;
+    const cz = Math.sin(a) * 0.52;
+    const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.02, 0.02), brassMat);
+    spoke.position.set(cx * 0.5, 0, cz * 0.5);
+    spoke.rotation.y = -a;
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.03, 0.03, 10), brassMat);
+    cup.position.set(cx, 0.02, cz);
+    const wax = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.026, 0.14, 8), candleWaxMat);
+    wax.position.set(cx, 0.09, cz);
+    const flame = new THREE.Mesh(
+      new THREE.ConeGeometry(0.024, 0.075, 8),
+      new THREE.MeshBasicMaterial({ color: 0xffcb6b })
+    );
+    flame.position.set(cx, 0.19, cz);
+    flames.push(flame);
+    g.add(spoke, cup, wax, flame);
+  }
+
+  const bigGlow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture("#ff9638"),
+      transparent: true,
+      opacity: 0.52,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  bigGlow.scale.set(2.2, 1.5, 1);
+  g.add(bigGlow);
+  g.userData.flames = flames;
+  g.userData.glow = bigGlow;
+  return g;
+}
+
+function createStainedWindow(paletteIdx = 0) {
+  const g = new THREE.Group();
+  const tex = makeStainedGlassTex(paletteIdx);
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(1.28, 2.35, 0.12), darkWoodMat);
+  const glassMat = new THREE.MeshStandardMaterial({
+    map: tex,
+    emissiveMap: tex,
+    emissive: new THREE.Color(0xffffff),
+    emissiveIntensity: 0.62,
+    roughness: 0.2,
+    metalness: 0.1
+  });
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 2.18), glassMat);
+  glass.position.z = 0.065;
+  g.add(frame, glass);
+  g.userData.glassMat = glassMat;
+  return g;
+}
+
+// ---------------------------------------------------------------------------
+// 3D Brass Volumetric Flashlight + UV Shockwave + Belt Key Indicator
+// ---------------------------------------------------------------------------
+const flashlightGroup = new THREE.Group();
+{
+  // Sleek brass + dark leather torch oriented along +Z (matches Object3D.lookAt +Z!)
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.025, 0.24, 14), darkIronMat);
+  body.rotation.x = Math.PI / 2;
+  body.position.z = -0.02;
+
+  const band1 = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.031, 0.025, 14), brassMat);
+  band1.rotation.x = Math.PI / 2;
+  band1.position.z = -0.09;
+
+  const head = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.031, 0.08, 16), brassMat);
+  head.rotation.x = Math.PI / 2;
+  head.position.z = 0.12;
+
+  const lensMat = new THREE.MeshBasicMaterial({ color: 0xfff8e0 });
+  const lens = new THREE.Mesh(new THREE.CircleGeometry(0.046, 16), lensMat);
+  lens.position.z = 0.162;
+
+  // Volumetric-feel light cone with vertex color fade to black (zero hard edge in AdditiveBlending!)
+  const coneLen = 5.6;
+  const coneGeo = new THREE.CylinderGeometry(1.28, 0.044, coneLen, 22, 1, true);
+  coneGeo.rotateX(Math.PI / 2);
+  coneGeo.translate(0, 0, 0.16 + coneLen * 0.5);
+  const posAttr = coneGeo.attributes.position;
+  const cols = new Float32Array(posAttr.count * 3);
+  for (let i = 0; i < posAttr.count; i++) {
+    const z = posAttr.getZ(i);
+    const t = THREE.MathUtils.clamp((z - 0.16) / coneLen, 0, 1);
+    const fade = Math.pow(1 - t, 1.85);
+    cols[i * 3] = 0.95 * fade;
+    cols[i * 3 + 1] = 0.92 * fade;
+    cols[i * 3 + 2] = 1.0 * fade;
+  }
+  coneGeo.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+  const coneMat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.13,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const coneMesh = new THREE.Mesh(coneGeo, coneMat);
+
+  flashlightGroup.add(body, band1, head, lens, coneMesh);
+  flashlightGroup.userData = { lensMat, coneMat };
+}
+scene.add(flashlightGroup);
+
+// UV Flash Burst traveling shockwave ring
+const uvPulseMesh = new THREE.Mesh(
+  new THREE.RingGeometry(0.08, 0.16, 24),
+  new THREE.MeshBasicMaterial({
+    color: 0x7cf6ff,
+    transparent: true,
+    opacity: 0.0,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+uvPulseMesh.visible = false;
+scene.add(uvPulseMesh);
+
+// Floating Key Indicator on Player's Visor/Belt so collected key is always visible in 3D stereo
+const beltKeyHolder = new THREE.Group();
+beltKeyHolder.position.set(-0.27, -0.22, -0.64);
+const beltKeyMesh = createSkeletonKeyMesh(0.46);
+beltKeyHolder.add(beltKeyMesh);
+beltKeyHolder.visible = false;
+vr.camera.add(beltKeyHolder);
+
+// ---------------------------------------------------------------------------
+// 5 Interconnected Gothic Victorian Rooms + Moonlit Escape Balcony
+// ---------------------------------------------------------------------------
+const ROOM_LEN = 6.8;
+const ROOM_W = 6.4;
+const ROOM_H = 4.3;
+
+const ROOM_CONFIGS = [
+  { name: "GRAND FOYER", wallBg: "#2e121e", wallMotif: "#522136", stain: 0 },
+  { name: "PORTRAIT CORRIDOR", wallBg: "#221330", wallMotif: "#41245c", stain: 1 },
+  { name: "CANDLELIT LIBRARY", wallBg: "#11261e", wallMotif: "#214a3b", stain: 2 },
+  { name: "CURSED DINING HALL", wallBg: "#151a30", wallMotif: "#29345c", stain: 0 },
+  { name: "ATTIC CRYPT EXIT", wallBg: "#1f1d28", wallMotif: "#383447", stain: 1 }
+];
+
+const rooms = [];
+const stainedWindows = [];
+const allChandeliers = [];
+
+function buildBaseRoomShell(idx) {
+  const cfg = ROOM_CONFIGS[idx];
+  const cz = -idx * ROOM_LEN;
+  const group = new THREE.Group();
+  scene.add(group);
+
+  // Floor
+  const floorMat = new THREE.MeshStandardMaterial({
+    map: idx === 0 ? marbleTex : idx === 4 ? stoneMat.map : woodFloorTex,
+    roughness: idx === 0 ? 0.34 : 0.48,
+    metalness: 0.08
+  });
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_W, ROOM_LEN), floorMat);
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(0, 0, cz);
+  group.add(floor);
+
+  // Velvet carpet runner in Corridor, Library & Dining Hall
+  if (idx >= 1 && idx <= 3) {
+    const runner = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.75, ROOM_LEN - 0.5),
+      new THREE.MeshStandardMaterial({ map: carpetTex, roughness: 0.82 })
+    );
+    runner.rotation.x = -Math.PI / 2;
+    runner.position.set(0, 0.008, cz);
+    group.add(runner);
+  }
+
+  // Coffered Victorian Ceiling
+  const ceil = new THREE.Mesh(
+    new THREE.PlaneGeometry(ROOM_W, ROOM_LEN),
+    new THREE.MeshStandardMaterial({ color: 0x17111c, roughness: 0.85 })
+  );
+  ceil.rotation.x = Math.PI / 2;
+  ceil.position.set(0, ROOM_H, cz);
+  group.add(ceil);
+
+  for (let b = -1; b <= 1; b++) {
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(ROOM_W, 0.18, 0.24), darkWoodMat);
+    beam.position.set(0, ROOM_H - 0.09, cz + b * 2.2);
+    group.add(beam);
+  }
+
+  // Wallpaper + Wainscoting materials
+  const wallTex = makeWallpaperTex(cfg.wallBg, cfg.wallMotif);
+  wallTex.repeat.set(3, 1.5);
+  const wallMat = new THREE.MeshStandardMaterial({
+    map: idx === 4 ? stoneMat.map : wallTex,
+    roughness: 0.72,
+    metalness: 0.05
+  });
+  const wainMat = new THREE.MeshStandardMaterial({
+    map: wainscotTex,
+    roughness: 0.44,
+    metalness: 0.08
+  });
+
+  // Left & Right side walls (upper wallpaper + lower wood wainscoting)
+  for (const side of [-1, 1]) {
+    const wx = side * (ROOM_W * 0.5);
+    const upper = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_LEN, ROOM_H - 1.25), wallMat);
+    upper.position.set(wx, 1.25 + (ROOM_H - 1.25) * 0.5, cz);
+    upper.rotation.y = -side * (Math.PI / 2);
+
+    const lower = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_LEN, 1.25), wainMat);
+    lower.position.set(wx - side * 0.01, 0.625, cz);
+    lower.rotation.y = -side * (Math.PI / 2);
+
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, ROOM_LEN), mahoganyMat);
+    rail.position.set(wx - side * 0.03, 1.26, cz);
+
+    group.add(upper, lower, rail);
+  }
+
+  // Grand Foyer back double-door entrance wall behind player at z = +3.4
+  if (idx === 0) {
+    const backZ = cz + ROOM_LEN * 0.5;
+    const backWall = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_W, ROOM_H), wallMat);
+    backWall.position.set(0, ROOM_H * 0.5, backZ);
+    backWall.rotation.y = Math.PI;
+    const sealedDoor = new THREE.Mesh(new THREE.BoxGeometry(2.1, 2.8, 0.12), darkWoodMat);
+    sealedDoor.position.set(0, 1.4, backZ - 0.06);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.14, 0.16), darkIronMat);
+    bar.position.set(0, 1.45, backZ - 0.14);
+    group.add(backWall, sealedDoor, bar);
+  }
+
+  // Tall Stained-Glass Storm Window(s)
+  const winLeft = createStainedWindow(cfg.stain);
+  winLeft.position.set(-ROOM_W * 0.5 + 0.06, 2.35, cz + 0.55);
+  winLeft.rotation.y = Math.PI / 2;
+  group.add(winLeft);
+  stainedWindows.push(winLeft);
+
+  if (idx !== 2) {
+    const winRight = createStainedWindow(cfg.stain + 1);
+    winRight.position.set(ROOM_W * 0.5 - 0.06, 2.35, cz + 0.55);
+    winRight.rotation.y = -Math.PI / 2;
+    group.add(winRight);
+    stainedWindows.push(winRight);
+  }
+
+  // Chandelier
+  const chand = createChandelier();
+  chand.position.set(0, ROOM_H - 0.65, cz - 0.45);
+  group.add(chand);
+  allChandeliers.push(chand);
+
+  // Front Dividing Wall with Ornate Doorway Opening at zExit = cz - 3.4
+  const zExit = cz - ROOM_LEN * 0.5;
+  const doorW = 1.6;
+  const doorH = 2.66;
+  const sideW = (ROOM_W - doorW) * 0.5;
+
+  for (const s of [-1, 1]) {
+    const seg = new THREE.Mesh(new THREE.BoxGeometry(sideW, ROOM_H, 0.18), wallMat);
+    seg.position.set(s * (doorW * 0.5 + sideW * 0.5), ROOM_H * 0.5, zExit);
+    const wSeg = new THREE.Mesh(new THREE.BoxGeometry(sideW + 0.01, 1.25, 0.21), wainMat);
+    wSeg.position.set(s * (doorW * 0.5 + sideW * 0.5), 0.625, zExit);
+    group.add(seg, wSeg);
+  }
+  const lintelH = ROOM_H - doorH;
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.04, lintelH, 0.18), wallMat);
+  lintel.position.set(0, doorH + lintelH * 0.5, zExit);
+  group.add(lintel);
+
+  // Doorframe pillars & header
+  for (const s of [-1, 1]) {
+    const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.16, doorH + 0.12, 0.28), darkWoodMat);
+    jamb.position.set(s * (doorW * 0.5 + 0.05), doorH * 0.5, zExit);
+    group.add(jamb);
+  }
+  const header = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.36, 0.2, 0.32), darkWoodMat);
+  header.position.set(0, doorH + 0.08, zExit);
+  group.add(header);
+
+  // Room Name Plaque & Dual Lock Status Gems above Door
+  const plaque = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.42, 0.36),
+    new THREE.MeshBasicMaterial({
+      map: makePlaqueTex(`ROOM ${idx + 1}: ${cfg.name}`, idx === 4 ? "FINAL EXIT GATE" : "FIND KEY & BREAK SEAL", "#e6c36a", 512, 130)
+    })
+  );
+  plaque.position.set(0, doorH + 0.62, zExit + 0.11);
+  group.add(plaque);
+
+  const keyGemMat = new THREE.MeshBasicMaterial({ color: 0x661a24 });
+  const sealGemMat = new THREE.MeshBasicMaterial({ color: 0x4b1a66 });
+  const keyGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), keyGemMat);
+  keyGem.position.set(-0.42, doorH + 0.27, zExit + 0.16);
+  const sealGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), sealGemMat);
+  sealGem.position.set(0.42, doorH + 0.27, zExit + 0.16);
+  group.add(keyGem, sealGem);
+
+  // Heavy 3D Pivoting Ornate Wooden Door
+  const doorPivot = new THREE.Group();
+  doorPivot.position.set(-doorW * 0.5 + 0.02, 0, zExit);
+
+  const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.04, doorH - 0.04, 0.1), mahoganyMat);
+  doorLeaf.position.set((doorW - 0.04) * 0.5, (doorH - 0.04) * 0.5, 0);
+  doorPivot.add(doorLeaf);
+
+  // Gothic recessed panels & brass handle/knocker
+  for (const py of [0.72, 1.88]) {
+    for (const px of [0.42, 1.12]) {
+      const pnl = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.78, 0.125), darkWoodMat);
+      pnl.position.set(px, py, 0);
+      doorPivot.add(pnl);
+    }
+  }
+  const lockPlate = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.28, 0.14), brassMat);
+  lockPlate.position.set(doorW - 0.2, 1.18, 0);
+  const handleRing = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.016, 8, 16), brassMat);
+  handleRing.position.set(doorW - 0.2, 1.16, 0.085);
+  doorPivot.add(lockPlate, handleRing);
+  addHitBox(doorPivot, doorW + 0.15, doorH, 0.36, doorW * 0.5, doorH * 0.5, 0);
+
+  group.add(doorPivot);
+
+  return {
+    index: idx,
+    name: cfg.name,
+    cz,
+    zExit,
+    group,
+    chandelierPos: new THREE.Vector3(0, ROOM_H - 0.8, cz - 0.45),
+    doorPivot,
+    doorAngle: 0,
+    doorTargetAngle: 0,
+    doorRattle: 0,
+    keyGem,
+    sealGem,
+    keyGemMat,
+    sealGemMat,
+    containers: [],
+    keyContainerIdx: 0,
+    spawnedKey: null,
+    keyRevealed: false,
+    hasKey: false,
+    puzzleSolved: false,
+    doorOpened: false,
+    puzzleHint: "",
+    puzzleInteractives: [],
+    resetPuzzle: null,
+    updatePuzzle: null
+  };
+}
+
+// Helper Builders for Interactive Searchable Containers (Drawers, Chests, Boxes)
+function makeDrawerUnit(room, pos, rotY) {
+  const cab = new THREE.Group();
+  cab.position.copy(pos);
+  cab.rotation.y = rotY;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.96, 0.56), darkWoodMat);
+  body.position.y = 0.48;
+  const top = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.07, 0.62), mahoganyMat);
+  top.position.y = 0.98;
+  cab.add(body, top);
+  room.group.add(cab);
+
+  const drawers = [];
+  for (let i = 0; i < 2; i++) {
+    const dy = i === 0 ? 0.72 : 0.34;
+    const dGroup = new THREE.Group();
+    dGroup.position.set(0, dy, 0.25);
+    const face = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.28, 0.08), mahoganyMat);
+    const tray = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.2, 0.42), darkWoodMat);
+    tray.position.set(0, -0.02, -0.2);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 8), brassMat);
+    knob.position.set(0, 0, 0.06);
+    dGroup.add(face, tray, knob);
+    addHitBox(dGroup, 1.0, 0.36, 0.38, 0, 0, 0.06);
+    cab.add(dGroup);
+
+    const entry = {
+      label: i === 0 ? "Upper Wooden Drawer" : "Lower Wooden Drawer",
+      obj: dGroup,
+      opened: false,
+      anim: 0,
+      applyAnim(t) {
+        dGroup.position.z = 0.25 + t * 0.38;
+      },
+      getKeySpawnWorld() {
+        const p = new THREE.Vector3(0, 0.26, 0.22);
+        return dGroup.localToWorld(p);
+      }
+    };
+    room.containers.push(entry);
+    drawers.push(entry);
+  }
+  return drawers;
+}
+
+function makeChestContainer(room, pos, rotY, label = "Ironbound Chest") {
+  const base = new THREE.Group();
+  base.position.copy(pos);
+  base.rotation.y = rotY;
+
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.44, 0.56), darkWoodMat);
+  box.position.y = 0.22;
+  const strapL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.45, 0.58), brassMat);
+  strapL.position.set(-0.3, 0.22, 0);
+  const strapR = strapL.clone();
+  strapR.position.x = 0.3;
+  const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.14, 0.05), brassMat);
+  clasp.position.set(0, 0.38, 0.29);
+  base.add(box, strapL, strapR, clasp);
+
+  const lidPivot = new THREE.Group();
+  lidPivot.position.set(0, 0.44, -0.28);
+  const lid = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.16, 0.58), mahoganyMat);
+  lid.position.set(0, 0.08, 0.28);
+  const arch = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.92, 12, 1, false, 0, Math.PI), darkWoodMat);
+  arch.rotation.z = Math.PI / 2;
+  arch.rotation.y = Math.PI / 2;
+  arch.scale.set(1, 0.45, 1);
+  arch.position.set(0, 0.12, 0.28);
+  lidPivot.add(lid, arch);
+  addHitBox(base, 1.08, 0.85, 0.76, 0, 0.42, 0);
+  base.add(lidPivot);
+  room.group.add(base);
+
+  const entry = {
+    label,
+    obj: base,
+    opened: false,
+    anim: 0,
+    applyAnim(t) {
+      lidPivot.rotation.x = -t * 1.18;
+    },
+    getKeySpawnWorld() {
+      return base.localToWorld(new THREE.Vector3(0, 0.78, 0.08));
+    }
+  };
+  room.containers.push(entry);
+  return entry;
+}
+
+// Build All 5 Rooms & Their Bespoke Tactile Puzzles
+function buildAllRooms() {
+  // -------------------------------------------------------------------------
+  // ROOM 0: GRAND FOYER (Grandfather Clock Midnight XII Puzzle)
+  // -------------------------------------------------------------------------
+  const r0 = buildBaseRoomShell(0);
+  makeDrawerUnit(r0, new THREE.Vector3(-2.45, 0, r0.cz - 1.05), Math.PI * 0.38);
+  makeChestContainer(r0, new THREE.Vector3(-2.15, 0, r0.cz - 2.35), Math.PI * 0.22, "Velvet Foyer Trunk");
+
+  // Grandfather Clock on right side
+  const clockGroup = new THREE.Group();
+  clockGroup.position.set(2.35, 0, r0.cz - 1.15);
+  clockGroup.rotation.y = -Math.PI * 0.36;
+
+  const clockBase = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.55, 0.48), darkWoodMat);
+  clockBase.position.y = 0.275;
+  const clockWaist = new THREE.Mesh(new THREE.BoxGeometry(0.58, 1.18, 0.4), mahoganyMat);
+  clockWaist.position.y = 1.14;
+  const clockWindow = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.34, 0.86),
+    new THREE.MeshBasicMaterial({ color: 0x120d18 })
+  );
+  clockWindow.position.set(0, 1.14, 0.205);
+
+  const pendulumPivot = new THREE.Group();
+  pendulumPivot.position.set(0, 1.52, 0.22);
+  const pRod = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.62, 8), brassMat);
+  pRod.position.y = -0.31;
+  const pBob = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.03, 16), brassMat);
+  pBob.rotation.x = Math.PI / 2;
+  pBob.position.y = -0.62;
+  pendulumPivot.add(pRod, pBob);
+
+  const clockHood = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.74, 0.48), darkWoodMat);
+  clockHood.position.y = 2.08;
+  const dialFace = new THREE.Mesh(
+    new THREE.CircleGeometry(0.27, 24),
+    new THREE.MeshBasicMaterial({ color: 0xf5ebd2 })
+  );
+  dialFace.position.set(0, 2.08, 0.246);
+  const dialRim = new THREE.Mesh(new THREE.TorusGeometry(0.275, 0.025, 8, 24), brassMat);
+  dialRim.position.set(0, 2.08, 0.25);
+
+  // 12 Hour ticks + Golden XII marker at top
+  for (let t = 0; t < 12; t++) {
+    const ang = (t / 12) * Math.PI * 2;
+    const tick = new THREE.Mesh(
+      new THREE.BoxGeometry(t === 0 ? 0.035 : 0.016, t === 0 ? 0.065 : 0.04, 0.01),
+      new THREE.MeshBasicMaterial({ color: t === 0 ? 0xd9381e : 0x1a1412 })
+    );
+    tick.position.set(Math.sin(ang) * 0.21, 2.08 + Math.cos(ang) * 0.21, 0.252);
+    tick.rotation.z = -ang;
+    clockGroup.add(tick);
+  }
+
+  const hourHandPivot = new THREE.Group();
+  hourHandPivot.position.set(0, 2.08, 0.258);
+  const hourHandMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.028, 0.16, 0.014),
+    new THREE.MeshBasicMaterial({ color: 0x1b1218 })
+  );
+  hourHandMesh.position.y = 0.065;
+  hourHandPivot.add(hourHandMesh);
+
+  const minHandMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.018, 0.22, 0.012),
+    new THREE.MeshBasicMaterial({ color: 0x3b2a1e })
+  );
+  minHandMesh.position.set(0, 2.17, 0.255);
+
+  const clockCrest = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.72, 0.26),
+    new THREE.MeshBasicMaterial({ map: makePlaqueTex("CHIME XII", "TAP CLOCK DIAL", "#ffd86b", 256, 96) })
+  );
+  clockCrest.position.set(0, 2.62, 0.22);
+
+  const dialTarget = new THREE.Group();
+  dialTarget.position.set(0, 2.08, 0.26);
+  addHitBox(dialTarget, 0.85, 0.95, 0.55, 0, -0.1, 0);
+
+  clockGroup.add(clockBase, clockWaist, clockWindow, pendulumPivot, clockHood, dialFace, dialRim, hourHandPivot, minHandMesh, clockCrest, dialTarget);
+  r0.group.add(clockGroup);
+
+  let clockHour = 9;
+  r0.puzzleInteractives = [
+    {
+      obj: dialTarget,
+      radius: 1.15,
+      dwellTime: 0.72,
+      onActivate: () => {
+        if (r0.puzzleSolved) return;
+        clockHour = (clockHour % 12) + 1;
+        vr.sfx.click();
+        vr.sfx.tone(420 + clockHour * 28, 0.14, "triangle", 0.11);
+        if (clockHour === 12) {
+          solveRoomPuzzle(r0, "🕛 MIDNIGHT CHIME! Foyer Seal Broken!");
+          vr.sfx.tone(196, 0.75, "triangle", 0.16);
+          scheduleEvent(0.22, () => vr.sfx.tone(392, 0.65, "sine", 0.12));
+        } else {
+          vr.toast(`🕰️ CLOCK AT ${clockHour}:00 — SET TO 12 (XII)!`, "#ffd86b", 1.2);
+        }
+      }
+    }
+  ];
+  r0.resetPuzzle = () => {
+    clockHour = 9;
+    r0.puzzleHint = "Set Grandfather Clock to XII (12)";
+  };
+  r0.updatePuzzle = (dt, time) => {
+    pendulumPivot.rotation.z = Math.sin(time * 3.1) * 0.22;
+    const targetAng = -((clockHour % 12) / 12) * Math.PI * 2;
+    hourHandPivot.rotation.z = THREE.MathUtils.lerp(hourHandPivot.rotation.z, targetAng, Math.min(1, dt * 12));
+  };
+  rooms.push(r0);
+
+  // -------------------------------------------------------------------------
+  // ROOM 1: PORTRAIT CORRIDOR (Straighten 3 Cursed Tilted Paintings)
+  // -------------------------------------------------------------------------
+  const r1 = buildBaseRoomShell(1);
+  // Haunted Music Box container on pedestal
+  const pedGroup = new THREE.Group();
+  pedGroup.position.set(-2.2, 0, r1.cz - 2.15);
+  pedGroup.rotation.y = Math.PI * 0.28;
+  const pedCol = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.92, 12), darkWoodMat);
+  pedCol.position.y = 0.46;
+  const mBoxBody = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.3), mahoganyMat);
+  mBoxBody.position.y = 1.01;
+  const mBoxCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.18, 10), brassMat);
+  mBoxCyl.rotation.z = Math.PI / 2;
+  mBoxCyl.position.set(0, 1.11, 0);
+  const mLidPivot = new THREE.Group();
+  mLidPivot.position.set(0, 1.1, -0.15);
+  const mLid = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.05, 0.32), brassMat);
+  mLid.position.set(0, 0.025, 0.15);
+  mLidPivot.add(mLid);
+  addHitBox(pedGroup, 0.76, 0.72, 0.72, 0, 1.08, 0);
+  pedGroup.add(pedCol, mBoxBody, mBoxCyl, mLidPivot);
+  r1.group.add(pedGroup);
+  r1.containers.push({
+    label: "Haunted Music Box",
+    obj: pedGroup,
+    opened: false,
+    anim: 0,
+    isMusicBox: true,
+    applyAnim(t) {
+      mLidPivot.rotation.x = -t * 1.25;
+      mBoxCyl.rotation.x += 0.15 * t;
+    },
+    getKeySpawnWorld() {
+      return pedGroup.localToWorld(new THREE.Vector3(0, 1.42, 0.08));
+    }
+  });
+
+  makeDrawerUnit(r1, new THREE.Vector3(2.35, 0, r1.cz - 2.1), -Math.PI * 0.32);
+
+  // 3 Poltergeist-Tilted Portraits
+  const cursedTexs = [0, 1, 2].map((s) => makePortraitTex(s, false));
+  const calmTexs = [0, 1, 2].map((s) => makePortraitTex(s, true));
+  const portraitPlacements = [
+    { pos: new THREE.Vector3(-ROOM_W * 0.5 + 0.08, 1.78, r1.cz - 0.85), rotY: Math.PI / 2, tilt: -0.38 },
+    { pos: new THREE.Vector3(ROOM_W * 0.5 - 0.08, 1.78, r1.cz - 0.25), rotY: -Math.PI / 2, tilt: 0.35 },
+    { pos: new THREE.Vector3(ROOM_W * 0.5 - 0.08, 1.78, r1.cz - 1.55), rotY: -Math.PI / 2, tilt: -0.42 }
+  ];
+  const portraits = [];
+  r1.puzzleInteractives = [];
+
+  portraitPlacements.forEach((cfg, idx) => {
+    const pHolder = new THREE.Group();
+    pHolder.position.copy(cfg.pos);
+    pHolder.rotation.y = cfg.rotY;
+
+    const pSpin = new THREE.Group();
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.14, 0.08), brassMat);
+    const canvasMat = new THREE.MeshStandardMaterial({
+      map: cursedTexs[idx],
+      emissiveMap: cursedTexs[idx],
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.38,
+      roughness: 0.55
+    });
+    const canvasMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.78, 1.0), canvasMat);
+    canvasMesh.position.z = 0.046;
+    pSpin.add(frame, canvasMesh);
+    addHitBox(pSpin, 1.1, 1.28, 0.32, 0, 0, 0.06);
+    pHolder.add(pSpin);
+    r1.group.add(pHolder);
+
+    const pState = { pSpin, canvasMat, idx, fixed: false, curTilt: cfg.tilt, initTilt: cfg.tilt };
+    portraits.push(pState);
+
+    r1.puzzleInteractives.push({
+      obj: pSpin,
+      radius: 1.15,
+      dwellTime: 0.72,
+      onActivate: () => {
+        if (pState.fixed || r1.puzzleSolved) return;
+        pState.fixed = true;
+        pState.canvasMat.map = calmTexs[idx];
+        pState.canvasMat.emissiveMap = calmTexs[idx];
+        pState.canvasMat.needsUpdate = true;
+        vr.sfx.shield();
+        const wp = new THREE.Vector3();
+        pSpin.getWorldPosition(wp);
+        vr.particles.emit({ pos: wp, count: 16, color: 0xffd86b, speed: 2.2, life: 0.55, gravity: 1.0 });
+        const rem = portraits.filter((p) => !p.fixed).length;
+        if (rem === 0) {
+          solveRoomPuzzle(r1, "🖼️ ALL PORTRAITS CALMED! Corridor Seal Broken!");
+        } else {
+          vr.toast(`🖼️ PORTRAIT STRAIGHTENED! (${3 - rem}/3)`, "#ffd86b", 1.2);
+        }
+      }
+    });
+  });
+
+  r1.resetPuzzle = () => {
+    portraits.forEach((p, idx) => {
+      p.fixed = false;
+      p.curTilt = p.initTilt;
+      p.pSpin.rotation.z = p.initTilt;
+      p.canvasMat.map = cursedTexs[idx];
+      p.canvasMat.emissiveMap = cursedTexs[idx];
+      p.canvasMat.needsUpdate = true;
+    });
+    r1.puzzleHint = "Straighten 3 crooked Cursed Portraits";
+  };
+  r1.updatePuzzle = (dt, time) => {
+    for (const p of portraits) {
+      const target = p.fixed ? 0 : p.initTilt + Math.sin(time * 2.4 + p.idx * 2) * 0.035;
+      p.curTilt = THREE.MathUtils.lerp(p.curTilt, target, Math.min(1, dt * 10));
+      p.pSpin.rotation.z = p.curTilt;
+    }
+  };
+  rooms.push(r1);
+
+  // -------------------------------------------------------------------------
+  // ROOM 2: CANDLELIT LIBRARY (Match 3 Bookcase Rune Plaques to Portrait Clue)
+  // -------------------------------------------------------------------------
+  const r2 = buildBaseRoomShell(2);
+
+  // Left Wall Tall Mahogany Bookshelf with colorful procedural leather books + Secret Book Lever!
+  const leftShelf = new THREE.Group();
+  leftShelf.position.set(-ROOM_W * 0.5 + 0.34, 0, r2.cz - 1.0);
+  const shelfBack = new THREE.Mesh(new THREE.BoxGeometry(0.54, 3.2, 2.6), darkWoodMat);
+  shelfBack.position.y = 1.6;
+  leftShelf.add(shelfBack);
+
+  const bookColors = [0x7a1c28, 0x1d3f6e, 0x23593a, 0x5c2c6d, 0x7c5520];
+  for (let row = 0; row < 4; row++) {
+    const sy = 0.55 + row * 0.68;
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.06, 2.64), mahoganyMat);
+    plank.position.y = sy;
+    leftShelf.add(plank);
+    for (let b = 0; b < 11; b++) {
+      if (row === 1 && b === 5) continue; // slot for secret jutting grimoire
+      const bh = 0.42 + ((row * 7 + b) % 3) * 0.06;
+      const bk = new THREE.Mesh(
+        new THREE.BoxGeometry(0.36, bh, 0.16),
+        new THREE.MeshStandardMaterial({ color: bookColors[(row + b) % bookColors.length], roughness: 0.6 })
+      );
+      bk.position.set(0.1, sy + 0.03 + bh * 0.5, -1.05 + b * 0.21);
+      leftShelf.add(bk);
+    }
+  }
+  r2.group.add(leftShelf);
+
+  // Secret Jutting Book Container on Left Shelf
+  const secretBookPivot = new THREE.Group();
+  secretBookPivot.position.set(-ROOM_W * 0.5 + 0.52, 1.26, r2.cz - 1.0);
+  const secretBookMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.42, 0.5, 0.19),
+    new THREE.MeshStandardMaterial({ color: 0x8d1b3d, emissive: 0x290712, roughness: 0.45 })
+  );
+  const goldSpine = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.44, 0.2), brassMat);
+  goldSpine.position.x = 0.2;
+  secretBookPivot.add(secretBookMesh, goldSpine);
+  addHitBox(secretBookPivot, 0.65, 0.68, 0.52, 0.1, 0, 0);
+  r2.group.add(secretBookPivot);
+  r2.containers.push({
+    label: "Secret Jutting Grimoire",
+    obj: secretBookPivot,
+    opened: false,
+    anim: 0,
+    applyAnim(t) {
+      secretBookPivot.position.x = -ROOM_W * 0.5 + 0.52 + t * 0.26;
+      secretBookPivot.rotation.z = -t * 0.48;
+    },
+    getKeySpawnWorld() {
+      return new THREE.Vector3(-ROOM_W * 0.5 + 1.05, 1.38, r2.cz - 1.0);
+    }
+  });
+
+  makeChestContainer(r2, new THREE.Vector3(-2.05, 0, r2.cz - 2.45), Math.PI * 0.2, "Scholar Tome Chest");
+  makeChestContainer(r2, new THREE.Vector3(-2.15, 0, r2.cz + 0.25), Math.PI * 0.42, "Arcane Scroll Coffer");
+
+  // Right-Side Arcane Rune Bookcase + Master Clue Portrait mounted right above it
+  const runeCase = new THREE.Group();
+  runeCase.position.set(2.15, 0, r2.cz - 1.45);
+  runeCase.rotation.y = -Math.PI * 0.22;
+
+  const caseBody = new THREE.Mesh(new THREE.BoxGeometry(1.78, 2.05, 0.48), darkWoodMat);
+  caseBody.position.y = 1.025;
+  const caseCrown = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.12, 0.56), mahoganyMat);
+  caseCrown.position.y = 2.08;
+  runeCase.add(caseBody, caseCrown);
+
+  // Master Portrait Clue mounted directly above the bookcase
+  const clueFrame = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.96, 0.08), brassMat);
+  clueFrame.position.set(0, 2.66, 0.04);
+  const clueMat = new THREE.MeshBasicMaterial({ map: makeCluePortraitTex([0, 2, 1]) });
+  const clueCanvas = new THREE.Mesh(new THREE.PlaneGeometry(1.52, 0.84), clueMat);
+  clueCanvas.position.set(0, 2.66, 0.09);
+  runeCase.add(clueFrame, clueCanvas);
+
+  let targetRunes = [1, 3, 0];
+  let currentRunes = [0, 0, 0];
+  const plaqueObjs = [];
+  r2.puzzleInteractives = [];
+
+  for (let i = 0; i < 3; i++) {
+    const pGroup = new THREE.Group();
+    pGroup.position.set((i - 1) * 0.54, 1.42, 0.26);
+    const backing = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.44, 0.07), brassMat);
+    const faceMat = new THREE.MeshBasicMaterial({ map: getRuneTex(0) });
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.38), faceMat);
+    face.position.z = 0.04;
+    pGroup.add(backing, face);
+    addHitBox(pGroup, 0.5, 0.56, 0.34, 0, 0, 0.05);
+    runeCase.add(pGroup);
+
+    const pEntry = { pGroup, faceMat, spinAnim: 0 };
+    plaqueObjs.push(pEntry);
+
+    r2.puzzleInteractives.push({
+      obj: pGroup,
+      radius: 0.95,
+      dwellTime: 0.68,
+      onActivate: () => {
+        if (r2.puzzleSolved) return;
+        currentRunes[i] = (currentRunes[i] + 1) % 4;
+        pEntry.faceMat.map = getRuneTex(currentRunes[i]);
+        pEntry.faceMat.needsUpdate = true;
+        pEntry.spinAnim = Math.PI;
+        vr.sfx.click();
+        vr.sfx.tone(440 + currentRunes[i] * 95, 0.13, "sine", 0.11);
+
+        if (
+          currentRunes[0] === targetRunes[0] &&
+          currentRunes[1] === targetRunes[1] &&
+          currentRunes[2] === targetRunes[2]
+        ) {
+          solveRoomPuzzle(r2, "🔮 RUNES ALIGNED! Library Seal Broken!");
+        }
+      }
+    });
+  }
+  r2.group.add(runeCase);
+
+  r2.resetPuzzle = () => {
+    targetRunes = [
+      Math.floor(Math.random() * 4),
+      Math.floor(Math.random() * 4),
+      Math.floor(Math.random() * 4)
+    ];
+    currentRunes = [(targetRunes[0] + 2) % 4, (targetRunes[1] + 1) % 4, targetRunes[2]];
+    if (clueMat.map) clueMat.map.dispose();
+    clueMat.map = makeCluePortraitTex(targetRunes);
+    clueMat.needsUpdate = true;
+    for (let i = 0; i < 3; i++) {
+      plaqueObjs[i].faceMat.map = getRuneTex(currentRunes[i]);
+      plaqueObjs[i].faceMat.needsUpdate = true;
+    }
+    r2.puzzleHint = "Match 3 Bookcase Runes to Portrait above";
+  };
+  r2.updatePuzzle = (dt) => {
+    for (const p of plaqueObjs) {
+      if (p.spinAnim > 0.001) {
+        p.spinAnim = Math.max(0, p.spinAnim - dt * 9);
+        p.pGroup.rotation.y = p.spinAnim;
+      }
+    }
+  };
+  rooms.push(r2);
+
+  // -------------------------------------------------------------------------
+  // ROOM 3: CURSED DINING HALL (Light 3 Ritual Candles in Order I -> II -> III)
+  // -------------------------------------------------------------------------
+  const r3 = buildBaseRoomShell(3);
+
+  // Silver Banquet Tureen container on Left Sideboard
+  const sideTable = new THREE.Group();
+  sideTable.position.set(-2.35, 0, r3.cz - 1.05);
+  sideTable.rotation.y = Math.PI * 0.35;
+  const stBody = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.84, 0.52), darkWoodMat);
+  stBody.position.y = 0.42;
+  const silverMat = new THREE.MeshStandardMaterial({ color: 0xd0d8e8, roughness: 0.18, metalness: 0.92 });
+  const tureenBowl = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 10, 0, Math.PI * 2, Math.PI * 0.4, Math.PI * 0.6), silverMat);
+  tureenBowl.position.y = 1.02;
+  const tureenLid = new THREE.Group();
+  tureenLid.position.set(0, 1.02, 0);
+  const lidDome = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.48), silverMat);
+  const lidFinial = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 8), brassMat);
+  lidFinial.position.y = 0.24;
+  tureenLid.add(lidDome, lidFinial);
+  addHitBox(sideTable, 0.9, 0.72, 0.72, 0, 1.08, 0);
+  sideTable.add(stBody, tureenBowl, tureenLid);
+  r3.group.add(sideTable);
+  r3.containers.push({
+    label: "Silver Banquet Tureen",
+    obj: sideTable,
+    opened: false,
+    anim: 0,
+    applyAnim(t) {
+      tureenLid.position.y = 1.02 + t * 0.26;
+      tureenLid.rotation.z = t * 0.42;
+    },
+    getKeySpawnWorld() {
+      return sideTable.localToWorld(new THREE.Vector3(0, 1.18, 0.15));
+    }
+  });
+
+  makeDrawerUnit(r3, new THREE.Vector3(2.4, 0, r3.cz - 1.25), -Math.PI * 0.35);
+
+  // Central Banquet Table + 3 Numbered Ritual Candelabras (I, II, III)
+  const banquet = new THREE.Group();
+  banquet.position.set(0, 0, r3.cz - 1.35);
+  const tableTop = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.1, 1.08), mahoganyMat);
+  tableTop.position.y = 0.84;
+  const cloth = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.12, 0.56), velvetMat);
+  cloth.position.y = 0.85;
+  banquet.add(tableTop, cloth);
+  for (const lx of [-0.92, 0.92]) {
+    for (const lz of [-0.42, 0.42]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.045, 0.82, 10), darkWoodMat);
+      leg.position.set(lx, 0.41, lz);
+      banquet.add(leg);
+    }
+  }
+  r3.group.add(banquet);
+
+  const romanLabels = ["I", "II", "III"];
+  const romanTexs = romanLabels.map((lbl) => makePlaqueTex(lbl, "RITUAL", "#7cf6ff", 160, 128));
+  const candles = [];
+  let ritualStep = 0;
+  r3.puzzleInteractives = [];
+
+  for (let i = 0; i < 3; i++) {
+    const cGroup = new THREE.Group();
+    cGroup.position.set((i - 1) * 0.72, 0.9, 0);
+
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.17, 0.14, 12), brassMat);
+    ped.position.y = 0.07;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 0.24, 10), brassMat);
+    stem.position.y = 0.24;
+    const wax = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.052, 0.28, 12), candleWaxMat);
+    wax.position.y = 0.48;
+
+    const badgeMat = new THREE.MeshBasicMaterial({ map: romanTexs[i] });
+    const badge = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.19), badgeMat);
+    badge.position.set(0, 0.16, 0.18);
+
+    const flameMesh = new THREE.Mesh(
+      new THREE.ConeGeometry(0.058, 0.18, 10),
+      new THREE.MeshBasicMaterial({ color: 0x4cff9a })
+    );
+    flameMesh.position.y = 0.71;
+    flameMesh.visible = false;
+
+    const flameHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: vr.gfx.glowTexture("#4cff9a"),
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    flameHalo.scale.set(0.58, 0.58, 1);
+    flameHalo.position.y = 0.72;
+    flameHalo.visible = false;
+
+    // Faint blue guiding ember on the next required numeral
+    const hintHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: vr.gfx.glowTexture("#7cf6ff"),
+        transparent: true,
+        opacity: 0.42,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    hintHalo.scale.set(0.26, 0.26, 1);
+    hintHalo.position.y = 0.66;
+
+    cGroup.add(ped, stem, wax, badge, flameMesh, flameHalo, hintHalo);
+    addHitBox(cGroup, 0.52, 0.95, 0.52, 0, 0.42, 0);
+    banquet.add(cGroup);
+
+    const cState = { cGroup, badgeMat, flameMesh, flameHalo, hintHalo, orderNum: i, lit: false };
+    candles.push(cState);
+
+    r3.puzzleInteractives.push({
+      obj: cGroup,
+      radius: 1.05,
+      dwellTime: 0.7,
+      onActivate: () => {
+        if (r3.puzzleSolved || cState.lit) return;
+        const wp = new THREE.Vector3();
+        flameMesh.getWorldPosition(wp);
+        if (cState.orderNum === ritualStep) {
+          cState.lit = true;
+          cState.flameMesh.visible = true;
+          cState.flameHalo.visible = true;
+          cState.hintHalo.visible = false;
+          ritualStep++;
+          vr.sfx.fireball();
+          vr.particles.emit({ pos: wp, count: 18, color: 0x4cff9a, speed: 2.4, life: 0.6, gravity: -1.2 });
+          if (ritualStep >= 3) {
+            solveRoomPuzzle(r3, "🕯️ RITUAL FLAMES LIT (I → II → III)! Seal Broken!");
+          } else {
+            vr.toast(`🕯️ CANDLE ${romanLabels[cState.orderNum]} LIT! NEXT: ${romanLabels[ritualStep]}`, "#4cff9a", 1.2);
+          }
+        } else {
+          // Wrong order: snuff flames so player lights I -> II -> III cleanly
+          ritualStep = 0;
+          for (const cc of candles) {
+            cc.lit = false;
+            cc.flameMesh.visible = false;
+            cc.flameHalo.visible = false;
+          }
+          vr.sfx.error();
+          vr.particles.emit({ pos: wp, count: 14, color: 0xff4d6a, speed: 2.0, life: 0.45, gravity: 0.5 });
+          vr.toast(`💨 WRONG ORDER! Light Roman Numerals I → II → III`, "#ff6470", 1.5);
+        }
+      }
+    });
+  }
+
+  r3.resetPuzzle = () => {
+    ritualStep = 0;
+    const perm = [0, 1, 2].sort(() => Math.random() - 0.5);
+    candles.forEach((c, idx) => {
+      c.orderNum = perm[idx];
+      c.lit = false;
+      c.flameMesh.visible = false;
+      c.flameHalo.visible = false;
+      c.badgeMat.map = romanTexs[c.orderNum];
+      c.badgeMat.needsUpdate = true;
+    });
+    r3.puzzleHint = "Light 3 Ritual Candles in order: I → II → III";
+  };
+  r3.updatePuzzle = (dt, time) => {
+    for (const c of candles) {
+      if (c.lit) {
+        const s = 0.92 + Math.sin(time * 13 + c.orderNum * 3) * 0.12;
+        c.flameMesh.scale.set(s, 0.9 + Math.cos(time * 17 + c.orderNum) * 0.15, s);
+      }
+      c.hintHalo.visible = !r3.puzzleSolved && !c.lit && c.orderNum === ritualStep;
+      if (c.hintHalo.visible) {
+        const hs = 0.24 + Math.sin(time * 5) * 0.06;
+        c.hintHalo.scale.set(hs, hs, 1);
+      }
+    }
+  };
+  rooms.push(r3);
+
+  // -------------------------------------------------------------------------
+  // ROOM 4: ATTIC CRYPT EXIT (Turn Brass Crypt Wheel via Wrist Roll or Tap!)
+  // -------------------------------------------------------------------------
+  const r4 = buildBaseRoomShell(4);
+
+  // Sloped Attic Timber Rafters
+  for (let b = -2; b <= 2; b++) {
+    for (const s of [-1, 1]) {
+      const rafter = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.3, 0.18), darkWoodMat);
+      rafter.position.set(s * 2.35, 3.35, r4.cz + b * 1.35);
+      rafter.rotation.z = s * 0.68;
+      r4.group.add(rafter);
+    }
+  }
+
+  // Stone Sarcophagus Coffer Container on Left
+  const sarc = new THREE.Group();
+  sarc.position.set(-2.25, 0, r4.cz - 0.95);
+  sarc.rotation.y = Math.PI * 0.32;
+  const sarcBase = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.66, 0.64), stoneMat);
+  sarcBase.position.y = 0.33;
+  const sarcLid = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.14, 0.68), stoneMat);
+  sarcLid.position.y = 0.73;
+  addHitBox(sarc, 1.25, 0.95, 0.85, 0, 0.5, 0);
+  sarc.add(sarcBase, sarcLid);
+  r4.group.add(sarc);
+  r4.containers.push({
+    label: "Crypt Stone Reliquary",
+    obj: sarc,
+    opened: false,
+    anim: 0,
+    applyAnim(t) {
+      sarcLid.position.x = t * 0.42;
+      sarcLid.rotation.y = t * 0.18;
+    },
+    getKeySpawnWorld() {
+      return sarc.localToWorld(new THREE.Vector3(0, 1.02, 0.05));
+    }
+  });
+
+  makeChestContainer(r4, new THREE.Vector3(-1.95, 0, r4.cz - 2.3), Math.PI * 0.2, "Alchemist Iron Trunk");
+  makeChestContainer(r4, new THREE.Vector3(2.25, 0, r4.cz - 0.85), -Math.PI * 0.35, "Attic Heirloom Chest");
+
+  // Brass Crypt Wheel Mechanism beside Exit Gate
+  const wheelStand = new THREE.Group();
+  wheelStand.position.set(1.58, 0, r4.cz - 2.55);
+  wheelStand.rotation.y = -0.32;
+
+  const standPillar = new THREE.Mesh(new THREE.BoxGeometry(0.52, 1.42, 0.44), stoneMat);
+  standPillar.position.y = 0.71;
+  const standPlaque = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.76, 0.28),
+    new THREE.MeshBasicMaterial({ map: makePlaqueTex("CRYPT WHEEL", "TWIST WRIST OR TAP", "#7cf6ff", 320, 118) })
+  );
+  standPlaque.position.set(0, 2.15, 0.12);
+
+  const wheelSpinner = new THREE.Group();
+  wheelSpinner.position.set(0, 1.44, 0.26);
+  const outerRim = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.045, 10, 28), brassMat);
+  const centerHub = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.12, 14), brassMat);
+  centerHub.rotation.x = Math.PI / 2;
+  const coreGemMat = new THREE.MeshBasicMaterial({ color: 0xff3d5a });
+  const coreGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), coreGemMat);
+  coreGem.position.z = 0.07;
+  wheelSpinner.add(outerRim, centerHub, coreGem);
+
+  for (let s = 0; s < 6; s++) {
+    const a = (s / 6) * Math.PI * 2;
+    const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.92, 8), brassMat);
+    spoke.rotation.z = a;
+    if (s < 3) wheelSpinner.add(spoke);
+    const peg = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.16, 8), darkWoodMat);
+    peg.position.set(Math.cos(a) * 0.56, Math.sin(a) * 0.56, 0);
+    peg.rotation.z = a - Math.PI / 2;
+    wheelSpinner.add(peg);
+  }
+  addHitBox(wheelSpinner, 1.25, 1.25, 0.45, 0, 0, 0);
+  wheelStand.add(standPillar, standPlaque, wheelSpinner);
+  r4.group.add(wheelStand);
+
+  // 3 Heavy Iron Lock-Bolts visibly bridging the Crypt Doorway, retracting as wheel turns
+  const bolts = [];
+  for (let b = 0; b < 3; b++) {
+    const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.09, 0.12), darkIronMat);
+    bolt.position.set(0.68, 0.85 + b * 0.58, r4.zExit + 0.12);
+    r4.group.add(bolt);
+    bolts.push(bolt);
+  }
+
+  let wheelProgress = 0;
+  let lastHandRoll = null;
+  let ratchetTick = 0;
+
+  function advanceWheel(delta) {
+    if (r4.puzzleSolved) return;
+    wheelProgress = Math.min(1, wheelProgress + delta);
+    if (Math.floor(wheelProgress * 12) > ratchetTick) {
+      ratchetTick = Math.floor(wheelProgress * 12);
+      vr.sfx.click();
+      vr.sfx.tone(280 + wheelProgress * 360, 0.08, "triangle", 0.09);
+    }
+    if (wheelProgress >= 0.995) {
+      wheelProgress = 1;
+      coreGemMat.color.setHex(0x4cff9a);
+      solveRoomPuzzle(r4, "⚙️ CRYPT WHEEL UNLOCKED! Final Seal Broken!");
+    }
+  }
+
+  r4.puzzleInteractives = [
+    {
+      obj: wheelSpinner,
+      radius: 1.2,
+      dwellTime: 0.72,
+      onActivate: () => {
+        if (r4.puzzleSolved) return;
+        advanceWheel(0.35);
+        vr.sfx.shield();
+        if (!r4.puzzleSolved) {
+          vr.toast(`⚙️ CRYPT WHEEL ${Math.round(wheelProgress * 100)}% — CRANK AGAIN!`, "#7cf6ff", 1.1);
+        }
+      }
+    }
+  ];
+
+  r4.resetPuzzle = () => {
+    wheelProgress = 0;
+    ratchetTick = 0;
+    lastHandRoll = null;
+    coreGemMat.color.setHex(0xff3d5a);
+    wheelSpinner.rotation.z = 0;
+    bolts.forEach((b) => (b.position.x = 0.68));
+    r4.puzzleHint = "Crank the Brass Crypt Wheel (twist wrist or tap)";
+  };
+
+  r4.updatePuzzle = (dt) => {
+    // Smooth wrist-roll cranking when aiming at or pinching near the Crypt Wheel
+    if (!r4.puzzleSolved) {
+      const h = vr.primaryHand;
+      if (h.active) {
+        const wp = new THREE.Vector3();
+        wheelSpinner.getWorldPosition(wp);
+        const toWheel = wp.clone().sub(h.worldPos);
+        const dist = toWheel.length();
+        const aimDot = h.forward.dot(toWheel.normalize());
+        if (dist < 1.35 || aimDot > 0.88) {
+          if (lastHandRoll !== null) {
+            let dRoll = h.roll - lastHandRoll;
+            if (dRoll > Math.PI) dRoll -= Math.PI * 2;
+            if (dRoll < -Math.PI) dRoll += Math.PI * 2;
+            if (Math.abs(dRoll) > 0.008) {
+              advanceWheel(Math.abs(dRoll) * 0.42);
+            }
+          }
+          lastHandRoll = h.roll;
+        } else {
+          lastHandRoll = null;
+        }
+      }
+    }
+
+    const targetRot = -wheelProgress * Math.PI * 2;
+    wheelSpinner.rotation.z = THREE.MathUtils.lerp(wheelSpinner.rotation.z, targetRot, Math.min(1, dt * 10));
+    bolts.forEach((b, idx) => {
+      const thresh = (idx + 1) / 3;
+      const openAmt = THREE.MathUtils.clamp((wheelProgress - (thresh - 0.33)) / 0.33, 0, 1);
+      b.position.x = 0.68 + openAmt * 0.75;
+    });
+  };
+  rooms.push(r4);
+
+  // -------------------------------------------------------------------------
+  // MOONLIT ESCAPE COURTYARD / BALCONY BEYOND ROOM 5 EXIT (-Z = -30.6..-36.8)
+  // -------------------------------------------------------------------------
+  const courtyard = new THREE.Group();
+  const cFloor = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 6.6), stoneMat);
+  cFloor.rotation.x = -Math.PI / 2;
+  cFloor.position.set(0, 0, r4.zExit - 3.3);
+  courtyard.add(cFloor);
+
+  for (let i = -4; i <= 4; i++) {
+    const picket = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.5, 6), darkIronMat);
+    picket.position.set(i * 0.9, 0.75, r4.zExit - 6.3);
+    courtyard.add(picket);
+  }
+  const railBar = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.07, 0.08), darkIronMat);
+  railBar.position.set(0, 1.32, r4.zExit - 6.3);
+  courtyard.add(railBar);
+
+  // Gnarled gothic dead tree silhouettes flanking courtyard & windows
+  for (const [tx, tz] of [[-5.6, -6], [5.8, -14], [-5.4, -22], [-3.8, r4.zExit - 5.2], [3.8, r4.zExit - 5.0]]) {
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.32, 4.4, 7), darkWoodMat);
+    trunk.position.set(tx, 2.2, tz);
+    const br1 = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.12, 2.2, 6), darkWoodMat);
+    br1.position.set(tx + 0.5, 3.8, tz);
+    br1.rotation.z = -0.65;
+    const br2 = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.11, 1.9, 6), darkWoodMat);
+    br2.position.set(tx - 0.45, 3.5, tz + 0.2);
+    br2.rotation.z = 0.72;
+    scene.add(trunk, br1, br2);
+  }
+  scene.add(courtyard);
+}
+
+buildAllRooms();
+
+// ---------------------------------------------------------------------------
+// Floating Mansion Dust Motes (Wraps Around Active Room Volume)
+// ---------------------------------------------------------------------------
+const DUST_COUNT = 200;
+const dustPos = new Float32Array(DUST_COUNT * 3);
+for (let i = 0; i < DUST_COUNT; i++) {
+  dustPos[i * 3] = (Math.random() - 0.5) * 6.0;
+  dustPos[i * 3 + 1] = 0.25 + Math.random() * 3.8;
+  dustPos[i * 3 + 2] = (Math.random() - 0.5) * 7.0;
+}
+const dustGeo = new THREE.BufferGeometry();
+dustGeo.setAttribute("position", new THREE.BufferAttribute(dustPos, 3));
+const dustPoints = new THREE.Points(
+  dustGeo,
+  new THREE.PointsMaterial({
+    size: 0.055,
+    map: vr.gfx.glowTexture("#ffe8c2"),
+    transparent: true,
+    opacity: 0.42,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+dustPoints.frustumCulled = false;
+scene.add(dustPoints);
+
+// ---------------------------------------------------------------------------
+// Supernatural Creatures: Translucent Specters & Crimson Poltergeists
+// ---------------------------------------------------------------------------
+const activeGhosts = [];
+
+function createGhostEntity(isPoltergeist = false) {
+  const g = new THREE.Group();
+  const mainHex = isPoltergeist ? 0xff4488 : 0x62efff;
+  const glowStr = isPoltergeist ? "#ff4488" : "#62efff";
+
+  const cloakMat = new THREE.MeshStandardMaterial({
+    color: mainHex,
+    emissive: mainHex,
+    emissiveIntensity: 0.55,
+    transparent: true,
+    opacity: 0.62,
+    roughness: 0.25,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+
+  // Tapered floating phantom shroud + hooded head + reaching spectral arms
+  const shroud = new THREE.Mesh(new THREE.ConeGeometry(0.46, 1.35, 14, 1, true), cloakMat);
+  shroud.position.y = -0.25;
+  shroud.rotation.x = Math.PI; // flares downward in tattered ghostly drape
+  // Invert: wide tattered bottom, narrow waist — normal ConeGeometry flares downward already!
+  shroud.rotation.x = 0;
+
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.36, 6, 12), cloakMat);
+  torso.position.y = 0.16;
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 12), cloakMat);
+  head.position.y = 0.54;
+
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 6), eyeMat);
+  eyeL.position.set(-0.075, 0.55, 0.18);
+  const eyeR = eyeL.clone();
+  eyeR.position.x = 0.075;
+
+  const armL = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.56, 8), cloakMat);
+  armL.position.set(-0.34, 0.22, 0.18);
+  armL.rotation.set(Math.PI * 0.38, 0, 0.45);
+  const armR = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.56, 8), cloakMat);
+  armR.position.set(0.34, 0.22, 0.18);
+  armR.rotation.set(Math.PI * 0.38, 0, -0.45);
+
+  if (isPoltergeist) {
+    for (const s of [-1, 1]) {
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.22, 7), cloakMat);
+      horn.position.set(s * 0.14, 0.74, 0.02);
+      horn.rotation.z = -s * 0.38;
+      g.add(horn);
+    }
+  }
+
+  const aura = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture(glowStr),
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  aura.scale.set(1.65, 1.95, 1);
+  aura.position.y = 0.18;
+
+  // 3D Diegetic Burn / Banish Progress Ring around ghost
+  const burnRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.46, 0.53, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0x7cf6ff,
+      transparent: true,
+      opacity: 0.0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  burnRing.position.y = 0.24;
+
+  g.add(shroud, torso, head, eyeL, eyeR, armL, armR, aura, burnRing);
+  scene.add(g);
+
+  return {
+    group: g,
+    cloakMat,
+    aura,
+    burnRing,
+    armL,
+    armR,
+    isPoltergeist,
+    baseColor: new THREE.Color(mainHex),
+    burn: 0,
+    burnNeeded: isPoltergeist ? 1.32 : 1.12,
+    speed: isPoltergeist ? 1.28 : 0.96,
+    phase: Math.random() * Math.PI * 2,
+    sizzleTimer: 0
+  };
+}
+
+function clearAllGhosts() {
+  while (activeGhosts.length) {
+    const gh = activeGhosts.pop();
+    scene.remove(gh.group);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// In-VR 3D End-of-Run Pedestal Lanterns (Restart & Nightmare Floor Descent)
+// ---------------------------------------------------------------------------
+const endRig = new THREE.Group();
+endRig.visible = false;
+scene.add(endRig);
+
+const endCardCanvas = document.createElement("canvas");
+endCardCanvas.width = 768;
+endCardCanvas.height = 384;
+const endCardTex = new THREE.CanvasTexture(endCardCanvas);
+endCardTex.colorSpace = THREE.SRGBColorSpace;
+const endCardMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(1.62, 0.81),
+  new THREE.MeshBasicMaterial({ map: endCardTex, transparent: true })
+);
+endCardMesh.position.set(0, 1.98, 0);
+endRig.add(endCardMesh);
+
+function buildPedestalLantern(colorHex, glowHex, titleStr, subStr) {
+  const wrap = new THREE.Group();
+  const col = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 0.92, 12), stoneMat);
+  col.position.y = 0.46;
+
+  const lantern = new THREE.Group();
+  lantern.position.y = 1.16;
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.06, 8), darkIronMat);
+  const core = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.1, 0.09, 0.24, 10),
+    new THREE.MeshBasicMaterial({ color: colorHex })
+  );
+  core.position.y = 0.14;
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.14, 8), darkIronMat);
+  roof.position.y = 0.31;
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.012, 6, 14), brassMat);
+  ring.position.y = 0.41;
+
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture(glowHex),
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  halo.scale.set(0.82, 0.82, 1);
+  halo.position.y = 0.15;
+
+  const label = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.68, 0.24),
+    new THREE.MeshBasicMaterial({ map: makePlaqueTex(titleStr, subStr, glowHex, 320, 114) })
+  );
+  label.position.set(0, 0.78, 0.18);
+
+  lantern.add(base, core, roof, ring, halo);
+  addHitBox(lantern, 0.65, 0.75, 0.65, 0, 0.16, 0);
+  wrap.add(col, lantern, label);
+  wrap.userData = { lantern, halo };
+  return wrap;
+}
+
+const restartLanternWrap = buildPedestalLantern(0x4cff9a, "#4cff9a", "RESTART", "PINCH OR GAZE");
+const nightmareLanternWrap = buildPedestalLantern(0xd46bff, "#d46bff", "NIGHTMARE +", "NEXT FLOOR 2X");
+endRig.add(restartLanternWrap, nightmareLanternWrap);
+
+// ---------------------------------------------------------------------------
+// Game State, Progression, Transitions & Scheduled Loop Events
+// ---------------------------------------------------------------------------
+let gameState = "playing"; // "playing" | "gliding" | "victory" | "gameover"
+let currentRoomIdx = 0;
+let floorNum = 1;
+let score = 0;
+let courage = 100;
+let runElapsed = 0;
+let ghostsBanished = 0;
+let ghostSpawnTimer = 5.2;
+let uvCooldown = 0;
+let uvFlashBoost = 0;
+let uvWaveT = -1;
+const uvWaveOrigin = new THREE.Vector3();
+const uvWaveQuat = new THREE.Quaternion();
+
+let stormTimer = 7.5;
+let lightningFlash = 0;
+let clockTickAccum = 0;
+
+let glideFrom = new THREE.Vector3();
+let glideTo = new THREE.Vector3();
+let glideMidX = 0;
+let glideT = 0;
+
+const scheduledEvents = [];
+function scheduleEvent(delaySec, fn) {
+  scheduledEvents.push({ t: delaySec, fn });
+}
+
+function addCourage(delta) {
+  courage = THREE.MathUtils.clamp(courage + delta, 0, 100);
+}
+
+function playWoodCreak() {
+  vr.sfx.tone(132, 0.34, "sawtooth", 0.055, 0.74);
+  vr.sfx.noise(0.24, 480, 2.4, 0.065, "bandpass");
+}
+
+function spawnRoomKeyMesh(room, worldPos) {
+  if (room.spawnedKey) {
+    scene.remove(room.spawnedKey);
+  }
+  const keyMesh = createSkeletonKeyMesh(1.08);
+  addHitBox(keyMesh, 0.56, 0.62, 0.56, 0, 0.02, 0);
+  keyMesh.position.copy(worldPos);
+  keyMesh.userData.baseY = worldPos.y;
+  scene.add(keyMesh);
+  room.spawnedKey = keyMesh;
+  room.keyRevealed = true;
+  syncRoomInteractives();
+}
+
+function collectRoomKey(room) {
+  if (room.hasKey) return;
+  room.hasKey = true;
+  if (room.spawnedKey) {
+    const kp = room.spawnedKey.position.clone();
+    vr.particles.emit({ pos: kp, count: 24, color: 0xffd54f, speed: 2.8, life: 0.7, gravity: 1.5 });
+    scene.remove(room.spawnedKey);
+    room.spawnedKey = null;
+  }
+  room.keyGemMat.color.setHex(0xffd54f);
+  score += 150 * floorNum;
+  addCourage(12);
+  vr.sfx.coin();
+  vr.vibrate(30);
+  vr.toast(
+    room.puzzleSolved ? "🔑 SKELETON KEY GRABBED! Open the Door!" : "🔑 SKELETON KEY COLLECTED! Solve the Seal!",
+    "#ffd54f",
+    1.6
+  );
+  syncRoomInteractives();
+}
+
+function solveRoomPuzzle(room, msg) {
+  if (room.puzzleSolved) return;
+  room.puzzleSolved = true;
+  room.sealGemMat.color.setHex(0x4cff9a);
+  score += 225 * floorNum;
+  addCourage(18);
+  vr.sfx.powerup();
+  vr.vibrate([25, 30, 35]);
+  const gemPos = new THREE.Vector3();
+  room.sealGem.getWorldPosition(gemPos);
+  vr.particles.emit({ pos: gemPos, count: 26, color: 0x4cff9a, speed: 3.0, life: 0.75, gravity: 1.4 });
+  vr.toast(room.hasKey ? `${msg} Door Unlocked!` : msg, "#4cff9a", 1.8);
+  syncRoomInteractives();
+}
+
+function onOpenContainer(room, cIdx) {
+  const cont = room.containers[cIdx];
+  if (!cont || cont.opened) return;
+  cont.opened = true;
+  playWoodCreak();
+
+  if (cont.isMusicBox) {
+    [659, 784, 740, 659, 988].forEach((freq, n) => {
+      scheduleEvent(0.1 + n * 0.16, () => vr.sfx.tone(freq, 0.2, "sine", 0.08));
+    });
+  }
+
+  const spawnPos = cont.getKeySpawnWorld();
+  if (cIdx === room.keyContainerIdx) {
+    spawnRoomKeyMesh(room, spawnPos);
+    vr.sfx.powerup();
+    vr.particles.emit({ pos: spawnPos, count: 20, color: 0xffd54f, speed: 2.3, life: 0.65, gravity: 1.0 });
+    vr.toast("✨ SKELETON KEY FOUND! Grab or gaze it!", "#ffd54f", 1.7);
+  } else {
+    // Reward thorough exploration with Blessed Courage Salt & Relic Gold
+    score += 80 * floorNum;
+    addCourage(14);
+    vr.sfx.bubble();
+    vr.particles.emit({ pos: spawnPos, count: 16, color: 0x7cf6ff, speed: 2.1, life: 0.55, gravity: 0.6 });
+    vr.toast(`🧪 BLESSED SALT! +14% Courage • +${80 * floorNum}`, "#7cf6ff", 1.3);
+    syncRoomInteractives();
+  }
+}
+
+function onTryExitDoor(room) {
+  if (room.doorOpened || gameState !== "playing") return;
+  if (!room.hasKey || !room.puzzleSolved) {
+    room.doorRattle = 0.36;
+    vr.sfx.error();
+    const need = !room.hasKey && !room.puzzleSolved
+      ? "Find Key & Break Room Seal!"
+      : !room.hasKey
+      ? "Search Drawers/Chests for the Key!"
+      : room.puzzleHint;
+    vr.toast(`🔒 DOOR LOCKED: ${need}`, "#ff6470", 1.6);
+    return;
+  }
+
+  // Unlock & swing open heavy wooden door forward into the next room!
+  room.doorOpened = true;
+  room.doorTargetAngle = 1.72;
+  score += 250 * floorNum;
+  addCourage(15);
+  playWoodCreak();
+  vr.sfx.success();
+  clearAllGhosts();
+  vr.clearInteractives();
+
+  glideFrom.copy(vr.rig.position);
+  // In Room 3 (Dining Hall), curve cleanly around the central Banquet Table
+  glideMidX = room.index === 3 && Math.abs(vr.rig.position.x) < 1.1 ? -1.55 : 0;
+  glideT = 0;
+  gameState = "gliding";
+
+  if (room.index < rooms.length - 1) {
+    const nextRoom = rooms[room.index + 1];
+    glideTo.set(0, 0, nextRoom.cz + 1.25);
+    vr.toast(`🚪 ENTERING ${nextRoom.name}...`, "#b388ff", 1.5);
+  } else {
+    glideTo.set(0, 0, room.zExit - 2.35);
+  }
+}
+
+function syncRoomInteractives() {
+  vr.clearInteractives();
+  if (gameState === "victory" || gameState === "gameover") {
+    vr.registerInteractive(restartLanternWrap.userData.lantern, {
+      radius: 0.9,
+      dwell: true,
+      dwellTime: 0.9,
+      onActivate: () => startRun(1, true)
+    });
+    if (gameState === "victory" && nightmareLanternWrap.visible) {
+      vr.registerInteractive(nightmareLanternWrap.userData.lantern, {
+        radius: 0.9,
+        dwell: true,
+        dwellTime: 0.9,
+        onActivate: () => startRun(floorNum + 1, false)
+      });
+    }
+    return;
+  }
+
+  if (gameState !== "playing") return;
+  const room = rooms[currentRoomIdx];
+
+  // Unopened drawers/chests/containers
+  room.containers.forEach((cont, idx) => {
+    if (!cont.opened) {
+      vr.registerInteractive(cont.obj, {
+        radius: 1.05,
+        dwell: true,
+        dwellTime: 0.72,
+        onActivate: () => onOpenContainer(room, idx)
+      });
+    }
+  });
+
+  // Revealed floating Skeleton Key
+  if (room.spawnedKey && !room.hasKey) {
+    vr.registerInteractive(room.spawnedKey, {
+      radius: 1.1,
+      dwell: true,
+      dwellTime: 0.62,
+      onActivate: () => collectRoomKey(room)
+    });
+  }
+
+  // Unsolved room puzzle widgets
+  if (!room.puzzleSolved) {
+    for (const pi of room.puzzleInteractives) {
+      vr.registerInteractive(pi.obj, {
+        radius: pi.radius || 1.05,
+        dwell: true,
+        dwellTime: pi.dwellTime || 0.75,
+        onActivate: pi.onActivate
+      });
+    }
+  }
+
+  // Exit Door
+  if (!room.doorOpened) {
+    vr.registerInteractive(room.doorPivot, {
+      radius: 1.35,
+      dwell: true,
+      dwellTime: 0.85,
+      onActivate: () => onTryExitDoor(room)
+    });
+  }
+}
+
+function drawEndSummaryCard(isVictory, newBestScore, newBestTime) {
+  const g = endCardCanvas.getContext("2d");
+  const W = 768, H = 384;
+  g.clearRect(0, 0, W, H);
+
+  g.fillStyle = "rgba(10, 7, 20, 0.92)";
+  g.strokeStyle = isVictory ? "#4cff9a" : "#ff4d6a";
+  g.lineWidth = 6;
+  g.beginPath();
+  g.roundRect(12, 12, W - 24, H - 24, 28);
+  g.fill();
+  g.stroke();
+
+  g.textAlign = "center";
+  g.font = "900 42px 'Segoe UI', sans-serif";
+  g.fillStyle = isVictory ? "#4cff9a" : "#ff5c77";
+  g.fillText(
+    isVictory ? `ESCAPED MANSION (FLOOR ${floorNum})!` : "COURAGE EXTINGUISHED...",
+    W / 2,
+    72
+  );
+
+  const bestScore = Math.round(vr.getBest());
+  const bestTime = vr.getBest("_time");
+  const timeStr = `${runElapsed.toFixed(1)}s`;
+  const bestTimeStr = bestTime > 0 ? `${bestTime.toFixed(1)}s` : "--";
+
+  g.font = "800 32px 'Segoe UI', sans-serif";
+  g.fillStyle = "#ffd86b";
+  g.fillText(
+    `SCORE: ${score}${newBestScore ? " ★ NEW BEST!" : `  (BEST: ${bestScore})`}`,
+    W / 2,
+    144
+  );
+
+  g.font = "700 26px 'Segoe UI', sans-serif";
+  g.fillStyle = "#c8dcff";
+  g.fillText(
+    `TIME: ${timeStr}${newBestTime ? " ★ FASTEST!" : `  •  FASTEST ESCAPE: ${bestTimeStr}`}`,
+    W / 2,
+    202
+  );
+
+  g.fillStyle = "#d9c2ff";
+  g.fillText(`SPECTERS BANISHED: ${ghostsBanished}  •  ROOMS CLEARED: ${isVictory ? 5 : currentRoomIdx}/5`, W / 2, 256);
+
+  g.font = "700 23px 'Segoe UI', sans-serif";
+  g.fillStyle = "#9ef6d4";
+  g.fillText(
+    isVictory
+      ? "Pinch or Gaze a 3D Lantern below: Descend to Nightmare Floor or Restart!"
+      : "Pinch, Tap, or Gaze the 3D Lantern below to relight your courage!",
+    W / 2,
+    326
+  );
+
+  endCardTex.needsUpdate = true;
+}
+
+function showEndPedestals(isVictory) {
+  gameState = isVictory ? "victory" : "gameover";
+  clearAllGhosts();
+
+  let newBestScore = false;
+  let newBestTime = false;
+  if (isVictory) {
+    const courageBonus = Math.round(courage * 5) * floorNum;
+    score += 500 * floorNum + courageBonus;
+    const tRounded = Math.round(runElapsed * 10) / 10;
+    newBestTime = vr.saveBest(tRounded, "_time", false);
+    vr.sfx.success();
+  } else {
+    vr.sfx.spooky();
+  }
+  newBestScore = vr.saveBest(score);
+
+  drawEndSummaryCard(isVictory, newBestScore, newBestTime);
+
+  // Place 3D End Rig ~1.9m ahead of player while keeping it cleanly inside room walls
+  if (!isVictory) {
+    vr.rig.position.x *= 0.35;
+    vr.rig.position.z = THREE.MathUtils.clamp(
+      vr.rig.position.z,
+      rooms[currentRoomIdx].cz - 1.4,
+      rooms[currentRoomIdx].cz + 1.4
+    );
+  }
+  const camFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(vr.camera.quaternion);
+  camFwd.y = 0;
+  if (camFwd.lengthSq() < 0.01) camFwd.set(0, 0, -1);
+  camFwd.normalize();
+
+  endRig.position.copy(vr.rig.position).addScaledVector(camFwd, 1.9);
+  if (!isVictory) {
+    const rm = rooms[currentRoomIdx];
+    endRig.position.x = THREE.MathUtils.clamp(endRig.position.x, -2.15, 2.15);
+    endRig.position.z = THREE.MathUtils.clamp(endRig.position.z, rm.zExit + 0.55, rm.cz + 2.65);
+  }
+  endRig.position.y = 0;
+  endRig.lookAt(vr.rig.position.x, 0, vr.rig.position.z);
+
+  if (isVictory) {
+    nightmareLanternWrap.visible = true;
+    nightmareLanternWrap.position.set(-0.55, 0, 0.15);
+    restartLanternWrap.position.set(0.55, 0, 0.15);
+  } else {
+    nightmareLanternWrap.visible = false;
+    restartLanternWrap.position.set(0, 0, 0.15);
+  }
+
+  endRig.visible = true;
+  syncRoomInteractives();
+}
+
+function startRun(targetFloor = 1, fullReset = true) {
+  scheduledEvents.length = 0;
+  clearAllGhosts();
+  endRig.visible = false;
+
+  floorNum = targetFloor;
+  if (fullReset) {
+    score = 0;
+    runElapsed = 0;
+    ghostsBanished = 0;
+  }
+  courage = 100;
+  currentRoomIdx = 0;
+  ghostSpawnTimer = targetFloor > 1 ? 3.6 : 5.2;
+  uvCooldown = 0;
+  uvFlashBoost = 0;
+
+  // Shift fog slightly blood-violet on Nightmare Floors
+  scene.fog.color.setHex(floorNum > 1 ? 0x110514 : 0x07050f);
+
+  for (const room of rooms) {
+    room.hasKey = false;
+    room.keyRevealed = false;
+    room.puzzleSolved = false;
+    room.doorOpened = false;
+    room.doorAngle = 0;
+    room.doorTargetAngle = 0;
+    room.doorRattle = 0;
+    room.doorPivot.rotation.y = 0;
+    room.keyGemMat.color.setHex(0x661a24);
+    room.sealGemMat.color.setHex(0x4b1a66);
+    if (room.spawnedKey) {
+      scene.remove(room.spawnedKey);
+      room.spawnedKey = null;
+    }
+    room.keyContainerIdx = Math.floor(Math.random() * room.containers.length);
+    for (const cont of room.containers) {
+      cont.opened = false;
+      cont.anim = 0;
+      cont.applyAnim(0);
+    }
+    if (room.resetPuzzle) room.resetPuzzle();
+  }
+
+  vr.rig.position.set(0, 0, rooms[0].cz + 1.25);
+  gameState = "playing";
+  syncRoomInteractives();
+
+  vr.sfx.powerup();
+  vr.toast(
+    floorNum > 1 ? `🔥 NIGHTMARE FLOOR ${floorNum} (${floorNum}X SCORE)!` : "🏚️ ESCAPE ALL 5 HAUNTED ROOMS!",
+    floorNum > 1 ? "#ff6eff" : "#b388ff",
+    2.0
+  );
+}
+
+function spawnGhostInCurrentRoom() {
+  if (gameState !== "playing") return;
+  const maxGhosts = currentRoomIdx >= 3 || floorNum > 1 ? 2 : 1;
+  if (activeGhosts.length >= maxGhosts) return;
+
+  const room = rooms[currentRoomIdx];
+  const isPoltergeist = floorNum > 1 || (currentRoomIdx >= 2 && Math.random() < 0.45);
+  const gh = createGhostEntity(isPoltergeist);
+  gh.speed *= 1 + (floorNum - 1) * 0.16;
+  gh.burnNeeded *= 1 + (floorNum - 1) * 0.1;
+
+  // Materialize near front/sides of room in front of player so it's dramatic & fair to spot
+  const side = Math.random() < 0.5 ? -1 : 1;
+  const sx = side * (1.45 + Math.random() * 1.15);
+  const sz = room.cz - 1.1 - Math.random() * 1.65;
+  gh.group.position.set(sx, 1.38, sz);
+
+  activeGhosts.push(gh);
+  vr.sfx.spooky();
+  vr.particles.emit({
+    pos: gh.group.position,
+    count: 20,
+    color: isPoltergeist ? 0xff4488 : 0x62efff,
+    speed: 2.2,
+    life: 0.65,
+    gravity: -0.4
+  });
+
+  if (ghostsBanished === 0 && activeGhosts.length === 1 && currentRoomIdx === 0) {
+    vr.toast("👻 SPECTER! Shine your Flashlight beam on it!", "#7cf6ff", 2.0);
+  }
+}
+
+function triggerUVBurst(beamOrigin, beamDir) {
+  if (uvCooldown > 0 || gameState !== "playing") return;
+  uvCooldown = 1.9;
+  uvFlashBoost = 1.0;
+  uvWaveT = 0;
+  uvWaveOrigin.copy(beamOrigin);
+  uvWaveQuat.copy(flashlightGroup.quaternion);
+
+  vr.sfx.lightning();
+  vr.vibrate(35);
+
+  let hitAny = false;
+  for (let i = activeGhosts.length - 1; i >= 0; i--) {
+    const gh = activeGhosts[i];
+    const toG = gh.group.position.clone().sub(beamOrigin);
+    const dist = toG.length();
+    if (dist < 8.5 && toG.normalize().dot(beamDir) > 0.68) {
+      hitAny = true;
+      gh.burn += 0.52;
+      // Push ghost backward
+      gh.group.position.addScaledVector(beamDir, 0.72);
+      gh.group.position.z = Math.max(rooms[currentRoomIdx].zExit + 0.55, gh.group.position.z);
+      vr.particles.emit({ pos: gh.group.position, count: 18, color: 0x99ffff, speed: 3.2, life: 0.55, gravity: 0.2 });
+    }
+  }
+  if (hitAny) {
+    vr.toast("⚡ UV FLASH SCORCH!", "#7cf6ff", 0.9);
+  }
+}
+
+// Initialize Floor 1
+startRun(1, true);
+
+// ---------------------------------------------------------------------------
+// Main 60-90Hz VR Frame Loop
+// ---------------------------------------------------------------------------
+const tmpVecA = new THREE.Vector3();
+const tmpVecB = new THREE.Vector3();
+const camOrigin = new THREE.Vector3();
+const camDir = new THREE.Vector3();
+const camRight = new THREE.Vector3();
+
+vr.start((dt, time) => {
+  // Process scheduled audio/FX events cleanly in sync with game loop
+  for (let i = scheduledEvents.length - 1; i >= 0; i--) {
+    scheduledEvents[i].t -= dt;
+    if (scheduledEvents[i].t <= 0) {
+      const fn = scheduledEvents[i].fn;
+      scheduledEvents.splice(i, 1);
+      fn();
+    }
+  }
+
+  // Camera world pose
+  camOrigin.setFromMatrixPosition(vr.camera.matrixWorld);
+  camDir.set(0, 0, -1).transformDirection(vr.camera.matrixWorld).normalize();
+  camRight.set(1, 0, 0).transformDirection(vr.camera.matrixWorld).normalize();
+
+  // 1. Update 3D Brass Flashlight Transform & Volumetric Beam
+  const h = vr.primaryHand;
+  const handsFreeGaze = vr.stereo && vr.gyroEnabled && !h.tracked;
+  const beamOrigin = tmpVecA;
+  const beamDir = tmpVecB;
+
+  if (handsFreeGaze) {
+    beamOrigin.copy(camOrigin).addScaledVector(camRight, 0.14).addScaledVector(camDir, 0.36);
+    beamOrigin.y -= 0.16;
+    const targetPt = camOrigin.clone().addScaledVector(camDir, 6.5);
+    beamDir.copy(targetPt).sub(beamOrigin).normalize();
+  } else {
+    beamOrigin.copy(h.worldPos);
+    beamDir.copy(h.forward).normalize();
+  }
+
+  flashlightGroup.position.copy(beamOrigin);
+  const aimPoint = beamOrigin.clone().addScaledVector(beamDir, 6.0);
+  flashlightGroup.lookAt(aimPoint);
+
+  flashSpot.position.copy(beamOrigin);
+  flashSpot.target.position.copy(aimPoint);
+
+  // UV Flash Burst input: Open Palm (Space), Point (Digit1), or Second Hand Open Palm
+  uvCooldown = Math.max(0, uvCooldown - dt);
+  uvFlashBoost = Math.max(0, uvFlashBoost - dt * 3.8);
+
+  if (
+    h.justOpenPalm ||
+    h.justPoint ||
+    (vr.hands[1] && vr.hands[1].active && (vr.hands[1].justOpenPalm || vr.hands[1].justAction))
+  ) {
+    triggerUVBurst(beamOrigin, beamDir);
+  }
+
+  // UV Shockwave Ring visual travel
+  if (uvWaveT >= 0) {
+    uvWaveT += dt * 2.8;
+    if (uvWaveT >= 1) {
+      uvWaveT = -1;
+      uvPulseMesh.visible = false;
+    } else {
+      uvPulseMesh.visible = true;
+      const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(uvWaveQuat);
+      uvPulseMesh.position.copy(uvWaveOrigin).addScaledVector(fwd, 0.3 + uvWaveT * 4.8);
+      uvPulseMesh.quaternion.copy(uvWaveQuat);
+      const s = 1 + uvWaveT * 6.5;
+      uvPulseMesh.scale.set(s, s, 1);
+      uvPulseMesh.material.opacity = (1 - uvWaveT) * 0.85;
+    }
+  }
+
+  // 2. Storm Lightning & Thunder Outside Stained-Glass Windows
+  stormTimer -= dt;
+  if (stormTimer <= 0) {
+    stormTimer = 13 + Math.random() * 10;
+    lightningFlash = 1.0;
+    scheduleEvent(0.14, () => { lightningFlash = 0.85; });
+    scheduleEvent(0.32, () => {
+      vr.sfx.explosion();
+      vr.vibrate(25);
+    });
+  }
+  lightningFlash = Math.max(0, lightningFlash - dt * 4.2);
+  stormLight.intensity = 0.42 + lightningFlash * 5.6;
+  for (const sw of stainedWindows) {
+    sw.userData.glassMat.emissiveIntensity = 0.58 + lightningFlash * 2.4;
+  }
+
+  // 3. Chandelier Candle Flicker & Active Room Dynamic PointLights
+  const activeRoom = rooms[currentRoomIdx];
+  const flickerA = 1 + Math.sin(time * 14.3) * 0.08 + Math.cos(time * 23.1) * 0.06;
+  const flickerB = 1 + Math.cos(time * 11.7) * 0.09;
+  chandelierLightA.position.lerp(activeRoom.chandelierPos, Math.min(1, dt * 6));
+  chandelierLightA.intensity = 3.3 * flickerA;
+
+  const nextRoom = rooms[Math.min(rooms.length - 1, currentRoomIdx + 1)];
+  chandelierLightB.position.lerp(nextRoom.chandelierPos, Math.min(1, dt * 6));
+  chandelierLightB.intensity = 2.1 * flickerB;
+
+  for (const ch of allChandeliers) {
+    const s = 0.92 + Math.sin(time * 16 + ch.position.z) * 0.14;
+    for (const fl of ch.userData.flames) fl.scale.set(1, s, 1);
+  }
+
+  // Subtle Grandfather Clock tick while in Grand Foyer
+  if (currentRoomIdx === 0 && gameState === "playing") {
+    clockTickAccum += dt;
+    if (clockTickAccum >= 1.0) {
+      clockTickAccum -= 1.0;
+      vr.sfx.tone(880, 0.018, "sine", 0.016);
+    }
+  }
+
+  // 4. Floating Dust Motes Drift Around Player
+  const dArr = dustGeo.attributes.position.array;
+  const centerZ = vr.rig.position.z - 1.5;
+  for (let i = 0; i < DUST_COUNT; i++) {
+    dArr[i * 3] += Math.sin(time * 0.6 + i) * 0.08 * dt;
+    dArr[i * 3 + 1] += Math.cos(time * 0.45 + i * 1.7) * 0.06 * dt;
+    if (dArr[i * 3 + 1] > 4.0) dArr[i * 3 + 1] = 0.3;
+    if (dArr[i * 3 + 1] < 0.25) dArr[i * 3 + 1] = 3.95;
+    let dz = dArr[i * 3 + 2] - centerZ;
+    if (dz > 3.8) dArr[i * 3 + 2] -= 7.6;
+    else if (dz < -3.8) dArr[i * 3 + 2] += 7.6;
+  }
+  dustGeo.attributes.position.needsUpdate = true;
+
+  // 5. Animate Doors, Containers, Floating Key & Room Puzzles
+  for (const rm of rooms) {
+    for (const cont of rm.containers) {
+      const targetA = cont.opened ? 1 : 0;
+      if (Math.abs(cont.anim - targetA) > 0.001 || (cont.isMusicBox && cont.opened)) {
+        cont.anim = THREE.MathUtils.lerp(cont.anim, targetA, Math.min(1, dt * 8));
+        cont.applyAnim(cont.anim);
+      }
+    }
+    if (rm.doorRattle > 0) {
+      rm.doorRattle = Math.max(0, rm.doorRattle - dt);
+      rm.doorPivot.rotation.y = Math.sin(time * 58) * rm.doorRattle * 0.14;
+    } else {
+      rm.doorAngle = THREE.MathUtils.lerp(rm.doorAngle, rm.doorTargetAngle, Math.min(1, dt * 4.5));
+      rm.doorPivot.rotation.y = rm.doorAngle;
+    }
+
+    if (rm.spawnedKey && !rm.hasKey) {
+      rm.spawnedKey.rotation.y += dt * 2.2;
+      rm.spawnedKey.position.y = rm.spawnedKey.userData.baseY + Math.sin(time * 3.4) * 0.06;
+      // Magnetic proximity auto-pickup when reaching your 3D hand right onto the Key!
+      for (const hand of vr.hands) {
+        if (hand.active && hand.worldPos.distanceTo(rm.spawnedKey.position) < 0.52) {
+          collectRoomKey(rm);
+          break;
+        }
+      }
+    }
+  }
+
+  if (activeRoom.updatePuzzle) {
+    activeRoom.updatePuzzle(dt, time);
+  }
+
+  // Belt key indicator
+  beltKeyHolder.visible = gameState === "playing" && activeRoom.hasKey && !activeRoom.doorOpened;
+  if (beltKeyHolder.visible) {
+    beltKeyMesh.rotation.y = time * 2.4;
+  }
+
+  // 6. Desktop WASD / Peace-Gesture Optional Micro-Walk Inside Active Room
+  if (gameState === "playing") {
+    runElapsed += dt;
+
+    let moveF = (vr.keys.KeyW ? 1 : 0) - (vr.keys.KeyS ? 1 : 0);
+    let moveS = (vr.keys.KeyD ? 1 : 0) - (vr.keys.KeyA ? 1 : 0);
+    if (h.peace) moveF = 0.75;
+
+    if (moveF !== 0 || moveS !== 0) {
+      const flatFwd = new THREE.Vector3(camDir.x, 0, camDir.z);
+      if (flatFwd.lengthSq() > 0.001) flatFwd.normalize();
+      const flatRight = new THREE.Vector3(-flatFwd.z, 0, flatFwd.x);
+      const step = 2.25 * dt;
+      vr.rig.position.addScaledVector(flatFwd, moveF * step);
+      vr.rig.position.addScaledVector(flatRight, moveS * step);
+
+      // Keep inside active room bounds & clear of Dining Hall center table
+      vr.rig.position.x = THREE.MathUtils.clamp(vr.rig.position.x, -1.95, 1.95);
+      vr.rig.position.z = THREE.MathUtils.clamp(
+        vr.rig.position.z,
+        activeRoom.cz - 2.35,
+        activeRoom.cz + 2.35
+      );
+      if (
+        currentRoomIdx === 3 &&
+        Math.abs(vr.rig.position.x) < 1.25 &&
+        Math.abs(vr.rig.position.z - (activeRoom.cz - 1.35)) < 0.85
+      ) {
+        vr.rig.position.z = activeRoom.cz - 0.5;
+      }
+    }
+  }
+
+  // 7. Smooth Doorway Glide Between Interconnected Rooms
+  if (gameState === "gliding") {
+    glideT = Math.min(1, glideT + dt * 0.65);
+    const s = glideT * glideT * (3 - 2 * glideT);
+    vr.rig.position.lerpVectors(glideFrom, glideTo, s);
+    if (glideMidX !== 0) {
+      vr.rig.position.x += Math.sin(s * Math.PI) * glideMidX;
+    }
+    vr.rig.position.y = Math.sin(s * Math.PI * 4) * 0.025;
+
+    if (glideT >= 1) {
+      vr.rig.position.copy(glideTo);
+      vr.rig.position.y = 0;
+      if (currentRoomIdx < rooms.length - 1) {
+        currentRoomIdx++;
+        ghostSpawnTimer = Math.max(2.6, 4.4 - currentRoomIdx * 0.35);
+        gameState = "playing";
+        syncRoomInteractives();
+      } else {
+        showEndPedestals(true);
+      }
+    }
+  }
+
+  // 8. Ghost Materialization, Flashlight Beam Burn & Courage Drain
+  let anyGhostInBeam = false;
+  let ghostCloseAlert = false;
+
+  if (gameState === "playing") {
+    ghostSpawnTimer -= dt;
+    if (ghostSpawnTimer <= 0) {
+      spawnGhostInCurrentRoom();
+      ghostSpawnTimer = Math.max(6.2, 11.5 - currentRoomIdx * 0.9 - (floorNum - 1) * 1.4);
+    }
+
+    // Pinching/Clicking while aiming directly at a ghost also pulses UV if off cooldown!
+    if (h.justAction && uvCooldown <= 0 && activeGhosts.length > 0) {
+      for (const gh of activeGhosts) {
+        const toG = gh.group.position.clone().sub(beamOrigin);
+        if (toG.length() < 8.5 && toG.normalize().dot(beamDir) > 0.84) {
+          triggerUVBurst(beamOrigin, beamDir);
+          break;
+        }
+      }
+    }
+
+    // Subtle ambient haunted mansion dread + ghost proximity drain
+    addCourage(-0.55 * dt);
+
+    const playerEye = camOrigin;
+    for (let i = activeGhosts.length - 1; i >= 0; i--) {
+      const gh = activeGhosts[i];
+      const gPos = gh.group.position;
+
+      // Face player
+      gh.group.lookAt(playerEye.x, gPos.y, playerEye.z);
+      gh.burnRing.lookAt(playerEye);
+
+      // Beam cone intersection check (generous volumetric cone + close-range halo)
+      const rel = tmpVecA.copy(gPos).sub(beamOrigin);
+      const dist = rel.length();
+      const fwdProj = rel.dot(beamDir);
+      const perpSq = Math.max(0, rel.lengthSq() - fwdProj * fwdProj);
+      const coneRadius = 0.52 + Math.max(0, fwdProj) * 0.36;
+      const inBeam = fwdProj > -0.15 && dist < 10.5 && perpSq <= coneRadius * coneRadius;
+
+      if (inBeam) {
+        anyGhostInBeam = true;
+        gh.burn += dt / gh.burnNeeded;
+        gh.sizzleTimer -= dt;
+        if (gh.sizzleTimer <= 0) {
+          gh.sizzleTimer = 0.13;
+          vr.sfx.tone(540 + gh.burn * 620, 0.08, "sawtooth", 0.045, 1.15);
+          vr.particles.emit({
+            pos: gPos,
+            count: 3,
+            color: 0x99ffff,
+            speed: 1.9,
+            life: 0.35,
+            gravity: -0.6
+          });
+        }
+      } else {
+        gh.burn = Math.max(0, gh.burn - dt * 0.24);
+      }
+
+      // Visual burn feedback on ghost
+      gh.cloakMat.color.copy(gh.baseColor).lerp(new THREE.Color(0xffffff), Math.min(1, gh.burn * 0.85));
+      gh.cloakMat.emissiveIntensity = 0.55 + gh.burn * 1.65;
+      gh.burnRing.material.opacity = gh.burn > 0.03 ? 0.35 + gh.burn * 0.65 : 0.0;
+      const ringScale = Math.max(0.2, 1.25 - gh.burn * 0.8);
+      gh.burnRing.scale.set(ringScale, ringScale, 1);
+
+      if (gh.burn >= 1.0) {
+        // Banished!
+        vr.particles.emit({
+          pos: gPos,
+          count: 36,
+          color: gh.isPoltergeist ? 0xff77cc : 0x7cf6ff,
+          speed: 3.8,
+          life: 0.78,
+          gravity: 0.6
+        });
+        scene.remove(gh.group);
+        activeGhosts.splice(i, 1);
+        ghostsBanished++;
+        const pts = (gh.isPoltergeist ? 220 : 150) * floorNum;
+        score += pts;
+        addCourage(10);
+        vr.sfx.powerup();
+        vr.vibrate([20, 25, 35]);
+        vr.toast(`👻 SPECTER BANISHED! +${pts}`, "#7cf6ff", 1.3);
+        continue;
+      }
+
+      // Sinister drift toward player (slowed & shuddering while under UV beam)
+      const toPlayer = new THREE.Vector3(
+        vr.rig.position.x - gPos.x,
+        0,
+        vr.rig.position.z - gPos.z
+      );
+      const horizDist = toPlayer.length();
+      if (horizDist > 0.01) toPlayer.divideScalar(horizDist);
+      const strafe = new THREE.Vector3(-toPlayer.z, 0, toPlayer.x);
+      const moveFactor = inBeam ? 0.28 : 1.0;
+
+      gPos.addScaledVector(toPlayer, gh.speed * moveFactor * dt);
+      gPos.addScaledVector(strafe, Math.sin(time * 2.4 + gh.phase) * 0.55 * moveFactor * dt);
+      gPos.y = 1.35 + Math.sin(time * 3.1 + gh.phase) * 0.14;
+      if (inBeam) {
+        gPos.x += (Math.random() - 0.5) * 0.04;
+        gPos.y += (Math.random() - 0.5) * 0.04;
+      }
+
+      gh.armL.rotation.x = Math.PI * 0.38 + Math.sin(time * 4 + gh.phase) * 0.16;
+      gh.armR.rotation.x = Math.PI * 0.38 - Math.sin(time * 4 + gh.phase) * 0.16;
+
+      if (horizDist < 2.2) {
+        ghostCloseAlert = true;
+        addCourage(-2.6 * dt);
+      }
+      if (horizDist < 1.08) {
+        // Spectral chill strike — drains courage & dissipates in icy mist
+        addCourage(-17);
+        vr.sfx.hit();
+        vr.vibrate(65);
+        vr.particles.emit({ pos: gPos, count: 24, color: 0xff3b5c, speed: 3.0, life: 0.6, gravity: 0.5 });
+        scene.remove(gh.group);
+        activeGhosts.splice(i, 1);
+        vr.toast("❄️ SPECTRAL CHILL! -17% COURAGE!", "#ff5c77", 1.4);
+      }
+    }
+
+    if (courage <= 0) {
+      courage = 0;
+      showEndPedestals(false);
+    }
+  }
+
+  // Flashlight beam color & intensity responds to Ghost Burn + UV Flash Boost
+  if (uvFlashBoost > 0.02 || anyGhostInBeam) {
+    flashSpot.color.setHex(0x8cf8ff);
+    flashSpot.intensity = 13.5 + uvFlashBoost * 12;
+    flashlightGroup.userData.coneMat.opacity = 0.2 + uvFlashBoost * 0.18;
+    flashlightGroup.userData.lensMat.color.setHex(0x99ffff);
+  } else {
+    flashSpot.color.setHex(0xfff0d4);
+    flashSpot.intensity = 11.5;
+    flashlightGroup.userData.coneMat.opacity = 0.13;
+    flashlightGroup.userData.lensMat.color.setHex(0xfff8e0);
+  }
+
+  // Animate End-of-Run 3D Lanterns
+  if (endRig.visible) {
+    const bob = Math.sin(time * 3.0) * 0.04;
+    restartLanternWrap.userData.lantern.position.y = 1.16 + bob;
+    nightmareLanternWrap.userData.lantern.position.y = 1.16 - bob;
+  }
+
+  // 9. Stereo-Safe 3D Visor HUD Update (Throttled Quantized Values to Avoid Canvas Redraw Churn)
+  const cPct = Math.round(courage);
+  const barCol = cPct > 55 ? "#4cff9a" : cPct > 28 ? "#ffb300" : "#ff4d5a";
+  const floorTag = floorNum > 1 ? `F${floorNum} • ` : "";
+
+  let subLine = "";
+  if (gameState === "victory") {
+    subLine = "ESCAPED! Gaze or Pinch a 3D Lantern ahead to Continue or Restart";
+  } else if (gameState === "gameover") {
+    subLine = "COURAGE LOST! Gaze or Pinch the 3D Lantern ahead to Restart";
+  } else if (gameState === "gliding") {
+    subLine = "Stepping through the unlocked doorway...";
+  } else {
+    const keyTag = activeRoom.hasKey ? "🔑 Key ✓" : activeRoom.keyRevealed ? "🔑 Grab Key!" : "🔍 Find Key";
+    const sealTag = activeRoom.puzzleSolved ? "🔮 Seal ✓" : activeRoom.puzzleHint;
+    subLine = activeRoom.hasKey && activeRoom.puzzleSolved
+      ? "🚪 DOOR UNLOCKED! Pinch or Gaze the Wooden Door to Escape!"
+      : `${keyTag}  •  ${sealTag}`;
+  }
+
+  vr.setHUD({
+    left: `🕯️ ${cPct}% ${activeRoom.hasKey ? "🔑" : ""}`,
+    center: `${floorTag}ROOM ${currentRoomIdx + 1}/5 • ${activeRoom.name}`,
+    right: `SCORE ${score}`,
+    sub: subLine,
+    bar: cPct / 100,
+    barColor: barCol,
+    barLabel: uvCooldown > 0.1 ? `COURAGE ${cPct}%  •  UV RECHARGE` : `COURAGE ${cPct}%  •  UV READY (PALM / 1)`,
+    alert: ghostCloseAlert || cPct <= 25
+  });
+});
+</script>
+</body>
+</html>

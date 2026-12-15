@@ -1,0 +1,2948 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Zombie Apocalypse VR – VR Arcade</title>
+</head>
+<body>
+<script type="module">
+import * as THREE from "../../lib/three.module.min.js";
+import { VREngine } from "../../engine/vr-engine.js";
+
+// ============================================================================
+// 1. VR ENGINE INITIALIZATION
+// ============================================================================
+const vr = new VREngine({
+  id: "05-zombie-apocalypse",
+  title: "Zombie Apocalypse VR",
+  icon: "🧟",
+  subtitle:
+    "Hold the fortified twilight shelter across 3 breach windows! Aim & fire tactical weapons for 2.5x headshots, reload at your waist ammo pouch, scavenge supply drops, and hammer scrap planks onto barricades.",
+  accent: "#ff4d5a",
+  eyeHeight: 1.6,
+  fov: 76,
+  far: 240,
+  numHands: 2,
+  ambientPreset: "spooky",
+  instructions: [
+    ["👌 Pinch / Fist / Click", "Fire weapon (hold for rapid/auto fire; aim head for 2.5x crit)"],
+    ["👇 Waist Pouch / Flick / Space", "Lower hand to Ammo Pouch, flick down, or gaze Reload Orb"],
+    ["🔧 Grab / Gaze Barricade", "Spend Scrap to hammer steel/wood planks onto damaged windows"],
+    ["📦 Shoot / Gaze Supply Drops", "Collect Ammo Overcharge, Medkits, Scrap & Weapon Upgrades"]
+  ]
+});
+
+const scene = vr.scene;
+const camera = vr.camera;
+const rig = vr.rig;
+
+// Hide default faint cyan hand laser on primary hand because our 3D weapon has a crisp tactical laser sight
+if (vr.handMeshes && vr.handMeshes[0] && vr.handMeshes[0].beam) {
+  vr.handMeshes[0].beam.visible = false;
+}
+
+// ============================================================================
+// 2. PROCEDURAL TEXTURES, MATERIALS & CUSTOM SFX
+// ============================================================================
+scene.environment = vr.gfx.makeEnvMap(0x3a4f7c, 0x1d192b, 0x09070d);
+scene.fog = new THREE.FogExp2(0x0f0c16, 0.021);
+
+const sky = vr.gfx.skyDome(0x080f24, 0x1e182e, 0x09060b, 380, 165);
+scene.add(sky);
+
+const texConcrete = vr.gfx.noiseTexture("#343741", "#23252d", 650);
+texConcrete.repeat.set(4, 4);
+
+const texAsphalt = vr.gfx.noiseTexture("#1c1e26", "#111319", 800);
+texAsphalt.repeat.set(14, 14);
+
+const texWood = vr.gfx.noiseTexture("#6e4c2e", "#462e1a", 450);
+texWood.repeat.set(2, 1);
+
+const texSteel = vr.gfx.noiseTexture("#53606e", "#2d353f", 420);
+texSteel.repeat.set(2, 1);
+
+const texBunkerPanel = vr.gfx.gridTexture("#191d26", "#2b3344", 8, 2);
+texBunkerPanel.repeat.set(4, 2);
+
+const texCityWin = vr.gfx.gridTexture("#0d0e16", "#ff9d3b", 6, 2);
+texCityWin.repeat.set(2, 5);
+
+const glowRed = vr.gfx.glowTexture("#ff2a3a");
+const glowOrange = vr.gfx.glowTexture("#ff7b1c");
+const glowGreen = vr.gfx.glowTexture("#5cff2a");
+const glowCyan = vr.gfx.glowTexture("#00e5ff");
+const glowPurple = vr.gfx.glowTexture("#e040fb");
+const glowMoon = vr.gfx.glowTexture("#c8dcff");
+const glowMuzzle = vr.gfx.glowTexture("#ffd269");
+
+function makeSignTexture(lines, bg = "#151922", border = "#ff4d5a", textCol = "#ffffff", w = 512, h = 160) {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const g = c.getContext("2d");
+  g.fillStyle = bg;
+  g.strokeStyle = border;
+  g.lineWidth = 6;
+  g.beginPath();
+  g.roundRect(8, 8, w - 16, h - 16, 18);
+  g.fill();
+  g.stroke();
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  lines.forEach((ln, idx) => {
+    g.font = ln.font || (idx === 0 ? "900 32px 'Segoe UI', sans-serif" : "700 22px 'Segoe UI', sans-serif");
+    g.fillStyle = ln.color || (idx === 0 ? textCol : "#b8cde8");
+    const y = lines.length === 1 ? h * 0.5 : (h / (lines.length + 1)) * (idx + 1);
+    g.fillText(ln.text, w * 0.5, y);
+  });
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return { canvas: c, ctx: g, tex: t };
+}
+
+// Synthesized Tactical Audio Effects
+function sfxGunshot(tier, overcharged) {
+  if (tier === 1) {
+    // Crisp tactical 9mm crack
+    vr.sfx.noise(0.13, overcharged ? 2100 : 1650, 1.1, 0.32, "bandpass");
+    vr.sfx.tone(overcharged ? 260 : 195, 0.11, "sawtooth", 0.18, 0.28);
+  } else if (tier === 2) {
+    // Booming 12-gauge combat shotgun blast
+    vr.sfx.noise(0.26, 520, 0.65, 0.42, "lowpass");
+    vr.sfx.noise(0.14, 1900, 1.2, 0.22, "bandpass");
+    vr.sfx.tone(125, 0.22, "sawtooth", 0.22, 0.32);
+  } else {
+    // High-velocity pulse assault carbine bark
+    vr.sfx.noise(0.11, 2400, 1.4, 0.28, "bandpass");
+    vr.sfx.tone(overcharged ? 420 : 320, 0.1, "square", 0.15, 0.3);
+  }
+}
+
+function sfxDryClick() {
+  vr.sfx.tone(1320, 0.035, "square", 0.09, 0.7);
+}
+
+function sfxSlideRack() {
+  vr.sfx.noise(0.055, 2500, 2.6, 0.18, "bandpass");
+  vr.sfx.tone(360, 0.07, "triangle", 0.13, 1.45);
+  setTimeout(() => {
+    vr.sfx.noise(0.05, 3400, 2.4, 0.18, "highpass");
+    vr.sfx.tone(620, 0.08, "sawtooth", 0.13, 1.5);
+  }, 145);
+}
+
+function sfxHeadshot() {
+  vr.sfx.noise(0.14, 1800, 1.5, 0.24, "bandpass");
+  vr.sfx.tone(880, 0.08, "triangle", 0.14, 1.5);
+  setTimeout(() => vr.sfx.tone(1320, 0.13, "sine", 0.14, 1.2), 45);
+}
+
+function sfxHelmetClang() {
+  vr.sfx.tone(1520, 0.12, "triangle", 0.15, 0.76);
+  vr.sfx.noise(0.06, 3800, 3.5, 0.14, "bandpass");
+}
+
+function sfxRepair() {
+  vr.sfx.tone(280, 0.09, "square", 0.15, 0.65);
+  vr.sfx.noise(0.1, 1400, 1.8, 0.22, "bandpass");
+  setTimeout(() => {
+    vr.sfx.tone(540, 0.11, "triangle", 0.14, 1.35);
+  }, 90);
+}
+
+function sfxZombieGroan(kind) {
+  const base = kind === "runner" ? 195 : kind === "riot" ? 78 : kind === "boomer" ? 95 : 125;
+  vr.sfx.tone(base + Math.random() * 22, 0.34, "sawtooth", 0.06, 0.74);
+}
+
+// ============================================================================
+// 3. LIGHTING, MOON & RUINED STREET EXTERIOR + FORTIFIED SHELTER INTERIOR
+// ============================================================================
+const hemiLight = new THREE.HemisphereLight(0x6e85c2, 0x261a18, 0.72);
+scene.add(hemiLight);
+
+const moonLight = new THREE.DirectionalLight(0x9bb8ff, 1.15);
+moonLight.position.set(-18, 34, -55);
+scene.add(moonLight);
+
+// Eerie Full Moon + Halo in twilight sky
+const moonGroup = new THREE.Group();
+moonGroup.position.set(-22, 38, -110);
+moonGroup.lookAt(0, 1.6, 0);
+const moonDisc = new THREE.Mesh(
+  new THREE.CircleGeometry(6.2, 28),
+  new THREE.MeshBasicMaterial({ color: 0xeaf2ff, fog: false })
+);
+const moonHalo = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: glowMoon,
+    color: 0x99bbff,
+    transparent: true,
+    opacity: 0.62,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false
+  })
+);
+moonHalo.scale.set(34, 34, 1);
+moonGroup.add(moonDisc, moonHalo);
+scene.add(moonGroup);
+
+// Warm interior bunker work-light + emergency red ceiling light
+const bunkerWarmLight = new THREE.PointLight(0xffb266, 1.15, 9.5);
+bunkerWarmLight.position.set(1.7, 2.35, 0.6);
+scene.add(bunkerWarmLight);
+
+const emergencyLight = new THREE.PointLight(0xff2a3a, 0.4, 8.5);
+emergencyLight.position.set(0, 2.65, -1.1);
+scene.add(emergencyLight);
+
+// Dynamic Muzzle Flash Light
+const muzzleLight = new THREE.PointLight(0xffaa33, 0, 11);
+scene.add(muzzleLight);
+
+// Raycast wall blockers (prevent shooting through concrete bunker pillars/walls while keeping window embrasures open)
+const wallColliders = [];
+
+// ---- Street Ground & Ruined Environment ----
+const envGroup = new THREE.Group();
+scene.add(envGroup);
+
+const streetMat = new THREE.MeshStandardMaterial({
+  map: texAsphalt,
+  roughness: 0.9,
+  metalness: 0.08
+});
+const streetMesh = new THREE.Mesh(new THREE.PlaneGeometry(110, 110), streetMat);
+streetMesh.rotation.x = -Math.PI / 2;
+streetMesh.position.set(0, -0.02, -36);
+envGroup.add(streetMesh);
+
+// Faded yellow road center stripes
+const stripeMat = new THREE.MeshBasicMaterial({ color: 0x9a7b2c });
+for (let i = 0; i < 9; i++) {
+  const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 2.2), stripeMat);
+  dash.rotation.x = -Math.PI / 2;
+  dash.position.set(0, 0.002, -7 - i * 4.5);
+  envGroup.add(dash);
+}
+
+// Sidewalks & Rubble Chunks
+const concreteMat = new THREE.MeshStandardMaterial({
+  map: texConcrete,
+  roughness: 0.85,
+  metalness: 0.12
+});
+const darkMetalMat = new THREE.MeshStandardMaterial({
+  map: texSteel,
+  color: 0x5c6672,
+  roughness: 0.42,
+  metalness: 0.78
+});
+const rustMat = new THREE.MeshStandardMaterial({
+  map: texWood,
+  color: 0x6c3d28,
+  roughness: 0.75,
+  metalness: 0.45
+});
+
+// Concrete street barriers & scattered rubble
+const barrierPositions = [
+  [-5.6, -9.5, 0.35],
+  [5.8, -10.5, -0.4],
+  [-3.8, -17.5, -0.22],
+  [4.3, -19.0, 0.28],
+  [0.4, -25.5, 0.08]
+];
+for (const [bx, bz, brot] of barrierPositions) {
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.82, 0.52), concreteMat);
+  bar.position.set(bx, 0.4, bz);
+  bar.rotation.y = brot;
+  envGroup.add(bar);
+}
+
+for (let i = 0; i < 24; i++) {
+  const ang = (i / 24) * Math.PI * 1.1 - Math.PI * 0.55;
+  const dist = 5.5 + (i % 7) * 3.4 + (i * 1.7) % 3;
+  const chunk = new THREE.Mesh(
+    new THREE.DodecahedronGeometry(0.18 + (i % 4) * 0.09, 0),
+    i % 3 === 0 ? darkMetalMat : concreteMat
+  );
+  chunk.position.set(Math.sin(ang) * dist * 0.85, 0.12, -Math.cos(ang) * dist);
+  chunk.rotation.set(i * 0.7, i * 1.3, i * 0.4);
+  chunk.scale.y = 0.65;
+  envGroup.add(chunk);
+}
+
+// Abandoned Wrecked Vehicles in the street
+const hazardHeadlights = [];
+function buildWreckedCar(x, z, rotY, bodyHex) {
+  const car = new THREE.Group();
+  car.position.set(x, 0, z);
+  car.rotation.y = rotY;
+  const carMat = new THREE.MeshStandardMaterial({
+    color: bodyHex,
+    roughness: 0.6,
+    metalness: 0.55
+  });
+  const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.68, 4.1), carMat);
+  chassis.position.y = 0.56;
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.62, 2.05), carMat);
+  cabin.position.set(0, 1.15, -0.2);
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x111a24,
+    roughness: 0.2,
+    metalness: 0.85
+  });
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.46, 1.72), glassMat);
+  glass.position.set(0, 1.16, -0.2);
+  car.add(chassis, cabin, glass);
+
+  const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 12);
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x16181d, roughness: 0.9 });
+  for (const [wx, wz] of [[-0.95, -1.28], [0.95, -1.28], [-0.95, 1.28], [0.95, 1.28]]) {
+    const w = new THREE.Mesh(wheelGeo, wheelMat);
+    w.rotation.z = Math.PI / 2;
+    w.position.set(wx, 0.34, wz);
+    car.add(w);
+  }
+
+  // Blinking amber hazard headlight sprite
+  const hlMat = new THREE.SpriteMaterial({
+    map: glowOrange,
+    color: 0xffaa22,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const hl = new THREE.Sprite(hlMat);
+  hl.scale.set(0.85, 0.85, 1);
+  hl.position.set(0.66, 0.62, 2.1);
+  car.add(hl);
+  hazardHeadlights.push(hl);
+
+  envGroup.add(car);
+}
+buildWreckedCar(-6.8, -14.2, 0.48, 0x3b4856);
+buildWreckedCar(7.2, -16.8, -0.62, 0x4e2d2c);
+
+// Ruined City Skyline Silhouettes around street perimeter
+const buildingWinMat = new THREE.MeshBasicMaterial({
+  map: texCityWin,
+  color: 0xffa64d,
+  transparent: true,
+  opacity: 0.55
+});
+const skylineSpecs = [
+  [-17, -22, 7, 15, 7],
+  [-15, -36, 8, 22, 8],
+  [-8, -46, 7, 19, 7],
+  [0, -52, 9, 25, 8],
+  [9, -45, 7, 18, 7],
+  [16, -34, 8, 21, 8],
+  [17, -21, 7, 14, 7],
+  [-20, -10, 6, 12, 7],
+  [20, -10, 6, 13, 7]
+];
+for (const [bx, bz, bw, bh, bd] of skylineSpecs) {
+  const bMat = new THREE.MeshStandardMaterial({
+    color: 0x12141e,
+    roughness: 0.92,
+    metalness: 0.15
+  });
+  const b = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), bMat);
+  b.position.set(bx, bh * 0.5, bz);
+  envGroup.add(b);
+
+  // Glowing survivor/fire window facade facing shelter
+  const winPane = new THREE.Mesh(new THREE.PlaneGeometry(bw * 0.72, bh * 0.72), buildingWinMat);
+  winPane.position.set(bx, bh * 0.52, bz + bd * 0.5 + 0.05);
+  if (Math.abs(bx) > 14 && bz > -26) {
+    winPane.position.set(bx + (bx < 0 ? bw * 0.5 + 0.05 : -bw * 0.5 - 0.05), bh * 0.52, bz);
+    winPane.rotation.y = bx < 0 ? Math.PI / 2 : -Math.PI / 2;
+  }
+  envGroup.add(winPane);
+}
+
+// Burning Barrels with Dynamic Firelight & Animated Flames
+const fireBarrels = [];
+function buildBurningBarrel(x, z, hasLight) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.92, 14), rustMat);
+  drum.position.y = 0.46;
+  const rim1 = new THREE.Mesh(new THREE.TorusGeometry(0.345, 0.022, 6, 16), darkMetalMat);
+  rim1.rotation.x = Math.PI / 2;
+  rim1.position.y = 0.32;
+  const rim2 = rim1.clone();
+  rim2.position.y = 0.64;
+  const embers = new THREE.Mesh(
+    new THREE.CircleGeometry(0.31, 12),
+    new THREE.MeshBasicMaterial({ color: 0xff5500 })
+  );
+  embers.rotation.x = -Math.PI / 2;
+  embers.position.y = 0.91;
+  g.add(drum, rim1, rim2, embers);
+
+  const flames = [];
+  for (let k = 0; k < 3; k++) {
+    const sp = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowOrange,
+        color: k === 0 ? 0xffe066 : 0xff6611,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    sp.position.set((k - 1) * 0.08, 1.15 + k * 0.14, 0);
+    sp.scale.set(0.85 - k * 0.14, 1.25 + k * 0.18, 1);
+    g.add(sp);
+    flames.push(sp);
+  }
+
+  let light = null;
+  if (hasLight) {
+    light = new THREE.PointLight(0xff7722, 2.4, 13);
+    light.position.set(0, 1.35, 0);
+    g.add(light);
+  }
+
+  envGroup.add(g);
+  fireBarrels.push({ group: g, flames, light, phase: Math.random() * 10 });
+}
+buildBurningBarrel(-3.6, -7.8, true);
+buildBurningBarrel(3.7, -8.4, true);
+buildBurningBarrel(-0.6, -15.6, true);
+buildBurningBarrel(6.4, -22.0, false);
+
+// Damaged Flickering Streetlamps with Volumetric Light Cones
+const streetLamps = [];
+function buildStreetLamp(x, z, rotY) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.rotation.y = rotY;
+
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 5.2, 10), darkMetalMat);
+  pole.position.y = 2.6;
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.08, 0.08), darkMetalMat);
+  arm.position.set(0.62, 5.15, 0);
+  const head = new THREE.Mesh(
+    new THREE.BoxGeometry(0.42, 0.12, 0.24),
+    new THREE.MeshStandardMaterial({
+      color: 0xffe0a3,
+      emissive: 0xffaa44,
+      emissiveIntensity: 1.8
+    })
+  );
+  head.position.set(1.2, 5.1, 0);
+
+  // Volumetric light cone
+  const coneMat = new THREE.MeshBasicMaterial({
+    color: 0xffb85c,
+    transparent: true,
+    opacity: 0.075,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(2.4, 5.05, 16, 1, true), coneMat);
+  cone.position.set(1.2, 2.55, 0);
+
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowOrange,
+      color: 0xffcc77,
+      transparent: true,
+      opacity: 0.75,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  halo.position.set(1.2, 5.02, 0);
+  halo.scale.set(1.6, 1.6, 1);
+
+  g.add(pole, arm, head, cone, halo);
+  envGroup.add(g);
+  streetLamps.push({ head, coneMat, halo, phase: Math.random() * 12 });
+}
+buildStreetLamp(-6.2, -11.8, 0.2);
+buildStreetLamp(6.2, -13.2, Math.PI - 0.2);
+buildStreetLamp(-5.8, -24.5, 0.1);
+
+// Drifting Ash & Floating Ember Motes
+const ASH_COUNT = 210;
+const ashGeo = new THREE.BufferGeometry();
+const ashPos = new Float32Array(ASH_COUNT * 3);
+const ashCol = new Float32Array(ASH_COUNT * 3);
+const ashSeed = new Float32Array(ASH_COUNT);
+for (let i = 0; i < ASH_COUNT; i++) {
+  ashPos[i * 3] = (Math.random() - 0.5) * 26;
+  ashPos[i * 3 + 1] = Math.random() * 7.5;
+  ashPos[i * 3 + 2] = 2.5 - Math.random() * 32;
+  ashSeed[i] = Math.random() * Math.PI * 2;
+  const isEmber = i % 4 === 0;
+  ashCol[i * 3] = isEmber ? 1.0 : 0.62;
+  ashCol[i * 3 + 1] = isEmber ? 0.48 : 0.64;
+  ashCol[i * 3 + 2] = isEmber ? 0.15 : 0.72;
+}
+ashGeo.setAttribute("position", new THREE.BufferAttribute(ashPos, 3));
+ashGeo.setAttribute("color", new THREE.BufferAttribute(ashCol, 3));
+const ashPoints = new THREE.Points(
+  ashGeo,
+  new THREE.PointsMaterial({
+    size: 0.13,
+    map: vr.gfx.glowTexture("#ffffff"),
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.75,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+ashPoints.frustumCulled = false;
+scene.add(ashPoints);
+
+// ---- Fortified Survivor Shelter Interior (360° Bunker) ----
+const shelterGroup = new THREE.Group();
+scene.add(shelterGroup);
+
+const bunkerWallMat = new THREE.MeshStandardMaterial({
+  map: texBunkerPanel,
+  roughness: 0.72,
+  metalness: 0.35
+});
+
+// Bunker Floor & Ceiling
+const bunkerFloor = new THREE.Mesh(
+  new THREE.CylinderGeometry(4.6, 4.6, 0.14, 12),
+  new THREE.MeshStandardMaterial({ map: texConcrete, roughness: 0.88, metalness: 0.15 })
+);
+bunkerFloor.position.set(0, -0.06, -0.2);
+shelterGroup.add(bunkerFloor);
+wallColliders.push(bunkerFloor);
+
+const bunkerCeiling = new THREE.Mesh(
+  new THREE.CylinderGeometry(4.7, 4.7, 0.18, 12),
+  bunkerWallMat
+);
+bunkerCeiling.position.set(0, 2.95, -0.2);
+shelterGroup.add(bunkerCeiling);
+
+// Overhead Steel Rafters
+for (let r = -1; r <= 1; r++) {
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.16, 0.22), darkMetalMat);
+  beam.position.set(0, 2.8, r * 1.45 - 0.4);
+  shelterGroup.add(beam);
+}
+
+// Rear & Side Fortified Bunker Walls (360° enclosure behind the 3 front breach bays)
+const rearWallSpecs = [
+  { pos: [0, 1.45, 3.25], rotY: 0, w: 4.8 },
+  { pos: [-3.35, 1.45, 1.85], rotY: 0.85, w: 3.6 },
+  { pos: [3.35, 1.45, 1.85], rotY: -0.85, w: 3.6 },
+  { pos: [-4.05, 1.45, -0.45], rotY: 1.42, w: 2.6 },
+  { pos: [4.05, 1.45, -0.45], rotY: -1.42, w: 2.6 }
+];
+for (const ws of rearWallSpecs) {
+  const wm = new THREE.Mesh(new THREE.BoxGeometry(ws.w, 2.95, 0.28), bunkerWallMat);
+  wm.position.set(ws.pos[0], ws.pos[1], ws.pos[2]);
+  wm.rotation.y = ws.rotY;
+  shelterGroup.add(wm);
+  wallColliders.push(wm);
+}
+
+// Reinforced Quarantine Back Door + Sign (visible when turning around 180° in VR!)
+const backDoor = new THREE.Mesh(new THREE.BoxGeometry(1.55, 2.25, 0.12), darkMetalMat);
+backDoor.position.set(0, 1.15, 3.08);
+shelterGroup.add(backDoor);
+
+const quarantineSign = makeSignTexture(
+  [
+    { text: "SAFEHOUSE // SECTOR 05", color: "#ff5252" },
+    { text: "DEFEND ALL 3 BREACH WINDOWS", color: "#d5e4ff" }
+  ],
+  "#121620",
+  "#ff4d5a"
+);
+const signMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(1.38, 0.42),
+  new THREE.MeshBasicMaterial({ map: quarantineSign.tex })
+);
+signMesh.position.set(0, 1.72, 3.01);
+signMesh.rotation.y = Math.PI;
+shelterGroup.add(signMesh);
+
+// Side Survivor Workbench, Radio Unit & Sandbag Trim inside Bunker
+const benchGroup = new THREE.Group();
+benchGroup.position.set(2.35, 0, 1.15);
+benchGroup.rotation.y = -1.15;
+const benchTop = new THREE.Mesh(
+  new THREE.BoxGeometry(1.7, 0.1, 0.72),
+  new THREE.MeshStandardMaterial({ map: texWood, roughness: 0.8 })
+);
+benchTop.position.y = 0.86;
+benchGroup.add(benchTop);
+for (const [lx, lz] of [[-0.74, -0.28], [0.74, -0.28], [-0.74, 0.28], [0.74, 0.28]]) {
+  const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.85, 0.1), darkMetalMat);
+  leg.position.set(lx, 0.425, lz);
+  benchGroup.add(leg);
+}
+// Field Radio + Glowing Dial + Lantern on Workbench
+const radioBox = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.26, 0.28), darkMetalMat);
+radioBox.position.set(-0.35, 1.04, 0);
+const radioScreen = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.24, 0.1),
+  new THREE.MeshBasicMaterial({ color: 0x38ef7d })
+);
+radioScreen.position.set(-0.35, 1.06, 0.145);
+const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.012, 0.62, 6), darkMetalMat);
+antenna.position.set(-0.52, 1.38, -0.06);
+const lantern = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.09, 0.11, 0.24, 10),
+  new THREE.MeshStandardMaterial({ color: 0xffe0a3, emissive: 0xff9933, emissiveIntensity: 1.7 })
+);
+lantern.position.set(0.45, 1.03, 0.05);
+benchGroup.add(radioBox, radioScreen, antenna, lantern);
+shelterGroup.add(benchGroup);
+
+// ============================================================================
+// 4. THREE BREACH WINDOW BAYS, BARRICADE PLANKS & INTERACTIVE REPAIR NODES
+// ============================================================================
+const sandbagMat = new THREE.MeshStandardMaterial({
+  color: 0x7b6d54,
+  roughness: 0.94,
+  metalness: 0.04
+});
+const plankWoodMat = new THREE.MeshStandardMaterial({
+  map: texWood,
+  color: 0x9c6e44,
+  roughness: 0.8,
+  metalness: 0.1
+});
+const plankSteelMat = new THREE.MeshStandardMaterial({
+  map: texSteel,
+  color: 0x7b93ad,
+  emissive: 0x0b2236,
+  emissiveIntensity: 0.35,
+  roughness: 0.35,
+  metalness: 0.82
+});
+
+const BAY_DEFS = [
+  { id: 0, name: "LEFT", pos: new THREE.Vector3(-2.68, 0, -2.48), rotY: 0.58 },
+  { id: 1, name: "CENTER", pos: new THREE.Vector3(0, 0, -3.32), rotY: 0 },
+  { id: 2, name: "RIGHT", pos: new THREE.Vector3(2.68, 0, -2.48), rotY: -0.58 }
+];
+
+const bays = [];
+
+for (const def of BAY_DEFS) {
+  const bayGroup = new THREE.Group();
+  bayGroup.position.copy(def.pos);
+  bayGroup.rotation.y = def.rotY;
+  shelterGroup.add(bayGroup);
+
+  // Lower fortified wall + sandbags (y: 0..0.82)
+  const lowWall = new THREE.Mesh(new THREE.BoxGeometry(2.48, 0.84, 0.36), concreteMat);
+  lowWall.position.set(0, 0.42, 0);
+  bayGroup.add(lowWall);
+  wallColliders.push(lowWall);
+
+  // Stacked sandbags on exterior & interior sill
+  for (let row = 0; row < 2; row++) {
+    for (let col = -1; col <= 1; col++) {
+      const sb = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.38, 4, 8), sandbagMat);
+      sb.rotation.z = Math.PI / 2;
+      sb.scale.set(1, 1, 0.72);
+      sb.position.set(col * 0.62 + (row % 2) * 0.14, 0.22 + row * 0.22, -0.24);
+      bayGroup.add(sb);
+    }
+  }
+
+  // Left & Right Concrete Window Pillars
+  const leftPillar = new THREE.Mesh(new THREE.BoxGeometry(0.42, 2.15, 0.38), concreteMat);
+  leftPillar.position.set(-1.05, 1.88, 0);
+  const rightPillar = new THREE.Mesh(new THREE.BoxGeometry(0.42, 2.15, 0.38), concreteMat);
+  rightPillar.position.set(1.05, 1.88, 0);
+  // Top Lintel
+  const topLintel = new THREE.Mesh(new THREE.BoxGeometry(2.52, 0.62, 0.4), concreteMat);
+  topLintel.position.set(0, 2.66, 0);
+
+  // Steel Window Sill
+  const sill = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.08, 0.44), darkMetalMat);
+  sill.position.set(0, 0.84, 0);
+  bayGroup.add(leftPillar, rightPillar, topLintel, sill);
+  wallColliders.push(leftPillar, rightPillar, topLintel);
+
+  // Overhead Emergency Breach Beacon Light
+  const beaconMat = new THREE.MeshStandardMaterial({
+    color: 0x00e5ff,
+    emissive: 0x00b8d4,
+    emissiveIntensity: 1.3,
+    roughness: 0.2
+  });
+  const beaconMesh = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 8), beaconMat);
+  beaconMesh.position.set(0, 2.42, 0.22);
+  const beaconSprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowCyan,
+      color: 0x00e5ff,
+      transparent: true,
+      opacity: 0.6,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  beaconSprite.position.set(0, 2.42, 0.25);
+  beaconSprite.scale.set(0.65, 0.65, 1);
+  bayGroup.add(beaconMesh, beaconSprite);
+
+  // 4 Barricade Planks leaving a clean eye-level tactical firing embrasure at y = 1.33..1.80!
+  const plankYs = [0.98, 1.24, 1.9, 2.16];
+  const plankTilts = [0.03, -0.025, 0.025, -0.03];
+  const planks = [];
+  for (let p = 0; p < 4; p++) {
+    const pGroup = new THREE.Group();
+    pGroup.position.set(0, plankYs[p], -0.04 + (p % 2) * 0.04);
+    pGroup.rotation.z = plankTilts[p];
+    const isSteel = p % 2 === 1;
+    const board = new THREE.Mesh(
+      new THREE.BoxGeometry(1.74, 0.17, 0.055),
+      isSteel ? plankSteelMat : plankWoodMat
+    );
+    pGroup.add(board);
+    // Glowing steel bolts on ends
+    for (const bx of [-0.76, 0.76]) {
+      const bolt = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.026, 0.026, 0.075, 6),
+        darkMetalMat
+      );
+      bolt.rotation.x = Math.PI / 2;
+      bolt.position.set(bx, 0, 0);
+      pGroup.add(bolt);
+    }
+    bayGroup.add(pGroup);
+    planks.push({ group: pGroup, board, baseY: plankYs[p], reinforced: isSteel });
+  }
+
+  // Interactive 3D Barricade Repair Prompt Node (mounted on inner sill/pillar for easy hand/gaze access)
+  const repairNode = new THREE.Group();
+  repairNode.position.set(0.66, 0.98, 0.34);
+
+  const repairOrbMat = new THREE.MeshStandardMaterial({
+    color: 0xffb300,
+    emissive: 0xff8f00,
+    emissiveIntensity: 1.2,
+    roughness: 0.25,
+    metalness: 0.6
+  });
+  const repairCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), repairOrbMat);
+  const repairRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.19, 0.018, 8, 24),
+    new THREE.MeshBasicMaterial({ color: 0xffca28, transparent: true, opacity: 0.9 })
+  );
+  const repairSign = makeSignTexture(
+    [
+      { text: "🔧 REPAIR", color: "#ffd54f" },
+      { text: "1 SCRAP", color: "#ffffff" }
+    ],
+    "#18130a",
+    "#ffb300",
+    "#ffd54f",
+    320,
+    128
+  );
+  const repairLabel = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.46, 0.18),
+    new THREE.MeshBasicMaterial({ map: repairSign.tex, transparent: true })
+  );
+  repairLabel.position.set(0, 0.28, 0);
+  // Invisible generous selection sphere (transparent opacity:0 so Three.js Raycaster hits it reliably!)
+  const repairHitSphere = new THREE.Mesh(
+    new THREE.SphereGeometry(0.28, 10, 8),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+  );
+  repairNode.add(repairCore, repairRing, repairLabel, repairHitSphere);
+  repairNode.visible = false;
+  bayGroup.add(repairNode);
+
+  // Compute exterior world attack point (just outside the window at z_local = -0.65)
+  bayGroup.updateMatrixWorld(true);
+  const attackPos = new THREE.Vector3(0, 0, -0.68).applyMatrix4(bayGroup.matrixWorld);
+  const centerWorld = new THREE.Vector3(0, 1.45, 0).applyMatrix4(bayGroup.matrixWorld);
+
+  const bayObj = {
+    id: def.id,
+    name: def.name,
+    group: bayGroup,
+    hp: 100,
+    maxHp: 100,
+    planks,
+    beaconMat,
+    beaconSprite,
+    repairNode,
+    repairCore,
+    repairRing,
+    repairOrbMat,
+    repairSign,
+    attackPos,
+    centerWorld,
+    underAttackTimer: 0,
+    repairFlash: 0
+  };
+  bays.push(bayObj);
+}
+
+// ============================================================================
+// 5. DIEGETIC WAIST AMMO POUCH, FLOATING RELOAD ORB & 3D RESTART CRATE
+// ============================================================================
+let usedInteractiveFrame = false;
+
+// ---- Waist 3D Ammo Pouch (at localPos.y < -0.26 / rig waist, smoothly body-yaw synced) ----
+const waistBeltPivot = new THREE.Group();
+rig.add(waistBeltPivot);
+
+const ammoPouchGroup = new THREE.Group();
+ammoPouchGroup.position.set(0, 0.94, -0.48);
+ammoPouchGroup.rotation.x = -0.52;
+waistBeltPivot.add(ammoPouchGroup);
+
+const beltBase = new THREE.Mesh(
+  new THREE.BoxGeometry(0.56, 0.13, 0.16),
+  new THREE.MeshStandardMaterial({ color: 0x262b34, roughness: 0.7, metalness: 0.45 })
+);
+ammoPouchGroup.add(beltBase);
+
+const pouchRingMat = new THREE.MeshBasicMaterial({
+  color: 0x38ef7d,
+  transparent: true,
+  opacity: 0.85
+});
+const pouchRing = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.014, 8, 28), pouchRingMat);
+pouchRing.rotation.x = Math.PI / 2;
+pouchRing.position.y = 0.08;
+ammoPouchGroup.add(pouchRing);
+
+for (let m = -1; m <= 1; m++) {
+  const magBox = new THREE.Mesh(
+    new THREE.BoxGeometry(0.1, 0.16, 0.09),
+    new THREE.MeshStandardMaterial({ color: 0x3c434f, roughness: 0.4, metalness: 0.75 })
+  );
+  magBox.position.set(m * 0.15, 0.06, 0.02);
+  const brassTip = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.018, 0.018, 0.06, 8),
+    new THREE.MeshStandardMaterial({
+      color: 0xffca28,
+      emissive: 0x996600,
+      emissiveIntensity: 0.6,
+      metalness: 0.9,
+      roughness: 0.2
+    })
+  );
+  brassTip.position.set(m * 0.15, 0.15, 0.02);
+  ammoPouchGroup.add(magBox, brassTip);
+}
+
+const pouchSign = makeSignTexture(
+  [{ text: "⬇ AMMO BELT // RELOAD", color: "#5cff9d" }],
+  "#0c1d16",
+  "#38ef7d",
+  "#5cff9d",
+  384,
+  96
+);
+const pouchLabel = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.46, 0.115),
+  new THREE.MeshBasicMaterial({ map: pouchSign.tex, transparent: true })
+);
+pouchLabel.position.set(0, 0.2, 0.06);
+const pouchHitSphere = new THREE.Mesh(
+  new THREE.SphereGeometry(0.32, 10, 8),
+  new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+);
+ammoPouchGroup.add(pouchLabel, pouchHitSphere);
+
+// ---- Floating Holographic Reload Orb (front-left bunker tactical pedestal) ----
+const reloadOrbGroup = new THREE.Group();
+reloadOrbGroup.position.set(-0.78, 1.32, -1.68);
+reloadOrbGroup.lookAt(0, 1.55, 0);
+shelterGroup.add(reloadOrbGroup);
+
+const reloadPedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.13, 0.46, 10), darkMetalMat);
+reloadPedestal.position.set(-0.78, 0.98, -1.68);
+shelterGroup.add(reloadPedestal);
+
+const reloadCoreMat = new THREE.MeshStandardMaterial({
+  color: 0x00e5ff,
+  emissive: 0x0099cc,
+  emissiveIntensity: 1.4,
+  roughness: 0.2,
+  metalness: 0.7
+});
+const reloadCore = new THREE.Mesh(new THREE.IcosahedronGeometry(0.11, 1), reloadCoreMat);
+const reloadOuterRing = new THREE.Mesh(
+  new THREE.TorusGeometry(0.165, 0.014, 8, 24),
+  new THREE.MeshBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.9 })
+);
+const reloadGlowSprite = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: glowCyan,
+    color: 0x00e5ff,
+    transparent: true,
+    opacity: 0.65,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+reloadGlowSprite.scale.set(0.55, 0.55, 1);
+
+const reloadOrbSign = makeSignTexture(
+  [
+    { text: "🔄 RELOAD ORB", color: "#00f0ff" },
+    { text: "GAZE / TAP / SPACE", color: "#cbeeff" }
+  ],
+  "#091926",
+  "#00e5ff",
+  "#00f0ff",
+  340,
+  120
+);
+const reloadOrbLabel = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.46, 0.16),
+  new THREE.MeshBasicMaterial({ map: reloadOrbSign.tex, transparent: true })
+);
+reloadOrbLabel.position.set(0, 0.26, 0);
+const reloadHitSphere = new THREE.Mesh(
+  new THREE.SphereGeometry(0.24, 10, 8),
+  new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+);
+reloadOrbGroup.add(reloadCore, reloadOuterRing, reloadGlowSprite, reloadOrbLabel, reloadHitSphere);
+
+// ---- 3D Restart Crate on Defeat ----
+const restartGroup = new THREE.Group();
+restartGroup.position.set(0, 1.12, -1.5);
+restartGroup.visible = false;
+shelterGroup.add(restartGroup);
+
+const restartBox = new THREE.Mesh(
+  new THREE.BoxGeometry(0.64, 0.42, 0.44),
+  new THREE.MeshStandardMaterial({
+    map: texSteel,
+    color: 0xff4d5a,
+    emissive: 0x550c14,
+    emissiveIntensity: 0.8,
+    roughness: 0.35,
+    metalness: 0.75
+  })
+);
+const restartTrim = new THREE.Mesh(
+  new THREE.BoxGeometry(0.68, 0.08, 0.48),
+  new THREE.MeshStandardMaterial({ color: 0xffca28, emissive: 0x996600, emissiveIntensity: 0.7 })
+);
+restartTrim.position.y = 0.18;
+
+const restartBannerObj = makeSignTexture(
+  [
+    { text: "SHELTER OVERRUN!", color: "#ff5c6c", font: "900 32px 'Segoe UI', sans-serif" },
+    { text: "SCORE: 0 • WAVE 1", color: "#ffffff", font: "800 24px 'Segoe UI', sans-serif" },
+    { text: "↻ SHOOT / GAZE TO RESTART", color: "#4cff9a", font: "800 22px 'Segoe UI', sans-serif" }
+  ],
+  "#100a14",
+  "#ff4d5a",
+  "#ffffff",
+  540,
+  210
+);
+const restartBanner = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.92, 0.36),
+  new THREE.MeshBasicMaterial({ map: restartBannerObj.tex, transparent: true })
+);
+restartBanner.position.set(0, 0.48, 0);
+const restartHitSphere = new THREE.Mesh(
+  new THREE.SphereGeometry(0.52, 10, 8),
+  new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+);
+restartGroup.add(restartBox, restartTrim, restartBanner, restartHitSphere);
+
+// ============================================================================
+// 6. 3D TACTICAL WEAPON (PISTOL -> SHOTGUN -> PULSE ASSAULT RIFLE) + FX POOLS
+// ============================================================================
+const WEAPON_DEFS = {
+  1: { name: "TACTICAL PISTOL", baseMag: 12, cooldown: 0.175, pellets: 1, spread: 0.0, dmg: 40, color: 0x00e5ff },
+  2: { name: "COMBAT SHOTGUN", baseMag: 14, cooldown: 0.41, pellets: 5, spread: 0.055, dmg: 21, color: 0xff9100 },
+  3: { name: "PULSE CARBINE", baseMag: 24, cooldown: 0.105, pellets: 1, spread: 0.008, dmg: 35, color: 0xe040fb }
+};
+
+const gunAnchor = new THREE.Group();
+camera.add(gunAnchor);
+
+const gunRecoilGroup = new THREE.Group();
+gunAnchor.add(gunRecoilGroup);
+
+const gunMetalDark = new THREE.MeshStandardMaterial({
+  color: 0x232832,
+  roughness: 0.32,
+  metalness: 0.86
+});
+const gunSlideMat = new THREE.MeshStandardMaterial({
+  color: 0x525e6e,
+  roughness: 0.24,
+  metalness: 0.92
+});
+const gunGripMat = new THREE.MeshStandardMaterial({
+  color: 0x15171c,
+  roughness: 0.85,
+  metalness: 0.2
+});
+const sightGlowMat = new THREE.MeshBasicMaterial({ color: 0x38ef7d });
+const ammoStripMat = new THREE.MeshBasicMaterial({ color: 0x38ef7d });
+
+// Grip & Receiver
+const gunGrip = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.115, 0.048), gunGripMat);
+gunGrip.position.set(0, -0.048, 0.024);
+gunGrip.rotation.x = 0.24;
+const gunFrame = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.034, 0.21), gunMetalDark);
+gunFrame.position.set(0, 0.012, -0.05);
+// Trigger guard
+const trigGuard = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.026, 0.052), gunMetalDark);
+trigGuard.position.set(0, -0.016, -0.015);
+gunRecoilGroup.add(gunGrip, gunFrame, trigGuard);
+
+// Moving Slide + Glowing Tritium Iron Sights
+const slideGroup = new THREE.Group();
+const slideMesh = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.034, 0.215), gunSlideMat);
+slideMesh.position.set(0, 0.042, -0.052);
+const rearSightL = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.009, 0.008), sightGlowMat);
+rearSightL.position.set(-0.011, 0.063, 0.045);
+const rearSightR = rearSightL.clone();
+rearSightR.position.x = 0.011;
+const frontSight = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.011, 0.01), sightGlowMat);
+frontSight.position.set(0, 0.064, -0.15);
+slideGroup.add(slideMesh, rearSightL, rearSightR, frontSight);
+gunRecoilGroup.add(slideGroup);
+
+// Side Ammo Status LED Strip on Receiver
+const ammoStripL = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.009, 0.11), ammoStripMat);
+ammoStripL.position.set(-0.022, 0.016, -0.055);
+const ammoStripR = ammoStripL.clone();
+ammoStripR.position.x = 0.022;
+gunRecoilGroup.add(ammoStripL, ammoStripR);
+
+// Barrel & Under-Barrel Laser Module
+const gunBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.24, 10), gunMetalDark);
+gunBarrel.rotation.x = Math.PI / 2;
+gunBarrel.position.set(0, 0.041, -0.075);
+const laserPod = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.02, 0.075), gunMetalDark);
+laserPod.position.set(0, 0.002, -0.115);
+const laserLens = new THREE.Mesh(
+  new THREE.CircleGeometry(0.006, 10),
+  new THREE.MeshBasicMaterial({ color: 0xff2a3a })
+);
+laserLens.rotation.y = Math.PI;
+laserLens.position.set(0, 0.002, -0.154);
+gunRecoilGroup.add(gunBarrel, laserPod, laserLens);
+
+// Tier 2 Shotgun Attachments (dual heavy barrel shroud + pump forend + orange heat core)
+const shotgunParts = new THREE.Group();
+const sgShroud = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.058, 0.28), gunMetalDark);
+sgShroud.position.set(0, 0.032, -0.16);
+const sgPump = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.026, 0.026, 0.15, 10),
+  new THREE.MeshStandardMaterial({ color: 0x8d4e2a, roughness: 0.7 })
+);
+sgPump.rotation.x = Math.PI / 2;
+sgPump.position.set(0, -0.004, -0.18);
+const sgHeatBar = new THREE.Mesh(
+  new THREE.BoxGeometry(0.06, 0.012, 0.18),
+  new THREE.MeshBasicMaterial({ color: 0xff9100 })
+);
+sgHeatBar.position.set(0, 0.036, -0.17);
+shotgunParts.add(sgShroud, sgPump, sgHeatBar);
+shotgunParts.visible = false;
+gunRecoilGroup.add(shotgunParts);
+
+// Tier 3 Pulse Assault Carbine Attachments (rifled suppressor + holo reflex optic + energy rails)
+const rifleParts = new THREE.Group();
+const rfBody = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.056, 0.34), gunSlideMat);
+rfBody.position.set(0, 0.032, -0.18);
+const rfSupp = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.16, 12), gunMetalDark);
+rfSupp.rotation.x = Math.PI / 2;
+rfSupp.position.set(0, 0.04, -0.37);
+const rfRailMat = new THREE.MeshBasicMaterial({ color: 0xe040fb });
+const rfRail = new THREE.Mesh(new THREE.BoxGeometry(0.057, 0.01, 0.26), rfRailMat);
+rfRail.position.set(0, 0.036, -0.19);
+const rfMag = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.12, 0.046), gunMetalDark);
+rfMag.position.set(0, -0.055, -0.11);
+rfMag.rotation.x = -0.22;
+const rfHoloFrame = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.034, 0.05), gunMetalDark);
+rfHoloFrame.position.set(0, 0.076, -0.06);
+const rfHoloGlass = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.028, 0.024),
+  new THREE.MeshBasicMaterial({
+    color: 0x00f0ff,
+    transparent: true,
+    opacity: 0.45,
+    side: THREE.DoubleSide
+  })
+);
+rfHoloGlass.position.set(0, 0.078, -0.06);
+rifleParts.add(rfBody, rfSupp, rfRail, rfMag, rfHoloFrame, rfHoloGlass);
+rifleParts.visible = false;
+gunRecoilGroup.add(rifleParts);
+
+// Muzzle Anchor & Volumetric Muzzle Flash
+const muzzleNode = new THREE.Object3D();
+muzzleNode.position.set(0, 0.041, -0.22);
+gunRecoilGroup.add(muzzleNode);
+
+const ejectNode = new THREE.Object3D();
+ejectNode.position.set(0.026, 0.048, -0.04);
+gunRecoilGroup.add(ejectNode);
+
+const laserOriginNode = new THREE.Object3D();
+laserOriginNode.position.set(0, 0.002, -0.156);
+gunRecoilGroup.add(laserOriginNode);
+
+const muzzleFlashGroup = new THREE.Group();
+muzzleFlashGroup.visible = false;
+const mfPlaneGeo = new THREE.PlaneGeometry(0.22, 0.22);
+const mfPlaneMat = new THREE.MeshBasicMaterial({
+  map: glowMuzzle,
+  color: 0xffdd77,
+  transparent: true,
+  blending: THREE.AdditiveBlending,
+  side: THREE.DoubleSide,
+  depthWrite: false
+});
+const mf1 = new THREE.Mesh(mfPlaneGeo, mfPlaneMat);
+const mf2 = new THREE.Mesh(mfPlaneGeo, mfPlaneMat);
+mf2.rotation.y = Math.PI / 2;
+const mf3 = new THREE.Mesh(mfPlaneGeo, mfPlaneMat);
+mf3.rotation.x = Math.PI / 2;
+muzzleFlashGroup.add(mf1, mf2, mf3);
+muzzleNode.add(muzzleFlashGroup);
+
+// Tactical Laser Sight Line (world space for zero distortion!) + Impact Dot Sprite
+const laserGeo = new THREE.BufferGeometry().setFromPoints([
+  new THREE.Vector3(0, 0, 0),
+  new THREE.Vector3(0, 0, -10)
+]);
+const laserMat = new THREE.LineBasicMaterial({
+  color: 0xff2a3a,
+  transparent: true,
+  opacity: 0.72,
+  blending: THREE.AdditiveBlending
+});
+const laserLine = new THREE.Line(laserGeo, laserMat);
+laserLine.frustumCulled = false;
+scene.add(laserLine);
+
+const laserDot = new THREE.Sprite(
+  new THREE.SpriteMaterial({
+    map: glowRed,
+    color: 0xff4455,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthTest: false,
+    depthWrite: false
+  })
+);
+laserDot.scale.set(0.16, 0.16, 1);
+laserDot.renderOrder = 995;
+scene.add(laserDot);
+
+// Pooled Bullet Tracer Streaks
+const TRACER_POOL_SIZE = 14;
+const tracerPool = [];
+for (let i = 0; i < TRACER_POOL_SIZE; i++) {
+  const tg = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+  const tm = new THREE.LineBasicMaterial({
+    color: 0xffe082,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending
+  });
+  const tl = new THREE.Line(tg, tm);
+  tl.visible = false;
+  tl.frustumCulled = false;
+  scene.add(tl);
+  tracerPool.push({ line: tl, mat: tm, life: 0 });
+}
+let tracerCursor = 0;
+function spawnTracer(startVec, endVec, hexColor = 0xffe082) {
+  const t = tracerPool[tracerCursor];
+  tracerCursor = (tracerCursor + 1) % TRACER_POOL_SIZE;
+  const arr = t.line.geometry.attributes.position.array;
+  arr[0] = startVec.x; arr[1] = startVec.y; arr[2] = startVec.z;
+  arr[3] = endVec.x;   arr[4] = endVec.y;   arr[5] = endVec.z;
+  t.line.geometry.attributes.position.needsUpdate = true;
+  t.mat.color.setHex(hexColor);
+  t.mat.opacity = 0.95;
+  t.life = 0.065;
+  t.line.visible = true;
+}
+
+// Pooled Physical 3D Ejecting Brass Shell Casings
+const SHELL_POOL_SIZE = 12;
+const shellPool = [];
+const shellGeo = new THREE.CylinderGeometry(0.0065, 0.0065, 0.025, 6);
+const shellMat = new THREE.MeshStandardMaterial({
+  color: 0xffcc44,
+  emissive: 0x664400,
+  emissiveIntensity: 0.4,
+  roughness: 0.22,
+  metalness: 0.92
+});
+for (let i = 0; i < SHELL_POOL_SIZE; i++) {
+  const sm = new THREE.Mesh(shellGeo, shellMat);
+  sm.visible = false;
+  scene.add(sm);
+  shellPool.push({ mesh: sm, vel: new THREE.Vector3(), rotVel: new THREE.Vector3(), life: 0 });
+}
+let shellCursor = 0;
+function spawnShellCasing(pos, rightVec, upVec) {
+  const s = shellPool[shellCursor];
+  shellCursor = (shellCursor + 1) % SHELL_POOL_SIZE;
+  s.mesh.position.copy(pos);
+  s.vel
+    .copy(rightVec)
+    .multiplyScalar(1.3 + Math.random() * 0.7)
+    .addScaledVector(upVec, 1.4 + Math.random() * 0.6);
+  s.rotVel.set(14 + Math.random() * 12, 10 + Math.random() * 12, 16 + Math.random() * 10);
+  s.life = 0.75;
+  s.mesh.visible = true;
+}
+
+// Pooled Expanding Shockwave Rings (Boomer explosions & Crate pickups)
+const RING_POOL_SIZE = 6;
+const ringPool = [];
+for (let i = 0; i < RING_POOL_SIZE; i++) {
+  const rm = new THREE.MeshBasicMaterial({
+    color: 0x76ff03,
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const rMesh = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.48, 24), rm);
+  rMesh.rotation.x = -Math.PI / 2;
+  rMesh.visible = false;
+  scene.add(rMesh);
+  ringPool.push({ mesh: rMesh, mat: rm, life: 0, maxLife: 0.45, maxScale: 6 });
+}
+let ringCursor = 0;
+function spawnShockwave(pos, colorHex = 0x76ff03, maxScale = 6.5) {
+  const r = ringPool[ringCursor];
+  ringCursor = (ringCursor + 1) % RING_POOL_SIZE;
+  r.mesh.position.set(pos.x, Math.max(0.08, pos.y), pos.z);
+  r.mesh.scale.setScalar(0.2);
+  r.mat.color.setHex(colorHex);
+  r.mat.opacity = 0.9;
+  r.maxLife = 0.45;
+  r.life = 0.45;
+  r.maxScale = maxScale;
+  r.mesh.visible = true;
+}
+
+// Flying Knocked-Off Riot Helmets Pool
+const flyingHelmets = [];
+const riotHelmetMat = new THREE.MeshStandardMaterial({
+  color: 0x222933,
+  roughness: 0.3,
+  metalness: 0.85
+});
+const riotVisorMat = new THREE.MeshStandardMaterial({
+  color: 0x88d8ff,
+  emissive: 0x114466,
+  emissiveIntensity: 0.6,
+  roughness: 0.12,
+  metalness: 0.9,
+  transparent: true,
+  opacity: 0.72,
+  side: THREE.DoubleSide
+});
+function createHelmetMesh() {
+  const hg = new THREE.Group();
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(0.215, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.65),
+    riotHelmetMat
+  );
+  dome.position.y = 0.02;
+  const visor = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.222, 0.222, 0.13, 12, 1, true, -Math.PI * 0.35, Math.PI * 0.7),
+    riotVisorMat
+  );
+  visor.position.y = -0.01;
+  hg.add(dome, visor);
+  return hg;
+}
+
+// ============================================================================
+// 7. GAME STATE, WEAPON STATE, ZOMBIES & SUPPLY CRATES
+// ============================================================================
+const state = {
+  gameOver: false,
+  gameOverCooldown: 0,
+  score: 0,
+  best: vr.getBest(),
+  headshots: 0,
+  kills: 0,
+  streak: 0,
+  wave: 1,
+  waveToSpawn: 7,
+  waveSpawned: 0,
+  spawnTimer: 1.2,
+  betweenWaveTimer: 0,
+  crateTimer: 7.5,
+  shelterHp: 100,
+  maxShelterHp: 100,
+  scrap: 3,
+
+  weaponTier: 1,
+  unlockedTier: 1,
+  bonusDmgMult: 1.0,
+  bonusMag: 0,
+  ammo: 12,
+  maxAmmo: 12,
+  fireCooldown: 0,
+  reloading: false,
+  reloadTimer: 0,
+  incendiaryTimer: 0,
+  recoilKick: 0,
+  muzzleTimer: 0,
+  emptyToastCooldown: 0,
+
+  gazeLockTarget: null,
+  gazeLockTimer: 0,
+  lastPointerMoveAt: -99
+};
+
+window.addEventListener("pointermove", () => {
+  state.lastPointerMoveAt = vr.time || 0;
+});
+
+function syncWeaponVisuals() {
+  const def = WEAPON_DEFS[state.weaponTier];
+  state.maxAmmo = Math.min(34, def.baseMag + state.bonusMag);
+  state.ammo = Math.min(state.ammo, state.maxAmmo);
+  shotgunParts.visible = state.weaponTier === 2;
+  rifleParts.visible = state.weaponTier === 3;
+  muzzleNode.position.z = state.weaponTier === 3 ? -0.46 : state.weaponTier === 2 ? -0.31 : -0.22;
+}
+
+function setWeaponTier(tier, refill = true) {
+  state.weaponTier = tier;
+  syncWeaponVisuals();
+  if (refill) state.ammo = state.maxAmmo;
+}
+
+function triggerReload(sourceLabel = "RELOADED") {
+  if (state.gameOver || state.reloading || state.ammo >= state.maxAmmo) return;
+  state.reloading = true;
+  state.reloadTimer = 0.36;
+  sfxSlideRack();
+  vr.vibrate(25);
+  const wPos = new THREE.Vector3();
+  ejectNode.getWorldPosition(wPos);
+  vr.particles.emit({
+    pos: wPos,
+    count: 10,
+    color: 0x38ef7d,
+    speed: 1.8,
+    spread: 0.7,
+    life: 0.4,
+    gravity: 2.0
+  });
+  vr.toast(`🔄 ${sourceLabel} (${state.maxAmmo}/${state.maxAmmo})`, "#4cff9a", 1.0);
+}
+
+// Register Waist Ammo Pouch, Floating Reload Orb, Barricade Repair Prompts & Restart Crate
+vr.registerInteractive(ammoPouchGroup, {
+  label: "Ammo Pouch",
+  radius: 0.55,
+  dwell: true,
+  dwellTime: 0.58,
+  onActivate: () => {
+    usedInteractiveFrame = true;
+    triggerReload("AMMO POUCH");
+  }
+});
+
+vr.registerInteractive(reloadOrbGroup, {
+  label: "Reload Orb",
+  radius: 0.52,
+  dwell: true,
+  dwellTime: 0.55,
+  onActivate: () => {
+    usedInteractiveFrame = true;
+    triggerReload("HOLO-RELOAD");
+  }
+});
+
+for (const bay of bays) {
+  vr.registerInteractive(bay.repairNode, {
+    label: `Repair ${bay.name}`,
+    radius: 0.65,
+    dwell: true,
+    dwellTime: 0.68,
+    onActivate: () => {
+      usedInteractiveFrame = true;
+      repairBay(bay);
+    }
+  });
+}
+
+vr.registerInteractive(restartGroup, {
+  label: "Restart Game",
+  radius: 0.85,
+  dwell: true,
+  dwellTime: 0.85,
+  onActivate: () => {
+    if (state.gameOver && state.gameOverCooldown <= 0) {
+      usedInteractiveFrame = true;
+      resetGame();
+    }
+  }
+});
+
+function updateBayVisuals(bay) {
+  const activePlanks = Math.ceil((bay.hp / bay.maxHp) * 4);
+  for (let i = 0; i < 4; i++) {
+    bay.planks[i].group.visible = i < activePlanks;
+  }
+  const damaged = bay.hp < bay.maxHp && !state.gameOver;
+  bay.repairNode.visible = damaged;
+  if (damaged) {
+    const canAfford = state.scrap >= 1;
+    bay.repairOrbMat.color.setHex(canAfford ? 0xffb300 : 0x773333);
+    bay.repairOrbMat.emissive.setHex(canAfford ? 0xff8f00 : 0x441111);
+  }
+}
+
+function repairBay(bay) {
+  if (state.gameOver) return;
+  if (bay.hp >= bay.maxHp) {
+    vr.toast(`${bay.name} BARRICADE INTACT!`, "#00e5ff", 1.0);
+    return;
+  }
+  if (state.scrap <= 0) {
+    vr.sfx.error();
+    vr.toast("NEED SCRAP! SHOOT CYAN SUPPLY CRATES", "#ff5c6c", 1.4);
+    return;
+  }
+  state.scrap--;
+  bay.hp = Math.min(bay.maxHp, bay.hp + 36);
+  bay.repairFlash = 0.4;
+  state.shelterHp = Math.min(state.maxShelterHp, state.shelterHp + 6);
+  state.score += 45;
+  updateBayVisuals(bay);
+  sfxRepair();
+  vr.vibrate([25, 30, 35]);
+  vr.particles.emit({
+    pos: bay.centerWorld,
+    count: 22,
+    color: 0xffca28,
+    speed: 3.4,
+    spread: 1.1,
+    life: 0.6,
+    gravity: 3.5
+  });
+  vr.toast(`🔧 ${bay.name} BARRICADE REINFORCED! +45`, "#ffd54f", 1.25);
+}
+
+// ============================================================================
+// 8. ZOMBIE ARCHETYPES & PROCEDURAL ARTICULATED MESH BUILDER
+// ============================================================================
+const zombies = [];
+
+const ZOMBIE_TYPES = {
+  walker: {
+    label: "Walker",
+    hp: 75,
+    speed: 1.18,
+    dmg: 8.5,
+    barricadeDmg: 14,
+    score: 100,
+    scale: 1.0,
+    skin: 0x5c7358,
+    coat: 0x343b46,
+    pants: 0x22262e,
+    eye: 0xffe57f
+  },
+  runner: {
+    label: "Runner",
+    hp: 62,
+    speed: 2.55,
+    dmg: 10.5,
+    barricadeDmg: 17,
+    score: 140,
+    scale: 0.96,
+    skin: 0x6e4a4c,
+    coat: 0x4d1c22,
+    pants: 0x1d1920,
+    eye: 0xff1744
+  },
+  riot: {
+    label: "Riot Armored",
+    hp: 190,
+    helmetHp: 72,
+    speed: 0.96,
+    dmg: 13,
+    barricadeDmg: 22,
+    score: 240,
+    scale: 1.12,
+    skin: 0x536355,
+    coat: 0x1d2633,
+    pants: 0x161c26,
+    eye: 0xffab00
+  },
+  boomer: {
+    label: "Toxic Boomer",
+    hp: 135,
+    speed: 1.04,
+    dmg: 18,
+    barricadeDmg: 52,
+    score: 210,
+    scale: 1.15,
+    skin: 0x4f6e3b,
+    coat: 0x2c3d24,
+    pants: 0x20291c,
+    eye: 0x76ff03
+  }
+};
+
+function spawnZombie(forcedType = null) {
+  let typeKey = forcedType;
+  if (!typeKey) {
+    const r = Math.random();
+    if (state.wave === 1) {
+      typeKey = r < 0.8 ? "walker" : "runner";
+    } else if (state.wave === 2) {
+      typeKey = r < 0.55 ? "walker" : r < 0.88 ? "runner" : "boomer";
+    } else {
+      typeKey = r < 0.36 ? "walker" : r < 0.64 ? "runner" : r < 0.83 ? "riot" : "boomer";
+    }
+  }
+
+  const spec = ZOMBIE_TYPES[typeKey];
+  const waveHpScale = 1 + (state.wave - 1) * 0.11;
+  const waveSpdScale = Math.min(1.42, 1 + (state.wave - 1) * 0.045);
+
+  // Choose target breach window bay
+  const bay = bays[Math.floor(Math.random() * bays.length)];
+  const laneAng = (bay.id - 1) * 0.52 + (Math.random() - 0.5) * 0.34;
+  const spawnDist = 20 + Math.random() * 7;
+  const sx = Math.sin(laneAng) * spawnDist;
+  const sz = -Math.cos(laneAng) * spawnDist;
+
+  const root = new THREE.Group();
+  root.position.set(sx, 0, sz);
+  root.scale.setScalar(spec.scale);
+
+  const skinMat = new THREE.MeshStandardMaterial({ color: spec.skin, roughness: 0.78, metalness: 0.08 });
+  const coatMat = new THREE.MeshStandardMaterial({ color: spec.coat, roughness: 0.85, metalness: 0.18 });
+  const pantsMat = new THREE.MeshStandardMaterial({ color: spec.pants, roughness: 0.88 });
+
+  const bodyPivot = new THREE.Group();
+  root.add(bodyPivot);
+
+  // Legs
+  const legGeo = new THREE.CapsuleGeometry(0.085, 0.52, 4, 8);
+  const legL = new THREE.Mesh(legGeo, pantsMat);
+  legL.position.set(-0.13, 0.42, 0);
+  const legR = new THREE.Mesh(legGeo, pantsMat);
+  legR.position.set(0.13, 0.42, 0);
+  bodyPivot.add(legL, legR);
+
+  // Torso
+  const torsoW = typeKey === "boomer" ? 0.54 : typeKey === "riot" ? 0.5 : 0.4;
+  const torsoD = typeKey === "boomer" ? 0.42 : 0.25;
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(torsoW, 0.58, torsoD), coatMat);
+  torso.position.set(0, 1.05, 0);
+  bodyPivot.add(torso);
+
+  // Riot Tactical Armor Plates
+  if (typeKey === "riot") {
+    const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.44, 0.31), riotHelmetMat);
+    chestPlate.position.set(0, 1.09, 0);
+    const padL = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), riotHelmetMat);
+    padL.position.set(-0.31, 1.26, 0);
+    const padR = padL.clone();
+    padR.position.x = 0.31;
+    bodyPivot.add(chestPlate, padL, padR);
+  }
+
+  // Toxic Boomer Glowing Pustules & Core
+  let toxicCoreMat = null;
+  let toxicAura = null;
+  if (typeKey === "boomer") {
+    toxicCoreMat = new THREE.MeshStandardMaterial({
+      color: 0x76ff03,
+      emissive: 0x64dd17,
+      emissiveIntensity: 1.7,
+      roughness: 0.25
+    });
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), toxicCoreMat);
+    belly.position.set(0, 1.0, 0.11);
+    const pust1 = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), toxicCoreMat);
+    pust1.position.set(-0.2, 1.24, 0.08);
+    const pust2 = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), toxicCoreMat);
+    pust2.position.set(0.19, 1.18, -0.06);
+    toxicAura = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowGreen,
+        color: 0x76ff03,
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    toxicAura.position.set(0, 1.05, 0.12);
+    toxicAura.scale.set(1.35, 1.35, 1);
+    bodyPivot.add(belly, pust1, pust2, toxicAura);
+  }
+
+  // Clawing Outstretched Arms
+  const armGeo = new THREE.CapsuleGeometry(0.065, 0.46, 4, 8);
+  const armL = new THREE.Group();
+  armL.position.set(-torsoW * 0.5 - 0.07, 1.26, 0);
+  const armLMesh = new THREE.Mesh(armGeo, skinMat);
+  armLMesh.rotation.x = Math.PI / 2;
+  armLMesh.position.set(0, 0, 0.22);
+  armL.add(armLMesh);
+
+  const armR = new THREE.Group();
+  armR.position.set(torsoW * 0.5 + 0.07, 1.26, 0);
+  const armRMesh = new THREE.Mesh(armGeo, skinMat);
+  armRMesh.rotation.x = Math.PI / 2;
+  armRMesh.position.set(0, 0, 0.22);
+  armR.add(armRMesh);
+  bodyPivot.add(armL, armR);
+
+  // Head + Glowing Eyes (+ Destructible Riot Helmet)
+  const headPivot = new THREE.Group();
+  headPivot.position.set(0, 1.53, typeKey === "runner" ? 0.08 : 0.02);
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.175, 12, 10), skinMat);
+  skull.scale.set(0.95, 1.08, 1.0);
+  const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.1, 0.18), skinMat);
+  jaw.position.set(0, -0.11, 0.04);
+
+  const eyeMat = new THREE.MeshBasicMaterial({ color: spec.eye });
+  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.028, 6, 6), eyeMat);
+  eyeL.position.set(-0.062, 0.03, 0.155);
+  const eyeR = eyeL.clone();
+  eyeR.position.x = 0.062;
+  headPivot.add(skull, jaw, eyeL, eyeR);
+
+  if (typeKey === "runner" || typeKey === "boomer") {
+    const eyeGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: typeKey === "runner" ? glowRed : glowGreen,
+        color: spec.eye,
+        transparent: true,
+        opacity: 0.82,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    eyeGlow.position.set(0, 0.03, 0.18);
+    eyeGlow.scale.set(0.36, 0.22, 1);
+    headPivot.add(eyeGlow);
+  }
+
+  let helmetMesh = null;
+  if (typeKey === "riot") {
+    helmetMesh = createHelmetMesh();
+    helmetMesh.position.set(0, 0.04, 0);
+    headPivot.add(helmetMesh);
+  }
+  bodyPivot.add(headPivot);
+
+  // Floating Mini HP Bar above zombie head
+  const hpBarGroup = new THREE.Group();
+  hpBarGroup.position.set(0, 1.92, 0);
+  hpBarGroup.visible = false;
+  const hpBg = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.48, 0.055),
+    new THREE.MeshBasicMaterial({ color: 0x11131a, side: THREE.DoubleSide })
+  );
+  const hpFillMat = new THREE.MeshBasicMaterial({
+    color: typeKey === "boomer" ? 0x76ff03 : 0xff4d5a,
+    side: THREE.DoubleSide
+  });
+  const hpFill = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.04), hpFillMat);
+  hpFill.position.z = 0.004;
+  hpBarGroup.add(hpBg, hpFill);
+  root.add(hpBarGroup);
+
+  scene.add(root);
+
+  const maxHp = Math.round(spec.hp * waveHpScale);
+  zombies.push({
+    type: typeKey,
+    spec,
+    root,
+    bodyPivot,
+    headPivot,
+    legL,
+    legR,
+    armL,
+    armR,
+    skinMat,
+    coatMat,
+    toxicCoreMat,
+    toxicAura,
+    helmetMesh,
+    hasHelmet: typeKey === "riot",
+    helmetHp: typeKey === "riot" ? Math.round(spec.helmetHp * waveHpScale) : 0,
+    hp: maxHp,
+    maxHp,
+    hpBarGroup,
+    hpFill,
+    speed: spec.speed * waveSpdScale * (0.92 + Math.random() * 0.16),
+    bay,
+    offsetX: (Math.random() - 0.5) * 0.82,
+    phase: Math.random() * Math.PI * 2,
+    attackTimer: 0.4,
+    hitFlash: 0,
+    groanTimer: 2 + Math.random() * 5,
+    dead: false
+  });
+}
+
+// ============================================================================
+// 9. FLOATING SUPPLY CRATES / SCAVENGE DROPS
+// ============================================================================
+const crates = [];
+const CRATE_TYPES = [
+  {
+    kind: "ammo",
+    title: "INCENDIARY AMMO + MAG UP",
+    hex: 0xff9100,
+    glow: glowOrange
+  },
+  {
+    kind: "scrap",
+    title: "+2 SCRAP METAL",
+    hex: 0x00e5ff,
+    glow: glowCyan
+  },
+  {
+    kind: "medkit",
+    title: "SHELTER MEDKIT +25 HP",
+    hex: 0x00e676,
+    glow: glowGreen
+  },
+  {
+    kind: "upgrade",
+    title: "WEAPON TECH UPGRADE",
+    hex: 0xe040fb,
+    glow: glowPurple
+  }
+];
+
+function chooseCrateType() {
+  // Prioritize Weapon Upgrade on early drops if still Tier 1 or 2, Medkit if shelter hurt, Scrap if barricades hurt
+  if (state.unlockedTier < 2 && state.wave >= 2 && Math.random() < 0.45) return CRATE_TYPES[3];
+  if (state.unlockedTier < 3 && state.wave >= 3 && Math.random() < 0.35) return CRATE_TYPES[3];
+  if (state.shelterHp < 65 && Math.random() < 0.42) return CRATE_TYPES[2];
+  const damagedBays = bays.some((b) => b.hp < 85);
+  if ((state.scrap <= 1 || damagedBays) && Math.random() < 0.42) return CRATE_TYPES[1];
+  const r = Math.random();
+  if (r < 0.3) return CRATE_TYPES[0];
+  if (r < 0.6) return CRATE_TYPES[1];
+  if (r < 0.82) return CRATE_TYPES[2];
+  return CRATE_TYPES[3];
+}
+
+function spawnSupplyCrate(customPos = null, forcedKind = null) {
+  if (crates.length >= 4) return;
+  const spec = forcedKind
+    ? CRATE_TYPES.find((c) => c.kind === forcedKind) || chooseCrateType()
+    : chooseCrateType();
+
+  const g = new THREE.Group();
+  const px = customPos ? customPos.x : (Math.random() - 0.5) * 7.6;
+  const pz = customPos ? Math.min(-5.2, Math.max(-13.5, customPos.z)) : -6.2 - Math.random() * 5.8;
+  const targetY = 1.48 + Math.random() * 0.55;
+  g.position.set(px, customPos ? targetY : targetY + 3.2, pz);
+
+  const boxMat = new THREE.MeshStandardMaterial({
+    map: texSteel,
+    color: 0x222a36,
+    emissive: spec.hex,
+    emissiveIntensity: 0.35,
+    roughness: 0.35,
+    metalness: 0.8
+  });
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.44, 0.52), boxMat);
+  const bandMat = new THREE.MeshBasicMaterial({ color: spec.hex });
+  const band1 = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.08, 0.55), bandMat);
+  const band2 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.46, 0.55), bandMat);
+
+  // Hover thruster ring + additive glow beacon
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.42, 0.02, 8, 24),
+    new THREE.MeshBasicMaterial({ color: spec.hex, transparent: true, opacity: 0.9 })
+  );
+  ring.rotation.x = Math.PI / 2;
+
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: spec.glow,
+      color: spec.hex,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  halo.scale.set(1.45, 1.45, 1);
+
+  const labelText =
+    spec.kind === "ammo"
+      ? "🔥 AMMO+"
+      : spec.kind === "scrap"
+      ? "⚙️ SCRAP x2"
+      : spec.kind === "medkit"
+      ? "➕ MEDKIT"
+      : "⚡ WEAPON UP";
+  const cSign = makeSignTexture(
+    [{ text: labelText, color: "#ffffff", font: "900 32px 'Segoe UI', sans-serif" }],
+    "#0b101b",
+    "#" + spec.hex.toString(16).padStart(6, "0"),
+    "#ffffff",
+    300,
+    92
+  );
+  const label = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.58, 0.18),
+    new THREE.MeshBasicMaterial({ map: cSign.tex, transparent: true })
+  );
+  label.position.y = 0.44;
+
+  // Transparent sphere for reliable Gaze-Dwell & Raycast picking
+  const hitSphere = new THREE.Mesh(
+    new THREE.SphereGeometry(0.48, 10, 8),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+  );
+
+  g.add(box, band1, band2, ring, halo, label, hitSphere);
+  scene.add(g);
+
+  const crate = {
+    spec,
+    group: g,
+    box,
+    ring,
+    label,
+    baseY: targetY,
+    life: 19,
+    phase: Math.random() * Math.PI * 2,
+    collected: false
+  };
+  crates.push(crate);
+
+  vr.registerInteractive(g, {
+    label: spec.title,
+    radius: 0.85,
+    dwell: true,
+    dwellTime: 0.6,
+    onActivate: () => {
+      usedInteractiveFrame = true;
+      collectCrate(crate);
+    }
+  });
+}
+
+function collectCrate(crate) {
+  if (!crate || crate.collected || state.gameOver) return;
+  crate.collected = true;
+  vr.unregisterInteractive(crate.group);
+
+  const pos = crate.group.position.clone();
+  vr.sfx.powerup();
+  vr.vibrate([25, 35]);
+  vr.particles.emit({
+    pos,
+    count: 26,
+    color: crate.spec.hex,
+    speed: 4.0,
+    spread: 1.1,
+    life: 0.7,
+    gravity: 2.5
+  });
+  spawnShockwave(pos, crate.spec.hex, 3.2);
+
+  const kind = crate.spec.kind;
+  if (kind === "ammo") {
+    state.bonusMag = Math.min(14, state.bonusMag + 2);
+    syncWeaponVisuals();
+    state.ammo = state.maxAmmo;
+    state.reloading = false;
+    state.incendiaryTimer = 14;
+    state.score += 65;
+    vr.toast(`🔥 INCENDIARY ROUNDS + MAG ${state.maxAmmo}!`, "#ffab40", 1.6);
+  } else if (kind === "scrap") {
+    state.scrap += 2;
+    state.score += 60;
+    bays.forEach(updateBayVisuals);
+    vr.toast(`⚙️ +2 SCRAP METAL (TOTAL: ${state.scrap})`, "#00e5ff", 1.5);
+  } else if (kind === "medkit") {
+    state.shelterHp = Math.min(state.maxShelterHp, state.shelterHp + 26);
+    for (const b of bays) {
+      b.hp = Math.min(b.maxHp, b.hp + 18);
+      updateBayVisuals(b);
+    }
+    state.score += 75;
+    vr.toast("➕ SHELTER REPAIRED +26 HP!", "#4cff9a", 1.5);
+  } else if (kind === "upgrade") {
+    if (state.unlockedTier < 3) {
+      state.unlockedTier++;
+      setWeaponTier(state.unlockedTier, true);
+      state.reloading = false;
+      state.score += 140;
+      vr.toast(`⚡ UNLOCKED ${WEAPON_DEFS[state.weaponTier].name}!`, "#ea80fc", 1.9);
+    } else {
+      state.bonusDmgMult = Math.min(2.2, +(state.bonusDmgMult + 0.2).toFixed(2));
+      syncWeaponVisuals();
+      state.ammo = state.maxAmmo;
+      state.reloading = false;
+      state.score += 160;
+      vr.toast(`⚡ WEAPON OVERCHARGE x${state.bonusDmgMult.toFixed(1)} DMG!`, "#ea80fc", 1.8);
+    }
+  }
+
+  scene.remove(crate.group);
+  const idx = crates.indexOf(crate);
+  if (idx >= 0) crates.splice(idx, 1);
+}
+
+// ============================================================================
+// 10. SHOOTING, ANALYTIC HITBOXES, HEADSHOT CRITS & TOXIC EXPLOSIONS
+// ============================================================================
+const _raycaster = new THREE.Raycaster();
+const _tmpV1 = new THREE.Vector3();
+const _tmpV2 = new THREE.Vector3();
+const _tmpV3 = new THREE.Vector3();
+const _muzzleWorld = new THREE.Vector3();
+const _laserWorld = new THREE.Vector3();
+
+function raySphereDist(rayOrigin, rayDir, center, radius) {
+  _tmpV1.subVectors(center, rayOrigin);
+  const tca = _tmpV1.dot(rayDir);
+  if (tca < 0) return -1;
+  const d2 = _tmpV1.lengthSq() - tca * tca;
+  const r2 = radius * radius;
+  if (d2 > r2) return -1;
+  const thc = Math.sqrt(r2 - d2);
+  const t0 = tca - thc;
+  return t0 > 0 ? t0 : tca + thc;
+}
+
+// Ray vs Vertical Segment Capsule (zombie torso/legs)
+function rayVerticalCapsuleDist(rayOrigin, rayDir, basePos, yMin, yMax, radius) {
+  // Sample 3 stacked spheres along torso/hips for fast, ultra-forgiving 3D capsule hit detection
+  let best = -1;
+  for (let s = 0; s < 3; s++) {
+    const y = yMin + ((yMax - yMin) * s) / 2;
+    _tmpV2.set(basePos.x, basePos.y + y, basePos.z);
+    const t = raySphereDist(rayOrigin, rayDir, _tmpV2, radius);
+    if (t > 0 && (best < 0 || t < best)) best = t;
+  }
+  return best;
+}
+
+function traceAimRay(rayOrigin, rayDir) {
+  _raycaster.set(rayOrigin, rayDir);
+  const wallHits = _raycaster.intersectObjects(wallColliders, false);
+  let maxDist = wallHits.length ? wallHits[0].distance : 75;
+  let hitKind = wallHits.length ? "wall" : "none";
+  let hitEntity = null;
+  let isHead = false;
+
+  // Check Restart Crate when Game Over
+  if (state.gameOver && restartGroup.visible && state.gameOverCooldown <= 0) {
+    const rt = raySphereDist(rayOrigin, rayDir, restartGroup.position, 0.52);
+    if (rt > 0 && rt < maxDist) {
+      maxDist = rt;
+      hitKind = "restart";
+    }
+  }
+
+  // Check Reload Orb when magazine empty or low
+  if (!state.gameOver && state.ammo < state.maxAmmo) {
+    const orbT = raySphereDist(rayOrigin, rayDir, reloadOrbGroup.position, 0.24);
+    if (orbT > 0 && orbT < maxDist) {
+      maxDist = orbT;
+      hitKind = "reloadOrb";
+    }
+  }
+
+  // Check Supply Crates
+  for (const c of crates) {
+    if (c.collected) continue;
+    const ct = raySphereDist(rayOrigin, rayDir, c.group.position, 0.48);
+    if (ct > 0 && ct < maxDist) {
+      maxDist = ct;
+      hitKind = "crate";
+      hitEntity = c;
+    }
+  }
+
+  // Check Zombies (prioritizing Headshot sphere!)
+  for (const z of zombies) {
+    if (z.dead) continue;
+    const sc = z.spec.scale;
+    z.headPivot.getWorldPosition(_tmpV3);
+    const headT = raySphereDist(rayOrigin, rayDir, _tmpV3, 0.26 * sc);
+    if (headT > 0 && headT < maxDist) {
+      maxDist = headT;
+      hitKind = "zombie";
+      hitEntity = z;
+      isHead = true;
+      continue;
+    }
+    const bodyT = rayVerticalCapsuleDist(rayOrigin, rayDir, z.root.position, 0.45 * sc, 1.25 * sc, 0.34 * sc);
+    if (bodyT > 0 && bodyT < maxDist) {
+      maxDist = bodyT;
+      hitKind = "zombie";
+      hitEntity = z;
+      isHead = false;
+    }
+  }
+
+  const hitPoint = new THREE.Vector3().copy(rayOrigin).addScaledVector(rayDir, maxDist);
+  return { hitKind, hitEntity, isHead, hitPoint, dist: maxDist };
+}
+
+function killZombie(z, wasHeadshot, fromBoomerChain = false) {
+  if (z.dead) return;
+  z.dead = true;
+  state.kills++;
+  state.streak = Math.min(4, state.streak + 1);
+  const mult = 1 + Math.floor(state.streak / 2) * 0.25;
+  const pts = Math.round(z.spec.score * (wasHeadshot ? 1.5 : 1.0) * mult);
+  state.score += pts;
+
+  const deathPos = z.root.position.clone();
+  deathPos.y += 1.15;
+
+  if (z.type === "boomer") {
+    // Volatile Toxic Bio-Explosion! Damages nearby zombies!
+    vr.sfx.explosion();
+    vr.vibrate([35, 30, 45]);
+    vr.particles.emit({
+      pos: deathPos,
+      count: 42,
+      color: 0x76ff03,
+      speed: 5.5,
+      spread: 1.35,
+      life: 0.85,
+      gravity: 2.8
+    });
+    spawnShockwave(z.root.position, 0x76ff03, 5.8);
+
+    let chainKills = 0;
+    for (const other of zombies) {
+      if (other === z || other.dead) continue;
+      const d = other.root.position.distanceTo(z.root.position);
+      if (d < 3.2) {
+        other.hp -= 155 * (1 - d / 4.2);
+        other.hitFlash = 0.25;
+        if (other.hp <= 0) {
+          chainKills++;
+          killZombie(other, false, true);
+        }
+      }
+    }
+    if (chainKills > 0) {
+      state.score += chainKills * 75;
+      vr.toast(`☢️ TOXIC CHAIN BLAST! x${chainKills + 1}`, "#76ff03", 1.5);
+    } else if (!fromBoomerChain) {
+      vr.toast(`☢️ BOOMER DETONATED! +${pts}`, "#76ff03", 1.25);
+    }
+  } else {
+    vr.particles.emit({
+      pos: deathPos,
+      count: wasHeadshot ? 26 : 16,
+      color: wasHeadshot ? 0xff3d00 : 0x99cc44,
+      speed: wasHeadshot ? 4.4 : 3.0,
+      spread: 1.0,
+      life: 0.65,
+      gravity: 4.2
+    });
+  }
+
+  // Chance for fallen heavy zombies to drop a Supply Crate in the street!
+  if (!fromBoomerChain && z.root.position.z < -4.8 && (z.type === "riot" || Math.random() < 0.16)) {
+    spawnSupplyCrate(z.root.position);
+  }
+
+  scene.remove(z.root);
+}
+
+function damageZombie(z, baseDmg, isHead, hitPoint) {
+  if (z.dead) return;
+  let dmg = baseDmg * state.bonusDmgMult * (state.incendiaryTimer > 0 ? 1.45 : 1.0);
+
+  if (isHead && z.hasHelmet) {
+    // Armored Riot Helmet absorbs crit until shattered!
+    z.helmetHp -= dmg * 1.25;
+    dmg *= 0.55;
+    sfxHelmetClang();
+    vr.particles.emit({
+      pos: hitPoint,
+      count: 14,
+      color: 0x80d8ff,
+      speed: 3.8,
+      spread: 0.9,
+      life: 0.45,
+      gravity: 4.0
+    });
+
+    if (z.helmetHp <= 0) {
+      z.hasHelmet = false;
+      if (z.helmetMesh) {
+        const wPos = new THREE.Vector3();
+        z.helmetMesh.getWorldPosition(wPos);
+        z.headPivot.remove(z.helmetMesh);
+        const fly = createHelmetMesh();
+        fly.position.copy(wPos);
+        scene.add(fly);
+        flyingHelmets.push({
+          mesh: fly,
+          vel: new THREE.Vector3((Math.random() - 0.5) * 3.2, 3.8, -1.8),
+          life: 1.2
+        });
+        z.helmetMesh = null;
+      }
+      state.score += 50;
+      vr.toast("🛡️ HELMET SHATTERED! +50", "#80d8ff", 1.2);
+    }
+  } else if (isHead) {
+    // 2.5x Critical Headshot!
+    dmg *= 2.5;
+    state.headshots++;
+    sfxHeadshot();
+    vr.particles.emit({
+      pos: hitPoint,
+      count: 22,
+      color: 0xff5252,
+      speed: 4.5,
+      spread: 1.05,
+      life: 0.55,
+      gravity: 3.8
+    });
+  } else {
+    vr.sfx.hit();
+    vr.particles.emit({
+      pos: hitPoint,
+      count: 10,
+      color: state.incendiaryTimer > 0 ? 0xff9100 : 0x8bc34a,
+      speed: 2.6,
+      spread: 0.85,
+      life: 0.42,
+      gravity: 3.6
+    });
+  }
+
+  z.hp -= dmg;
+  z.hitFlash = 0.16;
+  // Knockback stagger
+  const kb = state.weaponTier === 2 ? 0.28 : 0.11;
+  const away = _tmpV1.copy(z.root.position).normalize();
+  z.root.position.addScaledVector(away, kb);
+
+  // Update floating HP bar
+  if (z.hp > 0) {
+    z.hpBarGroup.visible = true;
+    const pct = THREE.MathUtils.clamp(z.hp / z.maxHp, 0.02, 1);
+    z.hpFill.scale.x = pct;
+    z.hpFill.position.x = -(1 - pct) * 0.23;
+    if (isHead && !z.hasHelmet) {
+      vr.toast(`🎯 HEADSHOT! -${Math.round(dmg)}`, "#ff6e40", 0.9);
+    }
+  } else {
+    if (isHead && !z.hasHelmet && z.type !== "boomer") {
+      vr.toast("💀 HEADSHOT! 2.5x CRIT", "#ff5252", 1.15);
+    }
+    killZombie(z, isHead && !z.hasHelmet);
+  }
+}
+
+function fireWeapon(rayOrigin, rayDir) {
+  if (state.reloading || state.fireCooldown > 0) return;
+
+  // Allow shooting Restart Crate even if mag is empty on Game Over
+  if (state.gameOver) {
+    if (state.gameOverCooldown <= 0) {
+      const check = traceAimRay(rayOrigin, rayDir);
+      if (check.hitKind === "restart") resetGame();
+    }
+    return;
+  }
+
+  if (state.ammo <= 0) {
+    // Allow shooting the Reload Orb even with 0 ammo to reload!
+    const emptyCheck = traceAimRay(rayOrigin, rayDir);
+    if (emptyCheck.hitKind === "reloadOrb") {
+      triggerReload("HOLO-RELOAD");
+      return;
+    }
+    state.fireCooldown = 0.22;
+    sfxDryClick();
+    if (state.emptyToastCooldown <= 0) {
+      state.emptyToastCooldown = 1.1;
+      vr.toast("MAG EMPTY! LOWER HAND TO POUCH / SPACE", "#ff5c6c", 1.2);
+    }
+    return;
+  }
+
+  const def = WEAPON_DEFS[state.weaponTier];
+  state.ammo--;
+  state.fireCooldown = def.cooldown;
+  state.recoilKick = state.weaponTier === 2 ? 1.0 : state.weaponTier === 3 ? 0.55 : 0.72;
+  state.muzzleTimer = 0.065;
+
+  sfxGunshot(state.weaponTier, state.incendiaryTimer > 0);
+  vr.vibrate(state.weaponTier === 2 ? 35 : 18);
+
+  muzzleNode.getWorldPosition(_muzzleWorld);
+  muzzleLight.position.copy(_muzzleWorld);
+  muzzleLight.color.setHex(state.incendiaryTimer > 0 ? 0xff6d00 : state.weaponTier === 3 ? 0xe040fb : 0xffaa33);
+  muzzleLight.intensity = 5.6;
+  muzzleFlashGroup.visible = true;
+  muzzleFlashGroup.rotation.z = Math.random() * Math.PI * 2;
+
+  // Eject spinning brass shell casing + spark puff
+  const ejPos = new THREE.Vector3();
+  ejectNode.getWorldPosition(ejPos);
+  const camRight = new THREE.Vector3(1, 0, 0).transformDirection(camera.matrixWorld);
+  const camUp = new THREE.Vector3(0, 1, 0).transformDirection(camera.matrixWorld);
+  spawnShellCasing(ejPos, camRight, camUp);
+  vr.particles.emit({
+    pos: ejPos,
+    count: 4,
+    color: 0xffd54f,
+    speed: 1.8,
+    spread: 0.6,
+    life: 0.25,
+    gravity: 4.5
+  });
+
+  const tracerHex =
+    state.incendiaryTimer > 0 ? 0xff6d00 : state.weaponTier === 3 ? 0xea80fc : 0xffe082;
+
+  // Fire 1 ray (or 5 spread pellets for Combat Shotgun!)
+  const dirTmp = new THREE.Vector3();
+  for (let p = 0; p < def.pellets; p++) {
+    dirTmp.copy(rayDir);
+    if (def.spread > 0) {
+      dirTmp.x += (Math.random() - 0.5) * def.spread * 2;
+      dirTmp.y += (Math.random() - 0.5) * def.spread * 1.6;
+      dirTmp.z += (Math.random() - 0.5) * def.spread * 2;
+      dirTmp.normalize();
+    }
+    const res = traceAimRay(rayOrigin, dirTmp);
+    spawnTracer(_muzzleWorld, res.hitPoint, tracerHex);
+
+    if (res.hitKind === "zombie" && res.hitEntity) {
+      damageZombie(res.hitEntity, def.dmg, res.isHead, res.hitPoint);
+    } else if (res.hitKind === "crate" && res.hitEntity) {
+      collectCrate(res.hitEntity);
+    } else if (res.hitKind === "reloadOrb") {
+      triggerReload("HOLO-RELOAD");
+    } else if (res.hitKind === "wall") {
+      vr.particles.emit({
+        pos: res.hitPoint,
+        count: 6,
+        color: 0xb0bec5,
+        speed: 2.2,
+        spread: 0.8,
+        life: 0.3,
+        gravity: 4.5
+      });
+    }
+  }
+}
+
+// ============================================================================
+// 11. WAVE FLOW, DEFEAT & RESET
+// ============================================================================
+function startNextWave() {
+  state.wave++;
+  state.waveToSpawn = 7 + state.wave * 3;
+  state.waveSpawned = 0;
+  state.spawnTimer = 1.0;
+  state.scrap++;
+  bays.forEach(updateBayVisuals);
+
+  // Drop a helpful Supply Crate at start of new wave (guarantee weapon upgrade early!)
+  const forced =
+    state.wave === 2 && state.unlockedTier < 2
+      ? "upgrade"
+      : state.wave === 3 && state.unlockedTier < 3
+      ? "upgrade"
+      : null;
+  spawnSupplyCrate(null, forced);
+
+  vr.sfx.success();
+  vr.toast(`🌊 WAVE ${state.wave} INCOMING! +1 SCRAP`, "#ff5252", 1.8);
+}
+
+function triggerDefeat() {
+  if (state.gameOver) return;
+  state.gameOver = true;
+  state.gameOverCooldown = 1.1;
+  state.shelterHp = 0;
+  const isNewBest = vr.saveBest(state.score);
+  state.best = Math.max(state.best, state.score);
+
+  vr.sfx.explosion();
+  setTimeout(() => vr.sfx.spooky(), 260);
+  vr.vibrate([60, 40, 90]);
+
+  bays.forEach((b) => (b.repairNode.visible = false));
+
+  // Refresh 3D Restart Crate Holographic Summary
+  const updated = makeSignTexture(
+    [
+      {
+        text: isNewBest ? "🏆 NEW HIGH SCORE!" : "SHELTER OVERRUN!",
+        color: isNewBest ? "#ffd54f" : "#ff5c6c",
+        font: "900 30px 'Segoe UI', sans-serif"
+      },
+      {
+        text: `SCORE ${state.score} • WAVE ${state.wave} • HEADSHOTS ${state.headshots}`,
+        color: "#ffffff",
+        font: "800 21px 'Segoe UI', sans-serif"
+      },
+      {
+        text: "↻ SHOOT / GRAB / GAZE CRATE TO RESTART",
+        color: "#4cff9a",
+        font: "800 20px 'Segoe UI', sans-serif"
+      }
+    ],
+    "#110a16",
+    "#ff4d5a",
+    "#ffffff",
+    560,
+    210
+  );
+  restartBanner.material.map.dispose();
+  restartBanner.material.map = updated.tex;
+  restartBanner.material.needsUpdate = true;
+  restartGroup.visible = true;
+
+  vr.toast("SHELTER BREACHED! GAZE OR SHOOT CRATE TO RETRY", "#ff5252", 2.6);
+}
+
+function resetGame() {
+  for (const z of zombies) scene.remove(z.root);
+  zombies.length = 0;
+
+  for (const c of crates) {
+    vr.unregisterInteractive(c.group);
+    scene.remove(c.group);
+  }
+  crates.length = 0;
+
+  state.gameOver = false;
+  state.gameOverCooldown = 0;
+  state.score = 0;
+  state.headshots = 0;
+  state.kills = 0;
+  state.streak = 0;
+  state.wave = 1;
+  state.waveToSpawn = 7;
+  state.waveSpawned = 0;
+  state.spawnTimer = 1.0;
+  state.betweenWaveTimer = 0;
+  state.crateTimer = 6.5;
+  state.shelterHp = 100;
+  state.scrap = 3;
+
+  state.unlockedTier = 1;
+  state.bonusDmgMult = 1.0;
+  state.bonusMag = 0;
+  setWeaponTier(1, true);
+  state.reloading = false;
+  state.incendiaryTimer = 0;
+
+  for (const b of bays) {
+    b.hp = b.maxHp;
+    b.underAttackTimer = 0;
+    updateBayVisuals(b);
+  }
+
+  restartGroup.visible = false;
+  vr.sfx.powerup();
+  vr.toast("🧟 DEFEND THE SHELTER! WAVE 1", "#4cff9a", 1.8);
+}
+
+// Initial barricade sync + starter crate
+bays.forEach(updateBayVisuals);
+
+// ============================================================================
+// 12. MAIN GAME LOOP
+// ============================================================================
+const _camOrigin = new THREE.Vector3();
+const _camForward = new THREE.Vector3();
+const _aimTargetLocal = new THREE.Vector3();
+const _prevKeys = {};
+
+function keyJustPressed(code) {
+  const down = !!vr.keys[code];
+  const was = !!_prevKeys[code];
+  return down && !was;
+}
+
+vr.start((dt, time) => {
+  // Desktop WASD ergonomic bunker quick-turn support alongside Mouse/Arrows/Gyro
+  if (vr.keys.KeyA) vr.yaw += 1.6 * dt;
+  if (vr.keys.KeyD) vr.yaw -= 1.6 * dt;
+  if (vr.keys.KeyW) vr.pitch = THREE.MathUtils.clamp(vr.pitch + 1.15 * dt, -1.35, 1.35);
+  if (vr.keys.KeyS) vr.pitch = THREE.MathUtils.clamp(vr.pitch - 1.15 * dt, -1.35, 1.35);
+  camera.updateMatrixWorld(true);
+
+  const pHand = vr.primaryHand;
+  const sHand = vr.hands[1];
+
+  // Weapon Tier quick-switching (Keys 1/2/3 or Peace gesture once unlocked!)
+  if (keyJustPressed("Digit1") && state.unlockedTier >= 1 && state.weaponTier !== 1) {
+    setWeaponTier(1, false);
+    vr.sfx.click();
+    vr.toast("🔫 TACTICAL PISTOL", "#00e5ff", 0.9);
+  } else if (keyJustPressed("Digit2") && state.unlockedTier >= 2 && state.weaponTier !== 2) {
+    setWeaponTier(2, false);
+    vr.sfx.click();
+    vr.toast("💥 COMBAT SHOTGUN", "#ff9100", 0.9);
+  } else if (keyJustPressed("Digit3") && state.unlockedTier >= 3 && state.weaponTier !== 3) {
+    setWeaponTier(3, false);
+    vr.sfx.click();
+    vr.toast("⚡ PULSE CARBINE", "#ea80fc", 0.9);
+  } else if (pHand.justPeace && state.unlockedTier > 1) {
+    const nextT = (state.weaponTier % state.unlockedTier) + 1;
+    setWeaponTier(nextT, false);
+    vr.sfx.click();
+    vr.toast(`⚡ ${WEAPON_DEFS[nextT].name}`, "#ea80fc", 0.9);
+  }
+
+  // ---- Determine Aim Ray (Hand/Mouse vs Closed-Front VR Gaze) ----
+  const isPureVrGaze = !pHand.tracked && vr.stereo && vr.gyroEnabled;
+  _camOrigin.setFromMatrixPosition(camera.matrixWorld);
+  _camForward.set(0, 0, -1).transformDirection(camera.matrixWorld);
+
+  // Smoothly align waist ammo belt with player's horizontal look yaw so it's always below your hands in 360° VR
+  _camForward.set(0, 0, -1).transformDirection(camera.matrixWorld);
+  const headYaw = Math.atan2(-_camForward.x, -_camForward.z);
+  waistBeltPivot.rotation.y = headYaw;
+  waistBeltPivot.updateMatrixWorld(true);
+
+  const aimOrigin = isPureVrGaze ? _camOrigin : pHand.raycaster.ray.origin;
+  const aimDir = isPureVrGaze ? _camForward : pHand.raycaster.ray.direction;
+
+  const liveAim = traceAimRay(aimOrigin, aimDir);
+
+  // ---- Position & Orient 3D Tactical Weapon + Laser Sight ----
+  if (isPureVrGaze) {
+    gunAnchor.position.lerp(_tmpV1.set(0.16, -0.17, -0.52), Math.min(1, dt * 16));
+  } else {
+    gunAnchor.position.copy(pHand.localPos);
+  }
+
+  // Point weapon -Z barrel directly at the exact 3D aim impact point in camera space
+  camera.worldToLocal(_aimTargetLocal.copy(liveAim.hitPoint));
+  const adx = _aimTargetLocal.x - gunAnchor.position.x;
+  const ady = _aimTargetLocal.y - gunAnchor.position.y;
+  const adz = _aimTargetLocal.z - gunAnchor.position.z;
+  const gunYaw = Math.atan2(-adx, Math.max(0.05, -adz));
+  const gunPitch = Math.atan2(ady, Math.max(0.05, Math.hypot(adx, adz)));
+  gunAnchor.rotation.set(gunPitch, gunYaw, -pHand.roll, "YXZ");
+
+  // Weapon Recoil, Slide Blowback & Reload Tilt Animation
+  state.recoilKick = Math.max(0, state.recoilKick - dt * 7.5);
+  if (state.reloading) {
+    state.reloadTimer -= dt;
+    const prog = 1 - Math.max(0, state.reloadTimer / 0.36);
+    const tilt = Math.sin(prog * Math.PI);
+    gunRecoilGroup.rotation.set(tilt * 0.32, 0, -tilt * 0.65);
+    gunRecoilGroup.position.set(0, -tilt * 0.06, 0.04 * tilt);
+    slideGroup.position.z = tilt * 0.045;
+    if (state.reloadTimer <= 0) {
+      state.reloading = false;
+      state.ammo = state.maxAmmo;
+      gunRecoilGroup.rotation.set(0, 0, 0);
+      gunRecoilGroup.position.set(0, 0, 0);
+    }
+  } else {
+    gunRecoilGroup.rotation.set(state.recoilKick * 0.24, 0, 0);
+    gunRecoilGroup.position.set(0, state.recoilKick * 0.012, state.recoilKick * 0.045);
+    // Lock slide back visually when magazine is empty!
+    slideGroup.position.z = state.ammo === 0 ? 0.042 : state.recoilKick * 0.038;
+  }
+  gunAnchor.updateMatrixWorld(true);
+
+  // Update Side Ammo Strip LED & Laser Sight Line
+  const ammoPct = state.ammo / Math.max(1, state.maxAmmo);
+  const stripCol =
+    state.ammo === 0
+      ? Math.sin(time * 16) > 0
+        ? 0xff1744
+        : 0x330008
+      : state.incendiaryTimer > 0
+      ? 0xff9100
+      : ammoPct > 0.35
+      ? 0x38ef7d
+      : 0xffab00;
+  ammoStripMat.color.setHex(stripCol);
+
+  laserOriginNode.getWorldPosition(_laserWorld);
+  const lArr = laserLine.geometry.attributes.position.array;
+  lArr[0] = _laserWorld.x; lArr[1] = _laserWorld.y; lArr[2] = _laserWorld.z;
+  lArr[3] = liveAim.hitPoint.x; lArr[4] = liveAim.hitPoint.y; lArr[5] = liveAim.hitPoint.z;
+  laserLine.geometry.attributes.position.needsUpdate = true;
+
+  const onTarget = liveAim.hitKind === "zombie" || liveAim.hitKind === "crate";
+  laserMat.color.setHex(liveAim.isHead ? 0xffeb3b : onTarget ? 0x38ef7d : 0xff2a3a);
+  laserDot.material.color.setHex(liveAim.isHead ? 0xffeb3b : onTarget ? 0x38ef7d : 0xff4455);
+  laserDot.position.copy(liveAim.hitPoint);
+  const dotScale = THREE.MathUtils.clamp(liveAim.dist * 0.016, 0.08, 0.32) * (liveAim.isHead ? 1.35 : 1.0);
+  laserDot.scale.set(dotScale, dotScale, 1);
+
+  // Muzzle Flash Decay
+  if (state.muzzleTimer > 0) {
+    state.muzzleTimer -= dt;
+    muzzleLight.intensity = Math.max(0, (state.muzzleTimer / 0.065) * 5.6);
+    if (state.muzzleTimer <= 0) {
+      muzzleFlashGroup.visible = false;
+      muzzleLight.intensity = 0;
+    }
+  }
+
+  // ---- Tactile Reload Triggers (Waist Ammo Pouch, Flick Down, Space/KeyZ) ----
+  const loweredToPouch =
+    (pHand.localPos.y < -0.26 && (!pHand.action || state.ammo === 0)) ||
+    (sHand.active && sHand.localPos.y < -0.26);
+  const flickedDown = pHand.localVel.y < -1.55 && (!pHand.action || state.ammo === 0);
+  const keyReload = keyJustPressed("Space") || keyJustPressed("KeyZ") || pHand.justOpenPalm;
+
+  if (!state.gameOver && state.ammo < state.maxAmmo && !state.reloading) {
+    if (loweredToPouch) triggerReload("AMMO POUCH");
+    else if (flickedDown) triggerReload("QUICK FLICK");
+    else if (keyReload) triggerReload("TACTICAL RELOAD");
+  }
+
+  // ---- Shooting Input (Pinch / Fist / Click / Hold + Hands-Free VR Gaze Lock-On!) ----
+  state.fireCooldown = Math.max(0, state.fireCooldown - dt);
+  state.emptyToastCooldown = Math.max(0, state.emptyToastCooldown - dt);
+  state.incendiaryTimer = Math.max(0, state.incendiaryTimer - dt);
+  if (state.gameOverCooldown > 0) state.gameOverCooldown = Math.max(0, state.gameOverCooldown - dt);
+
+  const manualTrigger =
+    !usedInteractiveFrame &&
+    (pHand.justAction ||
+      pHand.action ||
+      (pHand.tracked && (pHand.justPoint || pHand.point)));
+
+  if (manualTrigger) {
+    state.gazeLockTimer = 0;
+    fireWeapon(aimOrigin, aimDir);
+  } else if (!state.gameOver && !pHand.tracked && (vr.stereo || vr.gyroEnabled || time - state.lastPointerMoveAt > 1.8)) {
+    // Hands-Free Closed-Front VR Headset Gaze Auto-Fire Assist!
+    const gazeRes = traceAimRay(_camOrigin, _camForward);
+    if (gazeRes.hitKind === "zombie" && gazeRes.hitEntity) {
+      if (state.gazeLockTarget !== gazeRes.hitEntity) {
+        state.gazeLockTarget = gazeRes.hitEntity;
+        state.gazeLockTimer = 0;
+      }
+      state.gazeLockTimer += dt;
+      if (state.gazeLockTimer >= 0.24) {
+        if (state.ammo === 0 && !state.reloading && state.gazeLockTimer >= 0.95) {
+          // Hands-free auto-reload backup so closed-front headset players never get stuck empty
+          triggerReload("AUTO-BELT");
+        } else {
+          fireWeapon(_camOrigin, _camForward);
+        }
+      }
+    } else {
+      state.gazeLockTarget = null;
+      state.gazeLockTimer = 0;
+    }
+  }
+  usedInteractiveFrame = false;
+
+  // ---- Update Pooled Tracers, Brass Shells, Shockwaves & Flying Helmets ----
+  for (const t of tracerPool) {
+    if (t.life > 0) {
+      t.life -= dt;
+      t.mat.opacity = Math.max(0, (t.life / 0.065) * 0.95);
+      if (t.life <= 0) t.line.visible = false;
+    }
+  }
+  for (const s of shellPool) {
+    if (s.life > 0) {
+      s.life -= dt;
+      s.vel.y -= 9.8 * dt;
+      s.mesh.position.addScaledVector(s.vel, dt);
+      s.mesh.rotation.x += s.rotVel.x * dt;
+      s.mesh.rotation.y += s.rotVel.y * dt;
+      s.mesh.rotation.z += s.rotVel.z * dt;
+      if (s.life <= 0 || s.mesh.position.y < 0.02) s.mesh.visible = false;
+    }
+  }
+  for (const r of ringPool) {
+    if (r.life > 0) {
+      r.life -= dt;
+      const p = 1 - Math.max(0, r.life / r.maxLife);
+      r.mesh.scale.setScalar(0.25 + p * r.maxScale);
+      r.mat.opacity = (1 - p) * 0.85;
+      if (r.life <= 0) r.mesh.visible = false;
+    }
+  }
+  for (let i = flyingHelmets.length - 1; i >= 0; i--) {
+    const fh = flyingHelmets[i];
+    fh.life -= dt;
+    fh.vel.y -= 9.8 * dt;
+    fh.mesh.position.addScaledVector(fh.vel, dt);
+    fh.mesh.rotation.x += 9 * dt;
+    fh.mesh.rotation.z += 7 * dt;
+    if (fh.life <= 0) {
+      scene.remove(fh.mesh);
+      flyingHelmets.splice(i, 1);
+    }
+  }
+
+  // ---- Animate Atmospheric Fires, Streetlamps, Ash & Holograms ----
+  for (const fb of fireBarrels) {
+    const flick = 0.85 + Math.sin(time * 13 + fb.phase) * 0.14 + Math.cos(time * 23 + fb.phase) * 0.08;
+    if (fb.light) fb.light.intensity = 2.3 * flick;
+    fb.flames.forEach((sp, idx) => {
+      sp.scale.y = (1.18 + idx * 0.16) * (0.88 + Math.sin(time * 15 + idx * 2 + fb.phase) * 0.18);
+      sp.position.x = (idx - 1) * 0.07 + Math.sin(time * 9 + idx + fb.phase) * 0.04;
+    });
+  }
+  for (const sl of streetLamps) {
+    const buzz = Math.sin(time * 19 + sl.phase) > -0.92 ? 1.0 : 0.25;
+    sl.coneMat.opacity = 0.072 * buzz;
+    sl.halo.material.opacity = 0.72 * buzz;
+  }
+  hazardHeadlights.forEach((hl, idx) => {
+    hl.visible = Math.sin(time * 5.5 + idx * 1.5) > 0;
+  });
+
+  // Drifting Ash & Embers
+  for (let i = 0; i < ASH_COUNT; i++) {
+    ashPos[i * 3] += Math.sin(time * 0.7 + ashSeed[i]) * 0.35 * dt;
+    ashPos[i * 3 + 1] += (i % 4 === 0 ? 0.55 : -0.32) * dt;
+    if (ashPos[i * 3 + 1] > 7.5) ashPos[i * 3 + 1] = 0.1;
+    if (ashPos[i * 3 + 1] < 0.05) ashPos[i * 3 + 1] = 7.4;
+  }
+  ashGeo.attributes.position.needsUpdate = true;
+
+  // Animate Reload Orb & Waist Ammo Pouch cues
+  const lowAmmo = state.ammo <= 3;
+  reloadCore.rotation.y += dt * 1.8;
+  reloadOuterRing.rotation.z -= dt * 1.5;
+  const orbUrgent = state.ammo === 0 ? 1.25 + Math.sin(time * 12) * 0.22 : 1.0;
+  reloadCore.scale.setScalar(orbUrgent);
+  reloadCoreMat.color.setHex(state.ammo === 0 ? 0xff4d5a : lowAmmo ? 0xffab00 : 0x00e5ff);
+  reloadCoreMat.emissive.setHex(state.ammo === 0 ? 0xcc1122 : lowAmmo ? 0xcc6600 : 0x0088bb);
+  pouchRingMat.color.setHex(state.ammo === 0 ? 0xff4d5a : lowAmmo ? 0xffab00 : 0x38ef7d);
+  pouchRing.scale.setScalar(state.ammo === 0 ? 1.08 + Math.sin(time * 12) * 0.08 : 1.0);
+
+  if (restartGroup.visible) {
+    restartBox.rotation.y = Math.sin(time * 1.6) * 0.12;
+    restartGroup.position.y = 1.12 + Math.sin(time * 2.6) * 0.05;
+  }
+
+  // ---- Wave Spawner, Supply Drops & Zombie AI ----
+  if (!state.gameOver) {
+    // Periodic Supply Drops
+    state.crateTimer -= dt;
+    if (state.crateTimer <= 0) {
+      state.crateTimer = Math.max(9.5, 14.5 - state.wave * 0.4);
+      spawnSupplyCrate();
+      vr.toast("📦 SUPPLY DROP IN THE STREET!", "#00e5ff", 1.3);
+    }
+
+    // Animate Supply Crates
+    for (let i = crates.length - 1; i >= 0; i--) {
+      const c = crates[i];
+      c.life -= dt;
+      c.group.position.y = THREE.MathUtils.lerp(
+        c.group.position.y,
+        c.baseY + Math.sin(time * 2.6 + c.phase) * 0.12,
+        Math.min(1, dt * 3.5)
+      );
+      c.box.rotation.y += dt * 1.2;
+      c.ring.rotation.z -= dt * 1.8;
+      c.label.lookAt(_camOrigin.x, c.group.position.y + 0.44, _camOrigin.z);
+      if (c.life < 3.0) {
+        c.group.visible = Math.sin(time * 18) > -0.3;
+      }
+      if (c.life <= 0) {
+        vr.unregisterInteractive(c.group);
+        scene.remove(c.group);
+        crates.splice(i, 1);
+      }
+    }
+
+    // Spawn Zombies for Current Wave
+    if (state.waveSpawned < state.waveToSpawn) {
+      state.spawnTimer -= dt;
+      if (state.spawnTimer <= 0) {
+        spawnZombie();
+        state.waveSpawned++;
+        const baseInterval = Math.max(0.75, 2.35 - state.wave * 0.18);
+        state.spawnTimer = baseInterval * (0.75 + Math.random() * 0.5);
+      }
+    } else if (zombies.length === 0) {
+      state.betweenWaveTimer += dt;
+      if (state.betweenWaveTimer >= 3.0) {
+        state.betweenWaveTimer = 0;
+        startNextWave();
+      }
+    }
+
+    // Update Zombies
+    for (let i = zombies.length - 1; i >= 0; i--) {
+      const z = zombies[i];
+      if (z.dead) {
+        zombies.splice(i, 1);
+        continue;
+      }
+
+      // Hit flash recovery
+      if (z.hitFlash > 0) {
+        z.hitFlash -= dt;
+        z.skinMat.emissive.setHex(z.hitFlash > 0 ? 0x882211 : 0x000000);
+      }
+
+      // Toxic boomer pulsing belly
+      if (z.toxicCoreMat) {
+        const pulse = 1.4 + Math.sin(time * 7 + z.phase) * 0.5;
+        z.toxicCoreMat.emissiveIntensity = pulse;
+      }
+
+      // Occasional eerie zombie groan
+      z.groanTimer -= dt;
+      if (z.groanTimer <= 0) {
+        z.groanTimer = 4.5 + Math.random() * 6;
+        if (Math.random() < 0.45) sfxZombieGroan(z.type);
+      }
+
+      // Target point just outside assigned breach window bay
+      const tx = z.bay.attackPos.x + Math.cos(z.bay.group.rotation.y) * z.offsetX;
+      const tz = z.bay.attackPos.z - Math.sin(z.bay.group.rotation.y) * z.offsetX;
+      const dx = tx - z.root.position.x;
+      const dz = tz - z.root.position.z;
+      const dist = Math.hypot(dx, dz);
+
+      // Face target / player
+      z.root.lookAt(z.bay.centerWorld.x, 0, z.bay.centerWorld.z);
+
+      if (dist > 0.55) {
+        // March / Sprint toward breach window
+        const step = Math.min(dist, z.speed * dt);
+        z.root.position.x += (dx / dist) * step;
+        z.root.position.z += (dz / dist) * step;
+
+        const freq = z.type === "runner" ? 13 : 6.2;
+        const cyc = time * freq + z.phase;
+        const stride = z.type === "runner" ? 0.65 : 0.42;
+        z.legL.rotation.x = Math.sin(cyc) * stride;
+        z.legR.rotation.x = -Math.sin(cyc) * stride;
+        z.armL.rotation.x = Math.cos(cyc) * 0.25;
+        z.armR.rotation.x = -Math.cos(cyc) * 0.25;
+        z.bodyPivot.rotation.z = Math.sin(cyc) * (z.type === "walker" ? 0.09 : 0.05);
+        z.bodyPivot.rotation.x = z.type === "runner" ? 0.26 : 0.08;
+        z.bodyPivot.position.y = Math.abs(Math.sin(cyc)) * 0.05;
+      } else {
+        // At Barricade Window! Claw planks or detonate if Boomer!
+        z.bay.underAttackTimer = 0.6;
+
+        if (z.type === "boomer") {
+          // Boomer self-detonates violently against the barricade!
+          z.attackTimer -= dt;
+          z.bodyPivot.scale.setScalar(1 + (0.45 - z.attackTimer) * 0.35);
+          if (z.attackTimer <= 0) {
+            if (z.bay.hp > 0) {
+              z.bay.hp = Math.max(0, z.bay.hp - z.spec.barricadeDmg);
+              updateBayVisuals(z.bay);
+              state.shelterHp = Math.max(0, state.shelterHp - 10);
+            } else {
+              state.shelterHp = Math.max(0, state.shelterHp - z.spec.dmg);
+            }
+            state.streak = 0;
+            vr.toast(`☢️ BOOMER BLASTED ${z.bay.name} WINDOW!`, "#ff5252", 1.5);
+            z.dead = true;
+            vr.sfx.explosion();
+            vr.vibrate([50, 30, 50]);
+            vr.particles.emit({
+              pos: z.bay.centerWorld,
+              count: 34,
+              color: 0x76ff03,
+              speed: 4.8,
+              spread: 1.2,
+              life: 0.75,
+              gravity: 3.0
+            });
+            spawnShockwave(z.root.position, 0x76ff03, 4.5);
+            scene.remove(z.root);
+            zombies.splice(i, 1);
+            if (state.shelterHp <= 0) triggerDefeat();
+            continue;
+          }
+        } else {
+          // Clawing animation
+          const clawCyc = time * 10 + z.phase;
+          z.armL.rotation.x = -0.55 + Math.sin(clawCyc) * 0.65;
+          z.armR.rotation.x = -0.55 - Math.sin(clawCyc) * 0.65;
+          z.legL.rotation.x = 0;
+          z.legR.rotation.x = 0;
+
+          z.attackTimer -= dt;
+          if (z.attackTimer <= 0) {
+            z.attackTimer = z.type === "runner" ? 0.78 : 1.08;
+            if (z.bay.hp > 0) {
+              const prevPlanks = Math.ceil((z.bay.hp / z.bay.maxHp) * 4);
+              z.bay.hp = Math.max(0, z.bay.hp - z.spec.barricadeDmg);
+              const newPlanks = Math.ceil((z.bay.hp / z.bay.maxHp) * 4);
+              updateBayVisuals(z.bay);
+              vr.sfx.hit();
+              vr.particles.emit({
+                pos: z.bay.centerWorld,
+                count: newPlanks < prevPlanks ? 20 : 9,
+                color: 0xc58b52,
+                speed: 2.8,
+                spread: 0.95,
+                life: 0.5,
+                gravity: 4.2
+              });
+              if (newPlanks < prevPlanks) {
+                vr.vibrate(25);
+                if (z.bay.hp === 0) {
+                  vr.toast(`⚠️ ${z.bay.name} BARRICADE BREACHED!`, "#ff4d5a", 1.5);
+                }
+              }
+            } else {
+              // Window fully unboarded -> Direct Shelter Hull Damage!
+              state.shelterHp = Math.max(0, state.shelterHp - z.spec.dmg);
+              state.streak = 0;
+              vr.sfx.hit();
+              vr.sfx.tone(150, 0.16, "sawtooth", 0.12, 0.7);
+              vr.vibrate(40);
+              vr.particles.emit({
+                pos: z.bay.centerWorld,
+                count: 14,
+                color: 0xff2a3a,
+                speed: 3.2,
+                spread: 1.0,
+                life: 0.45,
+                gravity: 3.5
+              });
+              if (state.shelterHp <= 0) {
+                triggerDefeat();
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      if (z.hpBarGroup.visible) {
+        z.hpBarGroup.lookAt(_camOrigin);
+      }
+    }
+  }
+
+  // ---- Update Bay Overhead Beacons & Repair Prompts ----
+  let breachedBayNames = [];
+  let attackedBayNames = [];
+  for (const b of bays) {
+    if (b.underAttackTimer > 0) {
+      b.underAttackTimer = Math.max(0, b.underAttackTimer - dt);
+      attackedBayNames.push(b.name);
+      const flash = Math.sin(time * 18) > 0;
+      b.beaconMat.color.setHex(flash ? 0xff1744 : 0x550011);
+      b.beaconMat.emissive.setHex(flash ? 0xff1744 : 0x330008);
+      b.beaconSprite.material.color.setHex(0xff1744);
+      b.beaconSprite.material.opacity = flash ? 0.95 : 0.25;
+    } else if (b.hp <= 0) {
+      breachedBayNames.push(b.name);
+      b.beaconMat.color.setHex(0xff5252);
+      b.beaconMat.emissive.setHex(0xcc1122);
+      b.beaconSprite.material.color.setHex(0xff5252);
+      b.beaconSprite.material.opacity = 0.7;
+    } else if (b.hp < b.maxHp) {
+      b.beaconMat.color.setHex(0xffb300);
+      b.beaconMat.emissive.setHex(0xcc7700);
+      b.beaconSprite.material.color.setHex(0xffb300);
+      b.beaconSprite.material.opacity = 0.55;
+    } else {
+      b.beaconMat.color.setHex(0x00e5ff);
+      b.beaconMat.emissive.setHex(0x0099bb);
+      b.beaconSprite.material.color.setHex(0x00e5ff);
+      b.beaconSprite.material.opacity = 0.45;
+    }
+
+    if (b.repairNode.visible) {
+      b.repairCore.rotation.y += dt * 2.2;
+      b.repairRing.rotation.z -= dt * 1.6;
+    }
+  }
+
+  // Emergency bunker ceiling pulse when under attack or low HP
+  const dangerAlert = attackedBayNames.length > 0 || state.shelterHp <= 35 || state.gameOver;
+  emergencyLight.intensity = dangerAlert ? 0.7 + Math.sin(time * 12) * 0.5 : 0.28;
+
+  // ---- Update 3D Stereo-Safe Holographic Visor HUD ----
+  const wepName = WEAPON_DEFS[state.weaponTier].name.split(" ")[1] || "PISTOL";
+  const ammoText = state.reloading
+    ? "🔄 RELOAD..."
+    : `🔫 ${state.ammo}/${state.maxAmmo}${state.incendiaryTimer > 0 ? "🔥" : ""}`;
+  const hpPct = state.shelterHp / state.maxShelterHp;
+  const barCol = hpPct > 0.55 ? "#38ef7d" : hpPct > 0.28 ? "#ffb300" : "#ff4d5a";
+  const remainingZombies = Math.max(0, state.waveToSpawn - state.waveSpawned) + zombies.length;
+
+  let subLine = "";
+  if (state.gameOver) {
+    subLine = `GAME OVER • BEST ${Math.floor(state.best)} • GAZE / SHOOT RESTART CRATE`;
+  } else if (attackedBayNames.length > 0) {
+    subLine = `⚠️ ${attackedBayNames.join(" & ")} WINDOW UNDER ATTACK! • ZOMBIES: ${remainingZombies}`;
+  } else if (state.ammo === 0 && !state.reloading) {
+    subLine = "⚠️ MAG EMPTY! LOWER HAND TO WAIST POUCH / GAZE RELOAD ORB";
+  } else if (breachedBayNames.length > 0 && state.scrap > 0) {
+    subLine = `🔧 ${breachedBayNames.join("/")} BREACHED! GRAB/GAZE REPAIR NODE (${state.scrap} SCRAP)`;
+  } else if (remainingZombies === 0) {
+    subLine = `WAVE ${state.wave} CLEARED! PREPARE FOR WAVE ${state.wave + 1}...`;
+  } else {
+    subLine = `${wepName} • ZOMBIES: ${remainingZombies} • BARRICADES: L${Math.round(bays[0].hp)}% C${Math.round(bays[1].hp)}% R${Math.round(bays[2].hp)}%`;
+  }
+
+  vr.setHUD({
+    left: `${ammoText}  ⚙️${state.scrap}`,
+    center: `WAVE ${state.wave}`,
+    right: `SCORE ${state.score}`,
+    sub: subLine,
+    bar: hpPct,
+    barColor: barCol,
+    barLabel: `SHELTER INTEGRITY ${Math.ceil(state.shelterHp)}%`,
+    alert: dangerAlert
+  });
+
+  // Snapshot key state for edge-triggered shortcuts next frame
+  for (const k in vr.keys) _prevKeys[k] = vr.keys[k];
+});
+</script>
+</body>
+</html>

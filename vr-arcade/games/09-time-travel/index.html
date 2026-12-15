@@ -1,0 +1,2949 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Time Travel Dimension – VR Arcade</title>
+</head>
+<body>
+<script type="module">
+import * as THREE from "../../lib/three.module.min.js";
+import { VREngine } from "../../engine/vr-engine.js";
+
+/* ============================================================================
+   GAME 9: TIME TRAVEL DIMENSION
+   Dual-Era 3D Chrono-Sanctuary Puzzle Adventure
+   Supports Stereo Split-Screen VR, Camera Hand-Tracking, Gaze-Dwell & Desktop
+   ============================================================================ */
+
+const vr = new VREngine({
+  id: "09-time-travel",
+  title: "Time Travel Dimension",
+  icon: "⏳",
+  subtitle: "Morph an entire 3D Chrono-Sanctuary between Golden Antiquity and Quantum Midnight to solve cross-century paradox puzzles.",
+  accent: "#00e5ff",
+  eyeHeight: 1.6,
+  fov: 76,
+  far: 260,
+  numHands: 2,
+  ambientPreset: "magic",
+  instructions: [
+    ["🖐️ Palm Flick / Space / Orb", "Shift world between Ancient Past & Quantum Future"],
+    ["👌 Pinch / Click / Gaze", "Grab seeds & batteries, slide monoliths & enter gates"],
+    ["🔄 Wrist Roll / Q·E / Tap", "Rotate crystal light-prisms to bounce chrono-beams"],
+    ["📱 360° VR / WASD", "Turn head with gyroscope, gaze-dwell or walk bridges"]
+  ]
+});
+
+const scene = vr.scene;
+const OCT_DIRS = [
+  new THREE.Vector3(0, 0, -1),
+  new THREE.Vector3(Math.SQRT1_2, 0, -Math.SQRT1_2),
+  new THREE.Vector3(1, 0, 0),
+  new THREE.Vector3(Math.SQRT1_2, 0, Math.SQRT1_2),
+  new THREE.Vector3(0, 0, 1),
+  new THREE.Vector3(-Math.SQRT1_2, 0, Math.SQRT1_2),
+  new THREE.Vector3(-1, 0, 0),
+  new THREE.Vector3(-Math.SQRT1_2, 0, -Math.SQRT1_2)
+];
+const DIR_NAMES = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+
+/* ---------- Procedural Textures & Dual Environment Maps ---------- */
+const envPast = vr.gfx.makeEnvMap(0xffdf8e, 0xd89b52, 0x3b4d2b);
+const envFuture = vr.gfx.makeEnvMap(0x5b2cff, 0x0a2246, 0x040612);
+
+const texMarblePast = vr.gfx.noiseTexture("#ebe1cc", "#d1c2a5", 460);
+texMarblePast.repeat.set(6, 6);
+
+const texStonePast = vr.gfx.noiseTexture("#cbbba0", "#a7967a", 520);
+texStonePast.repeat.set(3, 3);
+
+const texSoilDry = vr.gfx.noiseTexture("#5c4430", "#3f2c1d", 420);
+const texSoilWet = vr.gfx.noiseTexture("#2f4a28", "#1d3318", 480);
+
+const texCyberFloor = vr.gfx.gridTexture("#090e1f", "#00e5ff", 10, 2);
+texCyberFloor.repeat.set(7, 7);
+
+const texRuinStone = vr.gfx.noiseTexture("#262b3d", "#151826", 520);
+texRuinStone.repeat.set(3, 3);
+
+const texWoodPast = vr.gfx.noiseTexture("#6d4c2f", "#4a311c", 380);
+const texBarkFuture = vr.gfx.gridTexture("#192638", "#26ffd0", 6, 2);
+texBarkFuture.repeat.set(4, 2);
+
+const glowGold = vr.gfx.glowTexture("#ffcc4d");
+const glowCyan = vr.gfx.glowTexture("#00f0ff");
+const glowRed = vr.gfx.glowTexture("#ff2a4b");
+const glowGreen = vr.gfx.glowTexture("#38ef7d");
+const glowViolet = vr.gfx.glowTexture("#b366ff");
+
+/* ---------- Shared Materials ---------- */
+const MAT = {
+  marblePast: new THREE.MeshStandardMaterial({ map: texMarblePast, roughness: 0.36, metalness: 0.08 }),
+  stonePast: new THREE.MeshStandardMaterial({ map: texStonePast, roughness: 0.65, metalness: 0.06 }),
+  bronzePast: new THREE.MeshStandardMaterial({ color: 0xd89c3e, roughness: 0.26, metalness: 0.86 }),
+  goldGlow: new THREE.MeshStandardMaterial({ color: 0xffd56b, emissive: 0xff9d1a, emissiveIntensity: 0.9, roughness: 0.2, metalness: 0.85 }),
+  foliagePast: new THREE.MeshStandardMaterial({ color: 0x3b8c3e, emissive: 0x102a12, roughness: 0.72, metalness: 0.05 }),
+  waterPast: new THREE.MeshStandardMaterial({ color: 0x2ec8ff, emissive: 0x0b6fa4, emissiveIntensity: 0.55, roughness: 0.12, metalness: 0.35, transparent: true, opacity: 0.84 }),
+
+  cyberFloor: new THREE.MeshStandardMaterial({ map: texCyberFloor, roughness: 0.28, metalness: 0.62 }),
+  ruinStone: new THREE.MeshStandardMaterial({ map: texRuinStone, roughness: 0.75, metalness: 0.2 }),
+  cyberMetal: new THREE.MeshStandardMaterial({ color: 0x1b2742, roughness: 0.22, metalness: 0.88 }),
+  neonCyan: new THREE.MeshStandardMaterial({ color: 0x66ffff, emissive: 0x00e5ff, emissiveIntensity: 1.25, roughness: 0.18, metalness: 0.5 }),
+  neonViolet: new THREE.MeshStandardMaterial({ color: 0xd599ff, emissive: 0x9d3bff, emissiveIntensity: 1.1, roughness: 0.22, metalness: 0.5 }),
+  neonRed: new THREE.MeshStandardMaterial({ color: 0xff6b7b, emissive: 0xff1738, emissiveIntensity: 1.4, roughness: 0.2, metalness: 0.4 }),
+  mossFuture: new THREE.MeshStandardMaterial({ color: 0x136f63, emissive: 0x073b3a, emissiveIntensity: 0.5, roughness: 0.8 }),
+  treeFuture: new THREE.MeshStandardMaterial({ map: texBarkFuture, color: 0x2a4556, emissive: 0x00887a, emissiveIntensity: 0.55, roughness: 0.52, metalness: 0.25 })
+};
+
+/* ---------- Sky, Fog & Dynamic Dual-Era Lighting ---------- */
+scene.fog = new THREE.FogExp2(0xc89b62, 0.0085);
+
+const skyPast = vr.gfx.skyDome(0x1f6fb8, 0xebb165, 0x5c4228, 35, 155);
+skyPast.traverse((o) => { if (o.material) o.material.fog = false; });
+// Golden Sun + Corona in Past Sky
+const sunGroup = new THREE.Group();
+sunGroup.position.set(28, 52, -78);
+const sunDisc = new THREE.Mesh(
+  new THREE.SphereGeometry(5.5, 20, 16),
+  new THREE.MeshBasicMaterial({ color: 0xfff3c4, fog: false })
+);
+const sunHalo = new THREE.Sprite(
+  new THREE.SpriteMaterial({ map: glowGold, color: 0xffcf6e, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.95, fog: false })
+);
+sunHalo.scale.set(42, 42, 1);
+sunGroup.add(sunDisc, sunHalo);
+skyPast.add(sunGroup);
+scene.add(skyPast);
+
+const skyFuture = vr.gfx.skyDome(0x070314, 0x230b4a, 0x040712, 460, 155);
+skyFuture.traverse((o) => { if (o.material) o.material.fog = false; });
+// Giant Ringed Quantum Planet in Future Sky
+const planetGroup = new THREE.Group();
+planetGroup.position.set(-34, 48, -86);
+const planetBody = new THREE.Mesh(
+  new THREE.SphereGeometry(11, 24, 18),
+  new THREE.MeshBasicMaterial({ color: 0x1a0b3a, fog: false })
+);
+const planetRim = new THREE.Sprite(
+  new THREE.SpriteMaterial({ map: glowViolet, color: 0xb25cff, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.85, fog: false })
+);
+planetRim.scale.set(36, 36, 1);
+const planetRing = new THREE.Mesh(
+  new THREE.RingGeometry(14.5, 22, 48),
+  new THREE.MeshBasicMaterial({ color: 0x00e5ff, side: THREE.DoubleSide, transparent: true, opacity: 0.48, blending: THREE.AdditiveBlending, fog: false })
+);
+planetRing.rotation.set(1.12, 0.35, -0.25);
+planetGroup.add(planetRim, planetBody, planetRing);
+skyFuture.add(planetGroup);
+skyFuture.visible = false;
+scene.add(skyFuture);
+
+const hemiLight = new THREE.HemisphereLight(0xfff1cc, 0x4b5d35, 1.1);
+scene.add(hemiLight);
+
+const mainDirLight = new THREE.DirectionalLight(0xffe0a3, 2.1);
+mainDirLight.position.set(12, 22, -14);
+scene.add(mainDirLight);
+
+const fillLight = new THREE.PointLight(0xffb74d, 1.3, 26);
+fillLight.position.set(0, 5.5, -2.5);
+scene.add(fillLight);
+
+/* ---------- Persistent Sanctuary Architecture (Past vs Future) ---------- */
+const worldPast = new THREE.Group();
+const worldFuture = new THREE.Group();
+scene.add(worldPast, worldFuture);
+
+const waterStrips = [];
+const braziersPast = [];
+const holoRingsFuture = [];
+const lightningBolts = [];
+
+function buildSanctuaryShell() {
+  // 1. Near Terrace Platform (z: +2.6 to -2.0) & Far Gate Platform (z: -5.2 to -9.2)
+  // Note: Central zone z: -2.0 to -5.2 can either be solid courtyard OR open chasm per chamber!
+  const nearPast = new THREE.Mesh(new THREE.BoxGeometry(10.5, 1.2, 4.8), MAT.marblePast);
+  nearPast.position.set(0, -0.6, 0.4);
+  const nearTrimP = new THREE.Mesh(new THREE.BoxGeometry(10.7, 0.12, 4.95), MAT.bronzePast);
+  nearTrimP.position.set(0, -0.03, 0.4);
+  worldPast.add(nearPast, nearTrimP);
+
+  // Astrological Sun-Dial Inlay on Near Terrace (Past)
+  const dialRing1 = new THREE.Mesh(new THREE.RingGeometry(1.15, 1.28, 36), MAT.bronzePast);
+  dialRing1.rotation.x = -Math.PI / 2;
+  dialRing1.position.set(0, 0.012, 0.0);
+  const dialRing2 = new THREE.Mesh(new THREE.RingGeometry(2.1, 2.2, 48), MAT.bronzePast);
+  dialRing2.rotation.x = -Math.PI / 2;
+  dialRing2.position.set(0, 0.012, 0.0);
+  worldPast.add(dialRing1, dialRing2);
+
+  const farPast = new THREE.Mesh(new THREE.BoxGeometry(9.6, 1.2, 4.4), MAT.marblePast);
+  farPast.position.set(0, -0.6, -7.2);
+  const farTrimP = new THREE.Mesh(new THREE.BoxGeometry(9.8, 0.12, 4.55), MAT.bronzePast);
+  farTrimP.position.set(0, -0.03, -7.2);
+  worldPast.add(farPast, farTrimP);
+
+  // Future Near & Far Platforms
+  const nearFut = new THREE.Mesh(new THREE.BoxGeometry(10.5, 1.2, 4.8), MAT.cyberFloor);
+  nearFut.position.set(0, -0.6, 0.4);
+  const nearTrimF = new THREE.Mesh(new THREE.BoxGeometry(10.72, 0.09, 4.96), MAT.neonCyan);
+  nearTrimF.position.set(0, -0.02, 0.4);
+  worldFuture.add(nearFut, nearTrimF);
+
+  const cyberCircle = new THREE.Mesh(
+    new THREE.RingGeometry(1.2, 1.32, 36),
+    new THREE.MeshBasicMaterial({ color: 0x00f0ff, side: THREE.DoubleSide, transparent: true, opacity: 0.7 })
+  );
+  cyberCircle.rotation.x = -Math.PI / 2;
+  cyberCircle.position.set(0, 0.015, 0.0);
+  worldFuture.add(cyberCircle);
+
+  const farFut = new THREE.Mesh(new THREE.BoxGeometry(9.6, 1.2, 4.4), MAT.cyberFloor);
+  farFut.position.set(0, -0.6, -7.2);
+  const farTrimF = new THREE.Mesh(new THREE.BoxGeometry(9.82, 0.09, 4.56), MAT.neonCyan);
+  farTrimF.position.set(0, -0.02, -7.2);
+  worldFuture.add(farFut, farTrimF);
+
+  // Deep Abyssal Mist Plane below chasm
+  const abyssPast = new THREE.Mesh(
+    new THREE.PlaneGeometry(90, 90),
+    new THREE.MeshBasicMaterial({ color: 0x87b99a, transparent: true, opacity: 0.38 })
+  );
+  abyssPast.rotation.x = -Math.PI / 2;
+  abyssPast.position.y = -7.5;
+  worldPast.add(abyssPast);
+
+  const abyssFut = new THREE.Mesh(
+    new THREE.PlaneGeometry(90, 90),
+    new THREE.MeshBasicMaterial({ color: 0x1a083d, transparent: true, opacity: 0.68 })
+  );
+  abyssFut.rotation.x = -Math.PI / 2;
+  abyssFut.position.y = -7.5;
+  const abyssGrid = new THREE.Mesh(
+    new THREE.PlaneGeometry(60, 60),
+    new THREE.MeshBasicMaterial({ map: texCyberFloor, color: 0x5500ff, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending })
+  );
+  abyssGrid.rotation.x = -Math.PI / 2;
+  abyssGrid.position.y = -7.4;
+  worldFuture.add(abyssFut, abyssGrid);
+
+  // 2. Perimeter Classical Columns (Intact in Past -> Ruined & Circuit-Wrapped in Future)
+  const colPositions = [
+    [-4.6, 1.4], [4.6, 1.4],
+    [-4.6, -1.5], [4.6, -1.5],
+    [-4.3, -5.6], [4.3, -5.6],
+    [-3.6, -8.4], [3.6, -8.4]
+  ];
+
+  colPositions.forEach(([cx, cz], idx) => {
+    // PAST INTACT MARBLE COLUMN
+    const colP = new THREE.Group();
+    colP.position.set(cx, 0, cz);
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.34, 0.86), MAT.stonePast);
+    plinth.position.y = 0.17;
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.33, 3.8, 14), MAT.marblePast);
+    shaft.position.y = 2.24;
+    const capRing = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.07, 8, 18), MAT.bronzePast);
+    capRing.rotation.x = Math.PI / 2;
+    capRing.position.y = 4.14;
+    const capital = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.26, 0.84), MAT.marblePast);
+    capital.position.y = 4.3;
+    colP.add(plinth, shaft, capRing, capital);
+
+    // Golden Brazier on inner columns
+    if (idx < 6) {
+      const brazier = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.28, 10), MAT.bronzePast);
+      brazier.rotation.x = Math.PI;
+      brazier.position.set(cx > 0 ? -0.46 : 0.46, 1.75, 0);
+      const flame = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: glowGold, color: 0xffaa22, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.9 })
+      );
+      flame.scale.set(0.65, 0.82, 1);
+      flame.position.set(cx > 0 ? -0.46 : 0.46, 2.02, 0);
+      colP.add(brazier, flame);
+      braziersPast.push(flame);
+    }
+    worldPast.add(colP);
+
+    // FUTURE WEATHERED RUIN COLUMN + CYAN CIRCUIT RINGS
+    const colF = new THREE.Group();
+    colF.position.set(cx, 0, cz);
+    const brokenH = idx % 3 === 1 ? 1.85 : idx % 2 === 0 ? 2.95 : 3.7;
+    const fPlinth = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.34, 0.88), MAT.ruinStone);
+    fPlinth.position.y = 0.17;
+    const fShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.33, brokenH, 12), MAT.ruinStone);
+    fShaft.position.y = 0.34 + brokenH * 0.5;
+    colF.add(fPlinth, fShaft);
+
+    // Bioluminescent Moss + Floating Quantum Ring replacing missing upper shaft
+    const moss = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), MAT.mossFuture);
+    moss.position.set(0.14, 0.38, 0.12);
+    moss.scale.set(1.2, 0.65, 1.1);
+    colF.add(moss);
+
+    const hRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.38, 0.022, 8, 24),
+      idx % 2 === 0 ? MAT.neonCyan : MAT.neonViolet
+    );
+    hRing.rotation.x = Math.PI / 2;
+    hRing.position.y = 0.55 + brokenH;
+    colF.add(hRing);
+    holoRingsFuture.push(hRing);
+    worldFuture.add(colF);
+  });
+
+  // 3. Elevated Stone Aqueducts (Flowing Water in Past -> Ruined Cyber Conduits in Future)
+  for (const side of [-1, 1]) {
+    const aqX = side * 6.8;
+    const aqPast = new THREE.Group();
+    const aqFut = new THREE.Group();
+
+    const channelP = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.45, 22), MAT.stonePast);
+    channelP.position.set(aqX, 4.5, -3.5);
+    const waterTop = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 21.8), MAT.waterPast);
+    waterTop.rotation.x = -Math.PI / 2;
+    waterTop.position.set(aqX, 4.75, -3.5);
+    waterStrips.push(waterTop);
+    aqPast.add(channelP, waterTop);
+
+    // Ruined broken aqueduct channel in Future
+    const channelF1 = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.42, 8.5), MAT.ruinStone);
+    channelF1.position.set(aqX, 4.5, 2.2);
+    const channelF2 = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.42, 8.2), MAT.ruinStone);
+    channelF2.position.set(aqX, 4.5, -9.2);
+    const plasmaBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.06, 0.06, 21.5, 8),
+      MAT.neonCyan
+    );
+    plasmaBeam.rotation.x = Math.PI / 2;
+    plasmaBeam.position.set(aqX, 4.65, -3.5);
+    aqFut.add(channelF1, channelF2, plasmaBeam);
+
+    for (let k = -2; k <= 2; k++) {
+      const pz = -3.5 + k * 4.4;
+      const pierP = new THREE.Mesh(new THREE.BoxGeometry(0.85, 4.5, 0.85), MAT.stonePast);
+      pierP.position.set(aqX, 2.25, pz);
+      aqPast.add(pierP);
+
+      const pierF = new THREE.Mesh(new THREE.BoxGeometry(0.85, k === 0 ? 2.4 : 4.5, 0.85), MAT.ruinStone);
+      pierF.position.set(aqX, k === 0 ? 1.2 : 2.25, pz);
+      aqFut.add(pierF);
+    }
+
+    // Lush Cypress Trees & Foliage around Past Sanctuary
+    for (let t = 0; t < 5; t++) {
+      const tz = 3.0 - t * 3.6;
+      const tx = side * (8.5 + (t % 2) * 1.6);
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 1.4, 8), new THREE.MeshStandardMaterial({ map: texWoodPast, roughness: 0.85 }));
+      trunk.position.set(tx, 0.7, tz);
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(0.95, 3.8, 10), MAT.foliagePast);
+      crown.position.set(tx, 2.9, tz);
+      aqPast.add(trunk, crown);
+    }
+
+    worldPast.add(aqPast);
+    worldFuture.add(aqFut);
+  }
+}
+buildSanctuaryShell();
+
+/* ---------- Monumental Time Gate Arch (Far Platform z = -6.7) ---------- */
+const gateGroup = new THREE.Group();
+gateGroup.position.set(0, 0, -6.7);
+scene.add(gateGroup);
+
+const gateArchPast = new THREE.Group();
+const gateArchFuture = new THREE.Group();
+gateGroup.add(gateArchPast, gateArchFuture);
+
+const gateChevrons = [];
+const gateVortexRings = [];
+let gateHitbox = null;
+
+function buildTimeGate() {
+  // Base Pedestal Step
+  const stepP = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.4, 0.32, 24), MAT.stonePast);
+  stepP.position.y = 0.16;
+  const ringP = new THREE.Mesh(new THREE.TorusGeometry(1.72, 0.22, 14, 36), MAT.marblePast);
+  ringP.position.y = 2.02;
+  const innerBronze = new THREE.Mesh(new THREE.TorusGeometry(1.52, 0.06, 10, 36), MAT.bronzePast);
+  innerBronze.position.y = 2.02;
+  gateArchPast.add(stepP, ringP, innerBronze);
+
+  const stepF = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.4, 0.32, 24), MAT.cyberMetal);
+  stepF.position.y = 0.16;
+  const ringF = new THREE.Mesh(new THREE.TorusGeometry(1.72, 0.22, 14, 36), MAT.cyberMetal);
+  ringF.position.y = 2.02;
+  const innerNeon = new THREE.Mesh(new THREE.TorusGeometry(1.52, 0.055, 10, 36), MAT.neonCyan);
+  innerNeon.position.y = 2.02;
+  gateArchFuture.add(stepF, ringF, innerNeon);
+
+  // 8 Perimeter Chevrons around Gate Ring
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xff3b4e,
+      emissive: 0xff1738,
+      emissiveIntensity: 0.9,
+      roughness: 0.25,
+      metalness: 0.7
+    });
+    const chev = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.34, 0.32), mat);
+    chev.position.set(Math.cos(a) * 1.74, 2.02 + Math.sin(a) * 1.74, 0);
+    chev.rotation.z = a - Math.PI / 2;
+    gateGroup.add(chev);
+    gateChevrons.push(chev);
+  }
+
+  // Swirling Portal Vortex inside Arch (visible when Gate is UNLOCKED!)
+  const vortexGroup = new THREE.Group();
+  vortexGroup.position.y = 2.02;
+  const discMat = new THREE.MeshBasicMaterial({
+    map: glowCyan,
+    color: 0x33f6ff,
+    transparent: true,
+    opacity: 0.78,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const vortexDisc = new THREE.Mesh(new THREE.CircleGeometry(1.5, 32), discMat);
+  vortexGroup.add(vortexDisc);
+
+  for (let r = 0; r < 3; r++) {
+    const vrRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.45 + r * 0.36, 0.03, 8, 28),
+      new THREE.MeshBasicMaterial({
+        color: r % 2 === 0 ? 0x00ffff : 0xffd56b,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending
+      })
+    );
+    vortexGroup.add(vrRing);
+    gateVortexRings.push(vrRing);
+  }
+  gateGroup.add(vortexGroup);
+  gateGroup.userData.vortexGroup = vortexGroup;
+
+  // Invisible Raycast/Gaze Hitbox for stepping through the unlocked Time Gate
+  gateHitbox = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.5, 1.5, 0.3, 20),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false })
+  );
+  gateHitbox.rotation.x = Math.PI / 2;
+  gateHitbox.position.set(0, 2.02, 0.15);
+  gateGroup.add(gateHitbox);
+}
+buildTimeGate();
+
+/* ---------- Expanding Spherical Chrono-Wave Morph Mesh ---------- */
+const chronoWaveGroup = new THREE.Group();
+chronoWaveGroup.visible = false;
+const chronoWaveShell = new THREE.Mesh(
+  new THREE.SphereGeometry(1, 28, 20),
+  new THREE.MeshBasicMaterial({
+    color: 0x00f0ff,
+    transparent: true,
+    opacity: 0.35,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+const chronoWaveWire = new THREE.Mesh(
+  new THREE.IcosahedronGeometry(1.01, 2),
+  new THREE.MeshBasicMaterial({
+    color: 0xfff0aa,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.65,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+const chronoWaveRing = new THREE.Mesh(
+  new THREE.RingGeometry(0.86, 1.04, 48),
+  new THREE.MeshBasicMaterial({
+    color: 0x00f0ff,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
+);
+chronoWaveRing.rotation.x = -Math.PI / 2;
+chronoWaveGroup.add(chronoWaveShell, chronoWaveWire, chronoWaveRing);
+scene.add(chronoWaveGroup);
+
+const waveState = {
+  active: false,
+  t: 0,
+  dur: 0.68,
+  toFuture: true,
+  origin: new THREE.Vector3()
+};
+
+/* ---------- Floating 3D Chrono-Portal Orb (Left Side Companion) ---------- */
+const chronoOrb = new THREE.Group();
+chronoOrb.position.set(-1.12, 1.35, -1.38);
+scene.add(chronoOrb);
+
+const orbCoreMat = new THREE.MeshStandardMaterial({
+  color: 0x00f0ff,
+  emissive: 0x00d8ff,
+  emissiveIntensity: 1.4,
+  roughness: 0.12,
+  metalness: 0.3
+});
+const orbCore = new THREE.Mesh(new THREE.SphereGeometry(0.14, 20, 16), orbCoreMat);
+const orbRingOuter = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.018, 10, 32), MAT.bronzePast);
+const orbRingInner = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.014, 10, 28), MAT.neonCyan);
+const orbAura = new THREE.Sprite(
+  new THREE.SpriteMaterial({ map: glowCyan, color: 0x00f0ff, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.85 })
+);
+orbAura.scale.set(0.72, 0.72, 1);
+
+// Crisp 3D Label above Chrono-Orb
+const orbLabelCanvas = document.createElement("canvas");
+orbLabelCanvas.width = 320;
+orbLabelCanvas.height = 96;
+const orbLabelTex = new THREE.CanvasTexture(orbLabelCanvas);
+orbLabelTex.colorSpace = THREE.SRGBColorSpace;
+const orbLabelMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.58, 0.175),
+  new THREE.MeshBasicMaterial({ map: orbLabelTex, transparent: true, depthWrite: false, side: THREE.DoubleSide })
+);
+orbLabelMesh.position.y = 0.34;
+
+// Generous invisible hitbox for effortless hand-touch, click & gaze-dwell
+const orbHitbox = new THREE.Mesh(
+  new THREE.SphereGeometry(0.29, 12, 10),
+  new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+);
+chronoOrb.add(orbAura, orbCore, orbRingOuter, orbRingInner, orbLabelMesh, orbHitbox);
+
+function updateOrbVisuals() {
+  const inPast = state.era === "past";
+  // Orb core previews the destination era!
+  orbCoreMat.color.setHex(inPast ? 0x44f4ff : 0xffd56b);
+  orbCoreMat.emissive.setHex(inPast ? 0x00c8ff : 0xff9900);
+  orbAura.material.map = inPast ? glowCyan : glowGold;
+  orbAura.material.color.setHex(inPast ? 0x00e5ff : 0xffbb33);
+
+  const ctx = orbLabelCanvas.getContext("2d");
+  ctx.clearRect(0, 0, 320, 96);
+  ctx.fillStyle = "rgba(6, 12, 26, 0.84)";
+  ctx.strokeStyle = inPast ? "#00e5ff" : "#ffcc4d";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.roundRect(8, 8, 304, 80, 20);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = "900 24px 'Segoe UI', sans-serif";
+  ctx.fillStyle = inPast ? "#56f6ff" : "#ffd86b";
+  ctx.fillText(inPast ? "⏩ SHIFT TO FUTURE" : "⏪ SHIFT TO PAST", 160, 36);
+  ctx.font = "700 17px 'Segoe UI', sans-serif";
+  ctx.fillStyle = "#d3e8ff";
+  ctx.fillText("Gaze • Pinch • Palm Flick • Space", 160, 66);
+  orbLabelTex.needsUpdate = true;
+}
+
+/* ---------- 3D Holographic Hint Tablet & Reset/Replay Pedestal (Right Side) ---------- */
+const tabletGroup = new THREE.Group();
+tabletGroup.position.set(1.88, 0, -1.52);
+tabletGroup.rotation.y = -0.52;
+scene.add(tabletGroup);
+
+const tabletStand = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.26, 0.96, 12), MAT.cyberMetal);
+tabletStand.position.y = 0.48;
+const tabletFrame = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.9, 0.05), MAT.bronzePast);
+tabletFrame.position.set(0, 1.38, 0);
+tabletFrame.rotation.x = -0.14;
+
+const tabletCanvas = document.createElement("canvas");
+tabletCanvas.width = 640;
+tabletCanvas.height = 480;
+const tabletTex = new THREE.CanvasTexture(tabletCanvas);
+tabletTex.colorSpace = THREE.SRGBColorSpace;
+const tabletScreen = new THREE.Mesh(
+  new THREE.PlaneGeometry(1.12, 0.84),
+  new THREE.MeshBasicMaterial({ map: tabletTex, transparent: true, side: THREE.DoubleSide })
+);
+tabletScreen.position.set(0, 1.38, 0.032);
+tabletScreen.rotation.x = -0.14;
+tabletGroup.add(tabletStand, tabletFrame, tabletScreen);
+
+// Reset / Replay Hourglass Pedestal right next to Tablet
+const replayPedestal = new THREE.Group();
+replayPedestal.position.set(2.38, 0, -0.82);
+replayPedestal.rotation.y = -0.75;
+scene.add(replayPedestal);
+
+const repBase = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 0.92, 12), MAT.stonePast);
+repBase.position.y = 0.46;
+const repGemMat = new THREE.MeshStandardMaterial({
+  color: 0xffb74d,
+  emissive: 0xff8800,
+  emissiveIntensity: 1.0,
+  roughness: 0.2,
+  metalness: 0.7
+});
+const repGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), repGemMat);
+repGem.position.y = 1.12;
+
+const repCanvas = document.createElement("canvas");
+repCanvas.width = 256;
+repCanvas.height = 80;
+const repTex = new THREE.CanvasTexture(repCanvas);
+repTex.colorSpace = THREE.SRGBColorSpace;
+const repSign = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.46, 0.145),
+  new THREE.MeshBasicMaterial({ map: repTex, transparent: true, side: THREE.DoubleSide, depthWrite: false })
+);
+repSign.position.y = 1.36;
+const repHitbox = new THREE.Mesh(
+  new THREE.SphereGeometry(0.24, 10, 8),
+  new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+);
+repHitbox.position.y = 1.12;
+replayPedestal.add(repBase, repGem, repSign, repHitbox);
+
+function drawReplaySign(label, sub, color = "#ffcc4d") {
+  const g = repCanvas.getContext("2d");
+  g.clearRect(0, 0, 256, 80);
+  g.fillStyle = "rgba(10, 14, 28, 0.86)";
+  g.strokeStyle = color;
+  g.lineWidth = 4;
+  g.beginPath();
+  g.roundRect(6, 6, 244, 68, 16);
+  g.fill();
+  g.stroke();
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.font = "900 22px 'Segoe UI', sans-serif";
+  g.fillStyle = color;
+  g.fillText(label, 128, 30);
+  g.font = "700 15px 'Segoe UI', sans-serif";
+  g.fillStyle = "#d0e4ff";
+  g.fillText(sub, 128, 55);
+  repTex.needsUpdate = true;
+}
+drawReplaySign("↺ RESET CHAMBER", "Gaze or Pinch");
+
+/* ---------- Helper: Floating 3D Mini World Badges ---------- */
+function makeWorldBadge(text, color = "#00f0ff", w = 0.68, h = 0.17) {
+  const c = document.createElement("canvas");
+  c.width = 360;
+  c.height = 90;
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData = { own: true };
+  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  mat.userData = { own: true };
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+  mesh.userData.updateText = (txt, col = color) => {
+    if (mesh.userData._last === txt + col) return;
+    mesh.userData._last = txt + col;
+    const g = c.getContext("2d");
+    g.clearRect(0, 0, 360, 90);
+    g.fillStyle = "rgba(6, 12, 26, 0.82)";
+    g.strokeStyle = col;
+    g.lineWidth = 4;
+    g.beginPath();
+    g.roundRect(8, 10, 344, 70, 18);
+    g.fill();
+    g.stroke();
+    g.font = "800 24px 'Segoe UI', sans-serif";
+    g.fillStyle = col;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(txt, 180, 46);
+    tex.needsUpdate = true;
+  };
+  mesh.userData.updateText(text, color);
+  return mesh;
+}
+
+/* ---------- Game & Puzzle State ---------- */
+const state = {
+  era: "past",             // "past" | "future"
+  chamber: 1,              // 1..5 story chambers, 6+ infinite Master Chrono Trials
+  score: 0,
+  best: vr.getBest(),
+  shiftsThisChamber: 0,
+  chamberElapsed: 0,
+  shiftCooldown: 0,
+  gateUnlocked: false,
+  transitioning: false,
+  transitionTimer: 0,
+  victoryBannerShown: false,
+
+  // Locomotion glide target
+  glideActive: false,
+  glideTarget: new THREE.Vector3(0, 0, 0.6),
+
+  // Paradox Storm timer (used in Chamber 5 & Master Trials 6+)
+  stormActive: false,
+  stormMax: 110,
+  stormLeft: 110,
+  lightningTimer: 1.5,
+
+  // Carryable held item: { item, hand, grabTime, dragMode }
+  held: null,
+
+  // Active continuous drags (Monolith slide or Prism wrist-roll)
+  monolithDrag: null,
+  prismRollDrag: null,
+
+  // Current chamber puzzle objects & era-tagged interactives
+  eraObjects: [],          // { obj, era: "past"|"future"|"both" }
+  chamberTitle: "",
+  chamberSubtitle: "",
+  puzzle: null
+};
+
+const chamberRoot = new THREE.Group();
+scene.add(chamberRoot);
+
+function disposeHierarchy(root) {
+  root.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) {
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) {
+        // Do not dispose shared cached textures/materials in MAT
+        if (m.userData && m.userData.own) {
+          if (m.map && m.map.userData?.own) m.map.dispose();
+          m.dispose();
+        }
+      }
+    }
+  });
+}
+
+function registerChamberInteractive(obj, era, config) {
+  state.eraObjects.push({ obj, era });
+  obj.visible = era === "both" || era === state.era;
+  return vr.registerInteractive(obj, config);
+}
+
+function registerPersistentInteractives() {
+  // 1. Floating Left Chrono-Portal Orb
+  vr.registerInteractive(orbHitbox, {
+    label: "Chrono-Portal Orb",
+    radius: 0.48,
+    dwell: true,
+    dwellTime: 0.75,
+    onActivate: () => shiftTime("orb")
+  });
+
+  // 2. Right Reset / Replay Pedestal
+  vr.registerInteractive(repHitbox, {
+    label: "Reset Chamber",
+    radius: 0.42,
+    dwell: true,
+    dwellTime: 1.3,
+    onActivate: () => {
+      vr.sfx.powerup();
+      if (state.victoryBannerShown && state.chamber > 5) {
+        // Restart fresh run from Chamber 1 or reset current trial
+        loadChamber(state.chamber);
+        vr.toast(`CHAMBER ${state.chamber} RESET ↺`, "#ffcc4d", 1.5);
+      } else {
+        loadChamber(state.chamber);
+        vr.toast(`CHAMBER ${state.chamber} RESET ↺`, "#ffcc4d", 1.5);
+      }
+    }
+  });
+
+  // 3. Far Time Gate Portal Arch
+  vr.registerInteractive(gateHitbox, {
+    label: "Time Gate",
+    radius: 1.35,
+    dwell: true,
+    dwellTime: 0.8,
+    onActivate: () => tryEnterTimeGate()
+  });
+}
+
+/* ---------- Era Switching & Spherical Chrono-Wave ---------- */
+function applyEraImmediate(era) {
+  state.era = era;
+  const isPast = era === "past";
+
+  skyPast.visible = isPast;
+  skyFuture.visible = !isPast;
+  worldPast.visible = isPast;
+  worldFuture.visible = !isPast;
+  gateArchPast.visible = isPast;
+  gateArchFuture.visible = !isPast;
+
+  scene.environment = isPast ? envPast : envFuture;
+  scene.fog.color.setHex(isPast ? 0xc89b62 : 0x0c0622);
+  scene.fog.density = isPast ? 0.0075 : 0.0095;
+
+  hemiLight.color.setHex(isPast ? 0xfff1cc : 0x7a4dff);
+  hemiLight.groundColor.setHex(isPast ? 0x4b5d35 : 0x061c30);
+  hemiLight.intensity = isPast ? 1.15 : 1.0;
+
+  mainDirLight.color.setHex(isPast ? 0xffe0a3 : 0x6ce5ff);
+  mainDirLight.intensity = isPast ? 2.15 : 1.45;
+  mainDirLight.position.set(isPast ? 12 : -14, 22, -14);
+
+  fillLight.color.setHex(isPast ? 0xffb74d : 0x00e5ff);
+  fillLight.intensity = isPast ? 1.25 : 1.55;
+
+  // Toggle every chamber object & interactive hitbox cleanly so raycaster & gaze match 100%!
+  for (const item of state.eraObjects) {
+    if (item.obj.userData.forceHidden) {
+      item.obj.visible = false;
+    } else {
+      item.obj.visible = item.era === "both" || item.era === era;
+    }
+  }
+
+  updateOrbVisuals();
+  evaluatePuzzleState(false);
+}
+
+function shiftTime(source = "gesture") {
+  if (state.shiftCooldown > 0 || state.transitioning) return;
+
+  const nextEra = state.era === "past" ? "future" : "past";
+
+  // If holding a Past-only item (e.g. unplanted Golden Seed) when shifting to Future, return it to its Past pedestal with a clear hint
+  if (state.held && state.held.item.era !== "both" && state.held.item.era !== nextEra) {
+    returnItemHome(state.held.item);
+    vr.toast("PLANT THE GOLDEN SEED IN SOIL BEFORE SHIFTING!", "#ffcc4d", 1.6);
+  }
+
+  // Safety check: if standing on the Future Giant Tree Bridge over an open chasm and shifting to Past where there's no bridge,
+  // whisk the player safely back to the sanctuary terrace!
+  if (state.era === "future" && state.puzzle?.hasChasm && vr.rig.position.z < -1.45) {
+    vr.rig.position.set(0, 0, 0.55);
+    state.glideActive = false;
+  }
+
+  state.shiftCooldown = 0.55;
+  state.shiftsThisChamber++;
+
+  // Century Charge Mechanic: If Chrono-Battery rests in Past Solar Altar during Past -> Future shift, 1,000 years supercharge it!
+  if (state.era === "past" && nextEra === "future" && state.puzzle?.battery) {
+    const bat = state.puzzle.battery;
+    if (!state.held && bat.socket === "solarAltar" && !bat.charged) {
+      bat.charged = true;
+      updateBatteryVisual(bat);
+      vr.sfx.powerup();
+      vr.particles.emit({
+        pos: bat.group.position,
+        count: 34,
+        color: 0x00ffff,
+        speed: 4.2,
+        spread: 1.2,
+        life: 0.9,
+        gravity: 0.5
+      });
+    }
+  }
+
+  // Trigger Expanding Spherical Chrono-Wave from Chrono-Orb / Player position
+  waveState.active = true;
+  waveState.t = 0;
+  waveState.toFuture = nextEra === "future";
+  chronoOrb.getWorldPosition(waveState.origin);
+  chronoWaveGroup.position.copy(waveState.origin);
+  chronoWaveGroup.scale.setScalar(0.35);
+  chronoWaveGroup.visible = true;
+
+  const waveColor = waveState.toFuture ? 0x00f0ff : 0xffcc4d;
+  chronoWaveShell.material.color.setHex(waveColor);
+  chronoWaveRing.material.color.setHex(waveColor);
+  chronoWaveWire.material.color.setHex(waveState.toFuture ? 0xb366ff : 0xfff4b8);
+
+  vr.particles.emit({
+    pos: waveState.origin,
+    count: 32,
+    color: waveColor,
+    speed: 4.5,
+    spread: 1.3,
+    life: 0.75,
+    gravity: 0.2
+  });
+
+  // Rich Dual-Harmonic Chrono-Warp Audio
+  vr.sfx.shield();
+  vr.sfx.tone(waveState.toFuture ? 220 : 660, 0.34, "sawtooth", 0.08, waveState.toFuture ? 2.8 : 0.38);
+  vr.vibrate([25, 30, 35]);
+
+  // Brief pleasant exposure flash
+  vr.renderer.toneMappingExposure = 1.65;
+
+  applyEraImmediate(nextEra);
+  vr.toast(
+    nextEra === "past" ? "☀ 1000 BCE • ANCIENT PAST" : "⚡ 3026 CE • QUANTUM FUTURE",
+    nextEra === "past" ? "#ffd257" : "#00f0ff",
+    1.25
+  );
+}
+
+/* ============================================================================
+   MODULAR CROSS-TIME PUZZLE COMPONENT BUILDERS
+   ============================================================================ */
+
+/* 1. Solid Courtyard vs Open Chrono-Chasm + Living Giant Tree Bridge */
+function buildCenterTerrain(hasChasm) {
+  if (!hasChasm) {
+    // Solid connecting courtyard floor (z: -2.0 to -5.0)
+    const midPast = new THREE.Mesh(new THREE.BoxGeometry(9.6, 1.2, 3.3), MAT.marblePast);
+    midPast.position.set(0, -0.6, -3.6);
+    chamberRoot.add(midPast);
+    state.eraObjects.push({ obj: midPast, era: "past" });
+
+    const midFut = new THREE.Mesh(new THREE.BoxGeometry(9.6, 1.2, 3.3), MAT.cyberFloor);
+    midFut.position.set(0, -0.6, -3.6);
+    chamberRoot.add(midFut);
+    state.eraObjects.push({ obj: midFut, era: "future" });
+  } else {
+    // Chasm Rim Warning Stones
+    for (let i = -3; i <= 3; i++) {
+      const postP = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.28, 0.26), MAT.stonePast);
+      postP.position.set(i * 1.35, 0.14, -1.92);
+      chamberRoot.add(postP);
+      state.eraObjects.push({ obj: postP, era: "past" });
+
+      const postF = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.22, 0.24), MAT.cyberMetal);
+      postF.position.set(i * 1.35, 0.11, -1.92);
+      chamberRoot.add(postF);
+      state.eraObjects.push({ obj: postF, era: "future" });
+    }
+  }
+}
+
+/* 2. Carryable Item System (Golden Acorn Seed & Chrono-Battery / Radiant Core) */
+function pickupItem(item, hand) {
+  if (state.transitioning) return;
+
+  // If already holding another item, return previous item to its home socket
+  if (state.held && state.held.item !== item) {
+    returnItemHome(state.held.item);
+  }
+
+  const isDrag = !!(hand && hand.action);
+  state.held = {
+    item,
+    hand: hand || vr.primaryHand,
+    grabTime: vr.time,
+    dragMode: isDrag
+  };
+
+  // Detach from current socket if any
+  const prevSocket = item.socket;
+  item.socket = null;
+  item.hitbox.userData.forceHidden = true;
+  item.hitbox.visible = false;
+
+  vr.sfx.grab();
+  vr.vibrate(25);
+  vr.toast(`HOLDING ${item.title} — PLACE IN TARGET!`, "#ffd86b", 1.35);
+
+  if (prevSocket) evaluatePuzzleState(true);
+}
+
+function returnItemHome(item) {
+  item.socket = item.homeSocket;
+  item.group.position.copy(item.homePos);
+  item.hitbox.userData.forceHidden = false;
+  item.hitbox.visible = item.era === "both" || item.era === state.era;
+  if (state.held && state.held.item === item) state.held = null;
+  evaluatePuzzleState(false);
+}
+
+function placeHeldIntoSocket(item, socketId, targetPos, toastMsg, toastCol = "#4cff9a") {
+  item.socket = socketId;
+  item.group.position.copy(targetPos);
+  item.group.rotation.set(0, 0, 0);
+  item.hitbox.userData.forceHidden = false;
+  item.hitbox.visible = item.era === "both" || item.era === state.era;
+  state.held = null;
+
+  vr.sfx.coin();
+  vr.vibrate(30);
+  vr.particles.emit({
+    pos: targetPos,
+    count: 24,
+    color: toastCol === "#4cff9a" ? 0x4cff9a : 0xffcc4d,
+    speed: 3.2,
+    spread: 1.0,
+    life: 0.65,
+    gravity: 2.0
+  });
+  if (toastMsg) vr.toast(toastMsg, toastCol, 1.5);
+  evaluatePuzzleState(true);
+}
+
+/* Builder: Living Bridge (Golden Seed + 3 Soil Plots + Irrigated Stream + Giant Future Tree Bridge) */
+function addLivingBridgeComponent(pz, irrigatedIdx = 1, seedStartPos = new THREE.Vector3(-1.55, 1.06, -0.95)) {
+  const plotXs = [-2.25, 0.0, 2.25];
+  const plotZ = -1.55;
+
+  // Pedestal where Golden Seed begins in the Past
+  const seedPed = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 0.96, 14), MAT.stonePast);
+  seedPed.position.set(seedStartPos.x, 0.48, seedStartPos.z);
+  const seedBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.22, 0.12, 14), MAT.bronzePast);
+  seedBowl.position.set(seedStartPos.x, 0.98, seedStartPos.z);
+  chamberRoot.add(seedPed, seedBowl);
+  state.eraObjects.push({ obj: seedPed, era: "past" }, { obj: seedBowl, era: "past" });
+
+  // Aqueduct Sun-Stream pouring golden-blue water into the irrigated soil plot in the Past!
+  const streamX = plotXs[irrigatedIdx];
+  const spoutArch = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.35, 0.8), MAT.stonePast);
+  spoutArch.position.set(streamX, 2.95, plotZ - 0.35);
+  const waterfall = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.08, 0.13, 2.6, 10),
+    MAT.waterPast
+  );
+  waterfall.position.set(streamX, 1.62, plotZ - 0.15);
+  const sunShaft = new THREE.Mesh(
+    new THREE.ConeGeometry(0.72, 3.4, 16, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: 0xffe27a,
+      transparent: true,
+      opacity: 0.16,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  sunShaft.position.set(streamX, 1.9, plotZ);
+  chamberRoot.add(spoutArch, waterfall, sunShaft);
+  state.eraObjects.push(
+    { obj: spoutArch, era: "past" },
+    { obj: waterfall, era: "past" },
+    { obj: sunShaft, era: "past" }
+  );
+
+  // 3 Soil Plots along chasm rim
+  const plots = [];
+  for (let i = 0; i < 3; i++) {
+    const px = plotXs[i];
+    const isWet = i === irrigatedIdx;
+    const plotGroup = new THREE.Group();
+    plotGroup.position.set(px, 0, plotZ);
+
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.62, 0.28, 16), MAT.stonePast);
+    rim.position.y = 0.14;
+    const soil = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.49, 0.49, 0.3, 16),
+      new THREE.MeshStandardMaterial({ map: isWet ? texSoilWet : texSoilDry, roughness: 0.9 })
+    );
+    soil.position.y = 0.15;
+
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: isWet ? 0x4cff9a : 0xc8a46e,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: isWet ? 0.85 : 0.45
+    });
+    const targetRing = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.46, 24), ringMat);
+    targetRing.rotation.x = -Math.PI / 2;
+    targetRing.position.y = 0.31;
+
+    const badge = makeWorldBadge(isWet ? "💧 SUN-IRRIGATED SOIL" : "🏜️ DRY ROCKY SOIL", isWet ? "#4cff9a" : "#d9b382", 0.64, 0.16);
+    badge.position.set(0, 0.72, 0);
+
+    // Sprout visual when planted in Past
+    const sprout = new THREE.Group();
+    sprout.position.y = 0.32;
+    sprout.visible = false;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.04, 0.34, 8), MAT.foliagePast);
+    stem.position.y = 0.17;
+    const leafL = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), MAT.foliagePast);
+    leafL.scale.set(1.6, 0.4, 0.8);
+    leafL.position.set(-0.1, 0.3, 0);
+    leafL.rotation.z = 0.4;
+    const leafR = leafL.clone();
+    leafR.position.x = 0.1;
+    leafR.rotation.z = -0.4;
+    sprout.add(stem, leafL, leafR);
+
+    const hitbox = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.58, 0.58, 0.7, 12),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+    );
+    hitbox.position.y = 0.35;
+
+    plotGroup.add(rim, soil, targetRing, badge, sprout, hitbox);
+    chamberRoot.add(plotGroup);
+    state.eraObjects.push({ obj: plotGroup, era: "past" });
+
+    // Future weathered planter + small withered shrub if planted in dry plot!
+    const futPlanter = new THREE.Group();
+    futPlanter.position.set(px, 0, plotZ);
+    const fRim = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.62, 0.24, 14), MAT.ruinStone);
+    fRim.position.y = 0.12;
+    const dryShrub = new THREE.Group();
+    dryShrub.visible = false;
+    const tw1 = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.65, 7), MAT.ruinStone);
+    tw1.position.y = 0.45;
+    const dryBadge = makeWorldBadge("WITHERED — USE IRRIGATED PLOT!", "#ff6b7b", 0.76, 0.17);
+    dryBadge.position.y = 1.05;
+    dryShrub.add(tw1, dryBadge);
+    futPlanter.add(fRim, dryShrub);
+    chamberRoot.add(futPlanter);
+    state.eraObjects.push({ obj: futPlanter, era: "future" });
+
+    const plotEntry = {
+      index: i,
+      isWet,
+      pos: new THREE.Vector3(px, 0.42, plotZ),
+      sprout,
+      dryShrub,
+      targetRing,
+      hitbox
+    };
+    plots.push(plotEntry);
+
+    registerChamberInteractive(hitbox, "past", {
+      label: isWet ? "Irrigated Soil Plot" : "Soil Plot",
+      radius: 0.72,
+      dwell: true,
+      dwellTime: 0.75,
+      onActivate: (hand) => {
+        if (state.held && state.held.item === pz.seed) {
+          placeHeldIntoSocket(
+            pz.seed,
+            `plot_${i}`,
+            plotEntry.pos,
+            isWet ? "🌱 SEED PLANTED IN IRRIGATED SOIL! SHIFT TO FUTURE!" : "🌱 PLANTED IN DRY SOIL — TRY SHIFTING OR REPLANTING!",
+            isWet ? "#4cff9a" : "#ffcc4d"
+          );
+        } else if (pz.seed.socket === `plot_${i}`) {
+          pickupItem(pz.seed, hand);
+        } else {
+          vr.sfx.click();
+          vr.toast("GRAB THE GOLDEN SEED FIRST!", "#ffd86b", 1.3);
+        }
+      }
+    });
+  }
+
+  // Sculpted Golden Acorn Seed
+  const seedGroup = new THREE.Group();
+  seedGroup.position.copy(seedStartPos);
+  const acornBody = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 12), MAT.goldGlow);
+  acornBody.scale.set(0.9, 1.25, 0.9);
+  const acornCap = new THREE.Mesh(new THREE.SphereGeometry(0.145, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.48), MAT.bronzePast);
+  acornCap.position.y = 0.05;
+  const acornStem = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.025, 0.09, 8), MAT.bronzePast);
+  acornStem.position.y = 0.21;
+  const seedGlow = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: glowGold, color: 0xffdd66, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.85 })
+  );
+  seedGlow.scale.set(0.58, 0.58, 1);
+  const seedBadge = makeWorldBadge("🌰 GOLDEN SEED", "#ffd86b", 0.52, 0.14);
+  seedBadge.position.y = 0.34;
+  const seedHitbox = new THREE.Mesh(
+    new THREE.SphereGeometry(0.28, 10, 8),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+  );
+  seedGroup.add(seedGlow, acornBody, acornCap, acornStem, seedBadge, seedHitbox);
+  chamberRoot.add(seedGroup);
+  state.eraObjects.push({ obj: seedGroup, era: "past" });
+
+  const seedObj = {
+    id: "seed",
+    title: "GOLDEN SEED",
+    era: "past",
+    group: seedGroup,
+    hitbox: seedHitbox,
+    homePos: seedStartPos.clone(),
+    homeSocket: "pedestal",
+    socket: "pedestal",
+    sockets: plots.map((p) => ({
+      id: `plot_${p.index}`,
+      pos: p.pos,
+      msg: p.isWet ? "🌱 SEED PLANTED IN IRRIGATED SOIL! SHIFT TO FUTURE!" : "🌱 PLANTED IN DRY SOIL!",
+      col: p.isWet ? "#4cff9a" : "#ffcc4d"
+    }))
+  };
+
+  registerChamberInteractive(seedHitbox, "past", {
+    label: "Golden Seed",
+    radius: 0.55,
+    dwell: true,
+    dwellTime: 0.72,
+    onActivate: (hand) => pickupItem(seedObj, hand)
+  });
+
+  // Colossal Giant Ancient Tree Bridge in the FUTURE (visible when seed is planted in irrigated plot!)
+  const giantTree = new THREE.Group();
+  giantTree.visible = false;
+  chamberRoot.add(giantTree);
+
+  // Massive Gnarled Root Buttress at Irrigated Plot -> arching smoothly to Far Gate Platform (0, 0, -5.25)
+  const startV = new THREE.Vector3(streamX, -0.1, plotZ - 0.15);
+  const endV = new THREE.Vector3(0, -0.05, -5.35);
+  const bridgeMid = startV.clone().lerp(endV, 0.5);
+  bridgeMid.y = 0.18;
+
+  const segs = 9;
+  for (let s = 0; s < segs; s++) {
+    const t0 = s / segs;
+    const t1 = (s + 1) / segs;
+    const p0 = new THREE.Vector3().lerpVectors(startV, endV, t0);
+    const p1 = new THREE.Vector3().lerpVectors(startV, endV, t1);
+    p0.y += Math.sin(t0 * Math.PI) * 0.28;
+    p1.y += Math.sin(t1 * Math.PI) * 0.28;
+
+    const mid = p0.clone().lerp(p1, 0.5);
+    const len = p0.distanceTo(p1) + 0.14;
+    const plank = new THREE.Mesh(
+      new THREE.BoxGeometry(1.48, 0.34, len),
+      MAT.treeFuture
+    );
+    plank.position.copy(mid);
+    plank.lookAt(p1);
+    // Glowing Bioluminescent Cyan Sap Veins along bridge edges
+    const veinL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.08, len), MAT.neonCyan);
+    veinL.position.set(-0.69, 0.16, 0);
+    const veinR = veinL.clone();
+    veinR.position.set(0.69, 0.16, 0);
+    plank.add(veinL, veinR);
+    giantTree.add(plank);
+  }
+
+  // Towering Canopy Branches & Bioluminescent Spirit Leaves arching high over the chasm
+  for (const side of [-1, 1]) {
+    const bTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.48, 5.4, 10), MAT.treeFuture);
+    bTrunk.position.set(streamX * 0.6 + side * 1.65, 2.2, -3.3);
+    bTrunk.rotation.z = -side * 0.24;
+    giantTree.add(bTrunk);
+
+    for (let c = 0; c < 3; c++) {
+      const canopy = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(1.05 - c * 0.16, 1),
+        new THREE.MeshStandardMaterial({
+          color: 0x16d9b5,
+          emissive: 0x00a896,
+          emissiveIntensity: 0.65,
+          roughness: 0.45,
+          transparent: true,
+          opacity: 0.88
+        })
+      );
+      canopy.position.set(streamX * 0.5 + side * (1.5 - c * 0.45), 4.6 + c * 0.55, -3.1 - c * 0.5);
+      giantTree.add(canopy);
+    }
+  }
+
+  // Bridge Waypoint Transit Node (for hands-free Gaze-Dwell / Click crossing!)
+  const bridgePad = new THREE.Group();
+  bridgePad.position.set(bridgeMid.x, 0.42, -3.45);
+  const padRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.36, 0.04, 10, 24),
+    MAT.neonCyan
+  );
+  padRing.rotation.x = Math.PI / 2;
+  const padBadge = makeWorldBadge("👣 CROSS TREE BRIDGE", "#38ef7d", 0.66, 0.16);
+  padBadge.position.y = 0.48;
+  const padHitbox = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.55, 0.55, 0.7, 12),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+  );
+  padHitbox.position.y = 0.25;
+  bridgePad.add(padRing, padBadge, padHitbox);
+  giantTree.add(bridgePad);
+
+  // Register Bridge Waypoint interactive (visibility controlled by giantTreeSolved && era === "future")
+  padHitbox.userData.forceHidden = true;
+  registerChamberInteractive(padHitbox, "future", {
+    label: "Cross Giant Tree Bridge",
+    radius: 0.9,
+    dwell: true,
+    dwellTime: 0.75,
+    onActivate: () => {
+      if (!pz.treeGrown) return;
+      vr.sfx.jump();
+      state.glideTarget.set(0, 0, -4.45);
+      state.glideActive = true;
+      vr.toast("CROSSING LIVING TREE BRIDGE 🌳", "#38ef7d", 1.2);
+    }
+  });
+
+  pz.seed = seedObj;
+  pz.plots = plots;
+  pz.irrigatedIdx = irrigatedIdx;
+  pz.giantTree = giantTree;
+  pz.bridgePadHitbox = padHitbox;
+  pz.bridgeStartX = streamX;
+  pz.treeGrown = false;
+}
+
+/* 3. Builder: Laser Shadow (Ancient Sliding Sun-Monolith + 3-Slot Bronze Rail + Future Red Laser Turret) */
+function addLaserShadowComponent(pz, targetSlot = 2, startSlot = 0, railZ = -2.95) {
+  const slotXs = [-1.9, 0.0, 1.9];
+  const numerals = ["I", "II", "III"];
+
+  // Bronze Track Rail across Past floor + rusted ruin track in Future
+  const railPast = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.08, 0.44), MAT.bronzePast);
+  railPast.position.set(0, 0.04, railZ);
+  chamberRoot.add(railPast);
+  state.eraObjects.push({ obj: railPast, era: "past" });
+
+  const railFut = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.06, 0.44), MAT.ruinStone);
+  railFut.position.set(0, 0.03, railZ);
+  chamberRoot.add(railFut);
+  state.eraObjects.push({ obj: railFut, era: "future" });
+
+  const slotRings = [];
+  for (let i = 0; i < 3; i++) {
+    const sx = slotXs[i];
+    const pedP = new THREE.Group();
+    pedP.position.set(sx, 0, railZ);
+
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.58, 0.14, 18), MAT.stonePast);
+    disc.position.y = 0.07;
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.38, 0.48, 24),
+      new THREE.MeshBasicMaterial({ color: 0xffcc4d, side: THREE.DoubleSide, transparent: true, opacity: 0.78 })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.15;
+    const badge = makeWorldBadge(`SLIDE TO PEDESTAL ${numerals[i]}`, "#ffd86b", 0.58, 0.14);
+    badge.position.set(0, 0.44, 0.45);
+
+    const hitbox = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.56, 0.56, 0.55, 14),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+    );
+    hitbox.position.y = 0.25;
+    pedP.add(disc, ring, badge, hitbox);
+    chamberRoot.add(pedP);
+    state.eraObjects.push({ obj: pedP, era: "past" });
+    slotRings.push({ ring, badge, hitbox });
+
+    registerChamberInteractive(hitbox, "past", {
+      label: `Pedestal ${numerals[i]}`,
+      radius: 0.68,
+      dwell: true,
+      dwellTime: 0.78,
+      onActivate: () => slideMonolithTo(pz, i)
+    });
+  }
+
+  // Ancient Stone Sun-Monolith (Past)
+  const monoPast = new THREE.Group();
+  monoPast.position.set(slotXs[startSlot], 0.14, railZ);
+  const obeliskP = new THREE.Mesh(new THREE.BoxGeometry(0.76, 1.95, 0.66), MAT.stonePast);
+  obeliskP.position.y = 0.98;
+  const pyramidP = new THREE.Mesh(new THREE.ConeGeometry(0.54, 0.48, 4), MAT.bronzePast);
+  pyramidP.rotation.y = Math.PI / 4;
+  pyramidP.position.y = 2.19;
+  const sunEmblem = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.7, 16), MAT.goldGlow);
+  sunEmblem.rotation.x = Math.PI / 2;
+  sunEmblem.position.y = 1.25;
+  const monoBadgeP = makeWorldBadge("🗿 SUN MONOLITH (SLIDE)", "#ffd86b", 0.66, 0.15);
+  monoBadgeP.position.y = 2.62;
+  const monoHitboxP = new THREE.Mesh(
+    new THREE.BoxGeometry(0.95, 2.3, 0.85),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+  );
+  monoHitboxP.position.y = 1.15;
+  monoPast.add(obeliskP, pyramidP, sunEmblem, monoBadgeP, monoHitboxP);
+  chamberRoot.add(monoPast);
+  state.eraObjects.push({ obj: monoPast, era: "past" });
+
+  registerChamberInteractive(monoHitboxP, "past", {
+    label: "Ancient Monolith",
+    radius: 0.85,
+    dwell: true,
+    dwellTime: 0.8,
+    onActivate: (hand) => {
+      if (hand && hand.action) {
+        // Start continuous drag along bronze rail, OR cycle if quick tap!
+        state.monolithDrag = { hand, startSlot: pz.monolith.slot, startX: monoPast.position.x, moved: false };
+        vr.sfx.grab();
+      } else {
+        // Gaze-dwell cycles monolith cleanly to next pedestal!
+        slideMonolithTo(pz, (pz.monolith.slot + 1) % 3);
+      }
+    }
+  });
+
+  // Weathered 4,000-Year Ruin Pillar (Future)
+  const monoFut = new THREE.Group();
+  monoFut.position.set(slotXs[startSlot], 0.08, railZ);
+  const obeliskF = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.82, 0.7), MAT.ruinStone);
+  obeliskF.position.y = 0.91;
+  const mossCap = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0), MAT.mossFuture);
+  mossCap.position.set(0.08, 1.85, 0.05);
+  mossCap.scale.set(1.1, 0.55, 1.0);
+  const circuitStrip = new THREE.Mesh(new THREE.BoxGeometry(0.83, 0.08, 0.73), MAT.neonCyan);
+  circuitStrip.position.y = 1.15;
+  const monoHitboxF = new THREE.Mesh(
+    new THREE.BoxGeometry(0.9, 2.0, 0.8),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+  );
+  monoHitboxF.position.y = 1.0;
+  monoFut.add(obeliskF, mossCap, circuitStrip, monoHitboxF);
+  chamberRoot.add(monoFut);
+  state.eraObjects.push({ obj: monoFut, era: "future" });
+
+  registerChamberInteractive(monoHitboxF, "future", {
+    label: "Fused Monolith Ruin",
+    radius: 0.75,
+    dwell: false,
+    onActivate: () => {
+      vr.sfx.error();
+      vr.toast("FUSED BY 4,000 YEARS — SLIDE IT IN THE PAST!", "#ff6b7b", 1.6);
+    }
+  });
+
+  // Future Security Laser Emitter Turret -> Red Beam -> Sensor Eye + Laser Barrier Grid
+  const laserX = slotXs[targetSlot];
+  const emitterZ = -4.95;
+  const sensorZ = -1.18;
+
+  const laserFutGroup = new THREE.Group();
+  chamberRoot.add(laserFutGroup);
+  state.eraObjects.push({ obj: laserFutGroup, era: "future" });
+
+  const turret = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 1.45, 12), MAT.cyberMetal);
+  turret.position.set(laserX, 0.72, emitterZ);
+  const turretEye = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), MAT.neonRed);
+  turretEye.position.set(laserX, 1.25, emitterZ + 0.16);
+
+  const sensorPost = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.28, 1.45, 12), MAT.cyberMetal);
+  sensorPost.position.set(laserX, 0.72, sensorZ);
+  const sensorEyeMat = new THREE.MeshStandardMaterial({
+    color: 0xff3b4e,
+    emissive: 0xff1738,
+    emissiveIntensity: 1.4,
+    roughness: 0.2
+  });
+  const sensorEye = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 10), sensorEyeMat);
+  sensorEye.position.set(laserX, 1.25, sensorZ - 0.15);
+  const sensorBadge = makeWorldBadge("🚨 LASER ACTIVE", "#ff4d5a", 0.56, 0.14);
+  sensorBadge.position.set(laserX, 1.68, sensorZ);
+
+  // Horizontal Red Security Laser Beam (dynamically shortened when blocked by Monolith Ruin!)
+  const beamMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.045, 0.045, 1, 10),
+    new THREE.MeshBasicMaterial({ color: 0xff1e3c, transparent: true, opacity: 0.92 })
+  );
+  beamMesh.rotation.x = Math.PI / 2;
+  const beamHalo = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.12, 0.12, 1, 10),
+    new THREE.MeshBasicMaterial({ color: 0xff2244, transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false })
+  );
+  beamHalo.rotation.x = Math.PI / 2;
+
+  const hitSpark = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: glowRed, color: 0xff4455, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.95 })
+  );
+  hitSpark.scale.set(0.55, 0.55, 1);
+
+  // Red Security Laser Barrier Wall guarding the Far Platform / Core Conduit
+  const barrierGroup = new THREE.Group();
+  barrierGroup.position.set(0, 0, pz.laserGuardsConduit ? -3.85 : -5.25);
+  for (let b = 0; b < 4; b++) {
+    const bar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.032, 0.032, 3.8, 8),
+      MAT.neonRed
+    );
+    bar.rotation.z = Math.PI / 2;
+    bar.position.y = 0.55 + b * 0.55;
+    barrierGroup.add(bar);
+  }
+  const barrierField = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.8, 2.4),
+    new THREE.MeshBasicMaterial({
+      color: 0xff1738,
+      transparent: true,
+      opacity: 0.2,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  barrierField.position.y = 1.35;
+  const barrierBadge = makeWorldBadge("⛔ SECURITY LASER SHIELD", "#ff4d5a", 0.72, 0.16);
+  barrierBadge.position.y = 2.75;
+  barrierGroup.add(barrierField, barrierBadge);
+
+  laserFutGroup.add(turret, turretEye, sensorPost, sensorEye, sensorBadge, beamMesh, beamHalo, hitSpark, barrierGroup);
+
+  pz.monolith = {
+    slot: startSlot,
+    targetSlot,
+    slotXs,
+    railZ,
+    targetX: slotXs[startSlot],
+    monoPast,
+    monoFut,
+    slotRings,
+    emitterZ,
+    sensorZ,
+    laserX,
+    beamMesh,
+    beamHalo,
+    hitSpark,
+    sensorEyeMat,
+    sensorBadge,
+    barrierGroup,
+    blocked: false
+  };
+}
+
+function slideMonolithTo(pz, newSlot) {
+  if (!pz.monolith) return;
+  const m = pz.monolith;
+  const prev = m.slot;
+  m.slot = THREE.MathUtils.clamp(newSlot, 0, 2);
+  m.targetX = m.slotXs[m.slot];
+
+  if (prev !== m.slot) {
+    vr.sfx.noise(0.24, 240, 0.9, 0.26, "lowpass");
+    vr.sfx.tone(110, 0.2, "triangle", 0.12, 1.25);
+    vr.vibrate(30);
+    vr.particles.emit({
+      pos: new THREE.Vector3(m.targetX, 0.2, m.railZ),
+      count: 20,
+      color: 0xd8b888,
+      speed: 2.5,
+      spread: 1.0,
+      life: 0.6,
+      gravity: 3.5
+    });
+    vr.toast(`MONOLITH SLID TO PEDESTAL ${["I", "II", "III"][m.slot]}`, "#ffd86b", 1.25);
+  }
+  evaluatePuzzleState(true);
+}
+
+/* 4. Builder: Century Charge (Depleted Chrono-Battery + Past Solar Altar + Future Quantum Gate Conduit) */
+function addCenturyChargeComponent(pz, relicPos = new THREE.Vector3(-2.15, 1.08, -1.35), altarPos = new THREE.Vector3(2.15, 1.08, -2.15), conduitPos = new THREE.Vector3(0, 1.14, -4.15)) {
+  // A. Relic Start Plinth (exists in BOTH Past & Future)
+  const relicP = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.38, 0.96, 14), MAT.stonePast);
+  relicP.position.set(relicPos.x, 0.48, relicPos.z);
+  chamberRoot.add(relicP);
+  state.eraObjects.push({ obj: relicP, era: "past" });
+
+  const relicF = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.38, 0.96, 14), MAT.ruinStone);
+  relicF.position.set(relicPos.x, 0.48, relicPos.z);
+  chamberRoot.add(relicF);
+  state.eraObjects.push({ obj: relicF, era: "future" });
+
+  // B. Past Golden Solar Altar + Blazing Overhead Sunbeam Lens (weathered ruin altar in Future)
+  const altarPast = new THREE.Group();
+  altarPast.position.set(altarPos.x, 0, altarPos.z);
+  const aCol = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.52, 0.94, 16), MAT.marblePast);
+  aCol.position.y = 0.47;
+  const aCrown = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.055, 10, 24), MAT.goldGlow);
+  aCrown.rotation.x = Math.PI / 2;
+  aCrown.position.y = 0.96;
+  const sunCone = new THREE.Mesh(
+    new THREE.ConeGeometry(0.68, 4.0, 18, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: 0xffdf73,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+  );
+  sunCone.position.y = 2.6;
+  const altarBadgeP = makeWorldBadge("☀ SOLAR ALTAR (1,000-YR CHARGE)", "#ffd86b", 0.78, 0.16);
+  altarBadgeP.position.y = 1.65;
+  altarPast.add(aCol, aCrown, sunCone, altarBadgeP);
+  chamberRoot.add(altarPast);
+  state.eraObjects.push({ obj: altarPast, era: "past" });
+
+  const altarFut = new THREE.Group();
+  altarFut.position.set(altarPos.x, 0, altarPos.z);
+  const aColF = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.52, 0.94, 16), MAT.ruinStone);
+  aColF.position.y = 0.47;
+  const aCrownF = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.045, 10, 24), MAT.cyberMetal);
+  aCrownF.rotation.x = Math.PI / 2;
+  aCrownF.position.y = 0.96;
+  const altarBadgeF = makeWorldBadge("RUINED SOLAR ALTAR", "#8fb8de", 0.62, 0.15);
+  altarBadgeF.position.y = 1.62;
+  altarFut.add(aColF, aCrownF, altarBadgeF);
+  chamberRoot.add(altarFut);
+  state.eraObjects.push({ obj: altarFut, era: "future" });
+
+  const altarHitbox = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.58, 0.58, 0.85, 14),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+  );
+  altarHitbox.position.set(altarPos.x, 1.1, altarPos.z);
+  chamberRoot.add(altarHitbox);
+  registerChamberInteractive(altarHitbox, "both", {
+    label: "Solar Altar",
+    radius: 0.72,
+    dwell: true,
+    dwellTime: 0.75,
+    onActivate: (hand) => {
+      const bat = pz.battery;
+      if (state.held && state.held.item === bat) {
+        const msg = state.era === "past"
+          ? "☀ PLACED IN SOLAR ALTAR! SHIFT TO FUTURE FOR 1,000-YR CHARGE!"
+          : "NO SUN IN FUTURE — SHIFT TO PAST TO CHARGE!";
+        placeHeldIntoSocket(bat, "solarAltar", altarPos, msg, state.era === "past" ? "#ffd86b" : "#ff9e66");
+      } else if (bat.socket === "solarAltar") {
+        pickupItem(bat, hand);
+      } else {
+        vr.sfx.click();
+        vr.toast("GRAB THE CHRONO-BATTERY FIRST!", "#ffd86b", 1.3);
+      }
+    }
+  });
+
+  // C. Future Quantum Core Conduit (only in FUTURE)
+  const conduitFut = new THREE.Group();
+  conduitFut.position.set(conduitPos.x, 0, conduitPos.z);
+  const cBase = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.52, 1.0, 16), MAT.cyberMetal);
+  cBase.position.y = 0.5;
+  const cRing = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.05, 10, 24), MAT.neonCyan);
+  cRing.rotation.x = Math.PI / 2;
+  cRing.position.y = 1.02;
+  const conduitBadge = makeWorldBadge("⚡ QUANTUM GATE CONDUIT", "#00f0ff", 0.72, 0.16);
+  conduitBadge.position.y = 1.72;
+  const conduitHitbox = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.6, 0.6, 0.9, 14),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+  );
+  conduitHitbox.position.y = 1.15;
+  conduitFut.add(cBase, cRing, conduitBadge, conduitHitbox);
+  chamberRoot.add(conduitFut);
+  state.eraObjects.push({ obj: conduitFut, era: "future" });
+
+  registerChamberInteractive(conduitHitbox, "future", {
+    label: "Quantum Gate Conduit",
+    radius: 0.78,
+    dwell: true,
+    dwellTime: 0.78,
+    onActivate: (hand) => {
+      // Check if guarded by active laser in Chamber 5 / Master Trials!
+      if (pz.laserGuardsConduit && pz.monolith && !pz.monolith.blocked) {
+        vr.sfx.error();
+        vr.toast("⛔ BLOCK THE RED LASER WITH THE MONOLITH IN THE PAST FIRST!", "#ff4d5a", 1.7);
+        return;
+      }
+      const bat = pz.battery;
+      if (state.held && state.held.item === bat) {
+        if (!bat.charged) {
+          vr.sfx.error();
+          vr.toast("BATTERY DEPLETED (0%) — LEAVE IN PAST SOLAR ALTAR & SHIFT!", "#ff6b7b", 1.75);
+          return;
+        }
+        placeHeldIntoSocket(bat, "conduit", conduitPos, "⚡ RADIANT CORE SLOTTED! TIME GATE POWERED!", "#38ef7d");
+      } else if (bat.socket === "conduit") {
+        pickupItem(bat, hand);
+      } else {
+        vr.sfx.click();
+        vr.toast(bat.charged ? "GRAB THE SUPERCHARGED RADIANT CORE!" : "CHARGE BATTERY IN PAST SOLAR ALTAR FIRST!", "#00f0ff", 1.5);
+      }
+    }
+  });
+
+  // D. Carryable Chrono-Battery -> Supercharged Radiant Core Mesh (exists across eras!)
+  const batGroup = new THREE.Group();
+  batGroup.position.copy(relicPos);
+  const cellShell = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.36, 8), MAT.bronzePast);
+  const innerMat = new THREE.MeshStandardMaterial({
+    color: 0x333b4d,
+    emissive: 0x111827,
+    emissiveIntensity: 0.4,
+    roughness: 0.25,
+    metalness: 0.5
+  });
+  innerMat.userData.own = true;
+  const cellCore = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.4, 12), innerMat);
+  const gyroRing1 = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.018, 8, 24), MAT.neonCyan);
+  gyroRing1.visible = false;
+  const gyroRing2 = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.014, 8, 24), MAT.goldGlow);
+  gyroRing2.rotation.x = Math.PI / 2;
+  gyroRing2.visible = false;
+  const batAura = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: glowCyan, color: 0x00ffff, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.0 })
+  );
+  batAura.scale.set(0.85, 0.85, 1);
+
+  const batBadge = makeWorldBadge("🔋 DEPLETED BATTERY (0%)", "#b0c4de", 0.66, 0.15);
+  batBadge.position.y = 0.38;
+  const batHitbox = new THREE.Mesh(
+    new THREE.SphereGeometry(0.32, 10, 8),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+  );
+  batGroup.add(batAura, cellShell, cellCore, gyroRing1, gyroRing2, batBadge, batHitbox);
+  chamberRoot.add(batGroup);
+  state.eraObjects.push({ obj: batGroup, era: "both" });
+
+  const batObj = {
+    id: "battery",
+    title: "CHRONO-BATTERY",
+    era: "both",
+    charged: false,
+    group: batGroup,
+    hitbox: batHitbox,
+    innerMat,
+    gyroRing1,
+    gyroRing2,
+    batAura,
+    batBadge,
+    homePos: relicPos.clone(),
+    homeSocket: "relic",
+    socket: "relic",
+    conduitPos,
+    altarPos,
+    sockets: [
+      { id: "solarAltar", pos: altarPos, era: "both" },
+      { id: "conduit", pos: conduitPos, era: "future", requiresCharge: true },
+      { id: "relic", pos: relicPos, era: "both" }
+    ]
+  };
+
+  registerChamberInteractive(batHitbox, "both", {
+    label: "Chrono-Battery",
+    radius: 0.58,
+    dwell: true,
+    dwellTime: 0.72,
+    onActivate: (hand) => pickupItem(batObj, hand)
+  });
+
+  pz.battery = batObj;
+}
+
+function updateBatteryVisual(bat) {
+  if (bat.charged) {
+    bat.title = "RADIANT CORE (100%)";
+    bat.innerMat.color.setHex(0xffffff);
+    bat.innerMat.emissive.setHex(0x00f0ff);
+    bat.innerMat.emissiveIntensity = 1.9;
+    bat.gyroRing1.visible = true;
+    bat.gyroRing2.visible = true;
+    bat.batAura.material.opacity = 0.95;
+    bat.batBadge.userData.updateText("🌟 RADIANT CORE (100%)", "#38ef7d");
+  } else {
+    bat.title = "CHRONO-BATTERY (0%)";
+    bat.innerMat.color.setHex(0x333b4d);
+    bat.innerMat.emissive.setHex(0x111827);
+    bat.innerMat.emissiveIntensity = 0.4;
+    bat.gyroRing1.visible = false;
+    bat.gyroRing2.visible = false;
+    bat.batAura.material.opacity = 0.0;
+    bat.batBadge.userData.updateText("🔋 DEPLETED BATTERY (0%)", "#b0c4de");
+  }
+}
+
+/* 5. Builder: Twin Mirrors (3 Cross-Time Crystal Light-Prisms + Live Bouncing Chrono-Beam) */
+function addTwinMirrorsComponent(pz, startSteps = [1, 0, 5]) {
+  // Exact 45°-octant grid coordinates:
+  // Emitter (-2.5, 1.25, -1.9) --East(2)--> Prism1 (-1.3, 1.25, -1.9) [PAST-rotatable]
+  //   --North(0)--> Prism2 (-1.3, 1.25, -3.7) [FUTURE-only & FUTURE-rotatable]
+  //   --East(2)--> Prism3 (+1.4, 1.25, -3.7) [PAST-rotatable]
+  //   --NW(7)--> Receiver (0.0, 1.25, -5.1) [FUTURE Portal Lock]
+  const emitterPos = new THREE.Vector3(-2.55, 1.25, -1.9);
+  const prismConfigs = [
+    { pos: new THREE.Vector3(-1.3, 1.25, -1.9), rotEra: "past", existsEra: "both", step: startSteps[0], targetStep: 0, name: "PRISM 1 (PAST GEARS)" },
+    { pos: new THREE.Vector3(-1.3, 1.25, -3.7), rotEra: "future", existsEra: "future", step: startSteps[1], targetStep: 2, name: "HOLO-PRISM 2 (FUTURE)" },
+    { pos: new THREE.Vector3(1.4, 1.25, -3.7), rotEra: "past", existsEra: "both", step: startSteps[2], targetStep: 7, name: "PRISM 3 (PAST GEARS)" }
+  ];
+  const receiverPos = new THREE.Vector3(0.0, 1.25, -5.1);
+
+  // Chrono-Light Emitter Pillar (active in BOTH eras — Golden Solar Beam in Past, Cyan Quantum Beam in Future!)
+  const emGroup = new THREE.Group();
+  emGroup.position.set(emitterPos.x, 0, emitterPos.z);
+  const emPillar = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 1.15, 12), MAT.bronzePast);
+  emPillar.position.y = 0.575;
+  const emHead = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 1), MAT.goldGlow);
+  emHead.position.y = 1.25;
+  const emBadge = makeWorldBadge("🔆 CHRONO-BEAM EMITTER", "#ffd86b", 0.62, 0.14);
+  emBadge.position.y = 1.68;
+  emGroup.add(emPillar, emHead, emBadge);
+  chamberRoot.add(emGroup);
+  state.eraObjects.push({ obj: emGroup, era: "both" });
+
+  // Subtle engraved marble alignment runes on Past floor showing the sacred optical circuit
+  const guidePts = [emitterPos, prismConfigs[0].pos, prismConfigs[1].pos, prismConfigs[2].pos, receiverPos];
+  for (let g = 0; g < guidePts.length - 1; g++) {
+    const a = guidePts[g];
+    const b = guidePts[g + 1];
+    const dist = Math.hypot(b.x - a.x, b.z - a.z);
+    const strip = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.07, dist),
+      new THREE.MeshBasicMaterial({ color: 0xd8a84e, transparent: true, opacity: 0.34, side: THREE.DoubleSide })
+    );
+    strip.rotation.x = -Math.PI / 2;
+    strip.rotation.z = -Math.atan2(b.x - a.x, -(b.z - a.z));
+    strip.position.set((a.x + b.x) * 0.5, 0.018, (a.z + b.z) * 0.5);
+    chamberRoot.add(strip);
+    state.eraObjects.push({ obj: strip, era: "past" });
+  }
+
+  // Survey Blueprint Marker at Prism 2's spot in the PAST so players see where Prism 1 should aim!
+  const surveyPast = new THREE.Group();
+  surveyPast.position.set(prismConfigs[1].pos.x, 0, prismConfigs[1].pos.z);
+  const sPlinth = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.4, 0.35, 14), MAT.stonePast);
+  sPlinth.position.y = 0.175;
+  const sGhostRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.24, 0.025, 10, 24),
+    new THREE.MeshBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.6 })
+  );
+  sGhostRing.position.y = 1.25;
+  const sBadge = makeWorldBadge("📐 FUTURE PRISM 2 SITE", "#7ceeff", 0.62, 0.14);
+  sBadge.position.y = 1.72;
+  surveyPast.add(sPlinth, sGhostRing, sBadge);
+  chamberRoot.add(surveyPast);
+  state.eraObjects.push({ obj: surveyPast, era: "past" });
+
+  // Ancient Sun-Crest Alignment Target at Receiver spot in PAST + Quantum Portal Lock Receiver in FUTURE
+  const crestPast = new THREE.Group();
+  crestPast.position.set(receiverPos.x, 0, receiverPos.z);
+  const cPostP = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.26, 1.1, 12), MAT.stonePast);
+  cPostP.position.y = 0.55;
+  const cRingP = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.04, 10, 20), MAT.bronzePast);
+  cRingP.position.y = 1.25;
+  const cBadgeP = makeWorldBadge("🎯 PORTAL LOCK AXIS", "#ffd86b", 0.58, 0.14);
+  cBadgeP.position.y = 1.68;
+  crestPast.add(cPostP, cRingP, cBadgeP);
+  chamberRoot.add(crestPast);
+  state.eraObjects.push({ obj: crestPast, era: "past" });
+
+  const recFut = new THREE.Group();
+  recFut.position.set(receiverPos.x, 0, receiverPos.z);
+  const rPost = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 1.1, 12), MAT.cyberMetal);
+  rPost.position.y = 0.55;
+  const recCoreMat = new THREE.MeshStandardMaterial({
+    color: 0xff3b56,
+    emissive: 0xff1738,
+    emissiveIntensity: 1.2,
+    roughness: 0.2
+  });
+  recCoreMat.userData.own = true;
+  const recCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 1), recCoreMat);
+  recCore.position.y = 1.25;
+  const recBadge = makeWorldBadge("🔒 PORTAL LOCK RECEIVER", "#ff5c6c", 0.68, 0.15);
+  recBadge.position.y = 1.72;
+  recFut.add(rPost, recCore, recBadge);
+  chamberRoot.add(recFut);
+  state.eraObjects.push({ obj: recFut, era: "future" });
+
+  // Build the 3 Rotating Crystal Light-Prisms
+  const prisms = prismConfigs.map((cfg, idx) => {
+    const pGroup = new THREE.Group();
+    pGroup.position.set(cfg.pos.x, 0, cfg.pos.z);
+
+    const baseMat = cfg.rotEra === "past" ? MAT.bronzePast : MAT.cyberMetal;
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.38, 1.0, 14), baseMat);
+    ped.position.y = 0.5;
+
+    // 8-Point Compass Detent Ring
+    const compass = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.39, 8), cfg.rotEra === "past" ? MAT.goldGlow : MAT.neonCyan);
+    compass.rotation.x = -Math.PI / 2;
+    compass.position.y = 1.02;
+
+    // Rotating Turret Head
+    const head = new THREE.Group();
+    head.position.y = 1.25;
+
+    const crystalMat = new THREE.MeshStandardMaterial({
+      color: cfg.rotEra === "past" ? 0xffe49e : 0x80f8ff,
+      emissive: cfg.rotEra === "past" ? 0xff9900 : 0x00d8ff,
+      emissiveIntensity: 0.95,
+      roughness: 0.1,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.92
+    });
+    crystalMat.userData.own = true;
+    const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.23, 0), crystalMat);
+    crystal.scale.set(0.9, 1.25, 0.9);
+
+    // Unmistakable Glowing Output Pointer Cone aiming along local -Z (direction 0 = North)
+    const nozzle = new THREE.Mesh(
+      new THREE.ConeGeometry(0.11, 0.34, 10),
+      cfg.rotEra === "past" ? MAT.goldGlow : MAT.neonCyan
+    );
+    nozzle.rotation.x = -Math.PI / 2;
+    nozzle.position.set(0, 0, -0.28);
+
+    head.add(crystal, nozzle);
+    head.rotation.y = -cfg.step * (Math.PI / 4);
+
+    const badge = makeWorldBadge(`${cfg.name} • ${DIR_NAMES[cfg.step]}`, cfg.rotEra === "past" ? "#ffd86b" : "#00f0ff", 0.72, 0.15);
+    badge.position.y = 1.82;
+
+    const hitbox = new THREE.Mesh(
+      new THREE.SphereGeometry(0.44, 10, 8),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+    );
+    hitbox.position.y = 1.25;
+
+    pGroup.add(ped, compass, head, badge, hitbox);
+    chamberRoot.add(pGroup);
+    state.eraObjects.push({ obj: pGroup, era: cfg.existsEra });
+
+    const prismObj = {
+      index: idx,
+      pos: cfg.pos.clone(),
+      rotEra: cfg.rotEra,
+      existsEra: cfg.existsEra,
+      step: cfg.step,
+      targetStep: cfg.targetStep,
+      name: cfg.name,
+      group: pGroup,
+      head,
+      crystalMat,
+      badge,
+      hitbox
+    };
+
+    registerChamberInteractive(hitbox, cfg.existsEra, {
+      label: cfg.name,
+      radius: 0.68,
+      dwell: true,
+      dwellTime: 0.72,
+      onActivate: (hand) => {
+        if (state.era !== prismObj.rotEra) {
+          vr.sfx.error();
+          vr.toast(`GEARS PETRIFIED IN ${state.era.toUpperCase()} — ROTATE IN THE ${prismObj.rotEra.toUpperCase()}!`, "#ff6b7b", 1.65);
+          return;
+        }
+        if (hand && hand.action) {
+          // Allow continuous wrist-roll twist while held, OR +45° step if tapped!
+          state.prismRollDrag = {
+            prism: prismObj,
+            hand,
+            startRoll: hand.roll,
+            startStep: prismObj.step,
+            rolled: false
+          };
+          vr.sfx.grab();
+        } else {
+          // Gaze-dwell advances +45° cleanly
+          rotatePrismToStep(prismObj, (prismObj.step + 1) % 8);
+        }
+      }
+    });
+
+    return prismObj;
+  });
+
+  // Pool of 4 Glowing 3D Chrono-Beam Segments
+  const beamSegs = [];
+  for (let s = 0; s < 4; s++) {
+    const segGroup = new THREE.Group();
+    const core = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.036, 0.036, 1, 10),
+      new THREE.MeshBasicMaterial({ color: 0xffffff })
+    );
+    core.rotation.x = Math.PI / 2;
+    const auraMat = new THREE.MeshBasicMaterial({
+      color: 0x00f0ff,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    auraMat.userData.own = true;
+    const aura = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 1, 10), auraMat);
+    aura.rotation.x = Math.PI / 2;
+    segGroup.add(core, aura);
+    segGroup.visible = false;
+    chamberRoot.add(segGroup);
+    beamSegs.push({ group: segGroup, core, aura, auraMat });
+  }
+
+  pz.mirrors = {
+    emitterPos,
+    receiverPos,
+    prisms,
+    beamSegs,
+    recCoreMat,
+    recBadge,
+    surveyGhostRing: sGhostRing,
+    lockedOpen: false
+  };
+}
+
+function rotatePrismToStep(prism, newStep) {
+  const clean = ((newStep % 8) + 8) % 8;
+  if (prism.step === clean) return;
+  prism.step = clean;
+  const col = prism.rotEra === "past" ? "#ffd86b" : "#00f0ff";
+  prism.badge.userData.updateText(`${prism.name} • ${DIR_NAMES[clean]}`, col);
+  vr.sfx.tone(540 + clean * 55, 0.09, "triangle", 0.1, 1.18);
+  vr.vibrate(18);
+  evaluatePuzzleState(true);
+}
+
+function placeBeamSegment(seg, pA, pB, colorHex) {
+  const dist = pA.distanceTo(pB);
+  seg.group.visible = true;
+  seg.group.position.copy(pA).lerp(pB, 0.5);
+  seg.group.lookAt(pB);
+  seg.core.scale.set(1, dist, 1);
+  seg.aura.scale.set(1, dist, 1);
+  seg.auraMat.color.setHex(colorHex);
+}
+
+/* ---------- Paradox Storm Lightning Arcs (Chamber 5 & Master Trials) ---------- */
+function buildLightningPool() {
+  for (let i = 0; i < 3; i++) {
+    const pts = [];
+    for (let k = 0; k < 7; k++) pts.push(new THREE.Vector3(0, k * 2, 0));
+    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    const mat = new THREE.LineBasicMaterial({ color: 0xd580ff, transparent: true, opacity: 0.9 });
+    const line = new THREE.Line(geo, mat);
+    line.visible = false;
+    scene.add(line);
+    lightningBolts.push({ line, timer: 0 });
+  }
+}
+buildLightningPool();
+
+function triggerParadoxLightning() {
+  const slot = lightningBolts.find((b) => b.timer <= 0) || lightningBolts[0];
+  const bx = (Math.random() - 0.5) * 18;
+  const bz = -2 - Math.random() * 12;
+  const posAttr = slot.line.geometry.attributes.position;
+  for (let k = 0; k < 7; k++) {
+    const y = 16 - k * 2.5;
+    const jx = bx + (k === 6 ? 0 : (Math.random() - 0.5) * 2.2);
+    const jz = bz + (k === 6 ? 0 : (Math.random() - 0.5) * 2.2);
+    posAttr.setXYZ(k, jx, y, jz);
+  }
+  posAttr.needsUpdate = true;
+  slot.line.visible = true;
+  slot.timer = 0.18;
+  vr.sfx.noise(0.16, 1800, 0.8, 0.08, "highpass");
+}
+
+/* ============================================================================
+   CHAMBER LOADER (CHAMBERS 1..5 + INFINITE MASTER CHRONO TRIALS 6+)
+   ============================================================================ */
+
+function loadChamber(num) {
+  state.chamber = num;
+  state.shiftsThisChamber = 0;
+  state.chamberElapsed = 0;
+  state.gateUnlocked = false;
+  state.transitioning = false;
+  state.held = null;
+  state.monolithDrag = null;
+  state.prismRollDrag = null;
+  state.glideActive = false;
+  state.eraObjects = [];
+
+  // Reset player stance on near sanctuary terrace
+  vr.rig.position.set(0, 0, 0.75);
+
+  // Clear previous chamber meshes & interactives, then re-register persistent interactives
+  vr.clearInteractives();
+  disposeHierarchy(chamberRoot);
+  chamberRoot.clear();
+  registerPersistentInteractives();
+
+  const pz = {
+    type: num,
+    hasChasm: false,
+    laserGuardsConduit: false,
+    checklist: []
+  };
+  state.puzzle = pz;
+  state.stormActive = false;
+
+  if (num >= 2) {
+    // Spawn Golden New-Run Replay Pedestal on right terrace next to Reset Chamber Pedestal
+    const campPed = new THREE.Group();
+    campPed.position.set(2.52, 0, -0.15);
+    campPed.rotation.y = -1.1;
+    const cpBase = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 0.9, 12), MAT.bronzePast);
+    cpBase.position.y = 0.45;
+    const cpStar = new THREE.Mesh(new THREE.OctahedronGeometry(0.15, 0), MAT.goldGlow);
+    cpStar.position.y = 1.1;
+    const cpBadge = makeWorldBadge("🏆 NEW RUN (CH. 1)", "#ffd86b", 0.52, 0.14);
+    cpBadge.position.y = 1.36;
+    const cpHit = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24, 10, 8),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+    );
+    cpHit.position.y = 1.1;
+    campPed.add(cpBase, cpStar, cpBadge, cpHit);
+    chamberRoot.add(campPed);
+    registerChamberInteractive(cpHit, "both", {
+      label: "New Chrono Run",
+      radius: 0.42,
+      dwell: true,
+      dwellTime: 1.35,
+      onActivate: () => {
+        state.score = 0;
+        state.victoryBannerShown = false;
+        vr.sfx.success();
+        loadChamber(1);
+        vr.toast("NEW CHRONO RUN STARTED! ⏳", "#ffd86b", 1.7);
+      }
+    });
+  }
+
+  let startEra = "future";
+
+  if (num === 1) {
+    state.chamberTitle = "CHAMBER 1: THE LIVING BRIDGE";
+    state.chamberSubtitle = "Plant the Golden Seed in sunlit Past soil to grow a Giant Tree across the Future chasm.";
+    startEra = "future";
+    pz.hasChasm = true;
+    buildCenterTerrain(true);
+    addLivingBridgeComponent(pz, 1, new THREE.Vector3(-1.55, 1.06, -0.65));
+  } else if (num === 2) {
+    state.chamberTitle = "CHAMBER 2: THE LASER SHADOW";
+    state.chamberSubtitle = "Slide the Ancient Monolith in the Past so its 4,000-year ruin blocks the Future security laser.";
+    startEra = "future";
+    pz.hasChasm = false;
+    buildCenterTerrain(false);
+    addLaserShadowComponent(pz, 2, 0, -2.95);
+  } else if (num === 3) {
+    state.chamberTitle = "CHAMBER 3: THE CENTURY CHARGE";
+    state.chamberSubtitle = "Leave the Chrono-Battery in the Past Solar Altar for 1,000 years, then power the Future Gate.";
+    startEra = "future";
+    pz.hasChasm = false;
+    buildCenterTerrain(false);
+    addCenturyChargeComponent(pz);
+  } else if (num === 4) {
+    state.chamberTitle = "CHAMBER 4: THE TWIN MIRRORS";
+    state.chamberSubtitle = "Rotate Past bronze prisms & Future holo-prism (Tap/Gaze or Wrist Roll) to unlock the portal.";
+    startEra = "future";
+    pz.hasChasm = false;
+    buildCenterTerrain(false);
+    addTwinMirrorsComponent(pz, [1, 0, 5]);
+  } else if (num === 5) {
+    state.chamberTitle = "CHAMBER 5: PARADOX CONVERGENCE";
+    state.chamberSubtitle = "Stabilize the Paradox Storm: block the laser, supercharge the core & grow the Living Bridge!";
+    startEra = "future";
+    pz.hasChasm = true;
+    pz.laserGuardsConduit = true;
+    state.stormActive = true;
+    state.stormMax = 115;
+    state.stormLeft = 115;
+    buildCenterTerrain(true);
+    addLivingBridgeComponent(pz, 1, new THREE.Vector3(-2.55, 1.06, -0.55));
+    addLaserShadowComponent(pz, 0, 2, -2.35);
+    addCenturyChargeComponent(
+      pz,
+      new THREE.Vector3(0.0, 1.08, -0.55),
+      new THREE.Vector3(2.35, 1.08, -1.35),
+      new THREE.Vector3(-0.95, 1.14, -1.35)
+    );
+    // Position laser barrier directly around the Future Conduit at (-0.95, 0, -1.35)
+    pz.monolith.barrierGroup.position.set(-0.95, 0, -1.15);
+    pz.monolith.barrierGroup.scale.set(0.45, 0.85, 1);
+  } else {
+    // INFINITE MASTER CHRONO TRIALS (Chamber 6, 7, 8...)
+    const trialIdx = num - 5;
+    state.stormActive = true;
+    state.stormMax = Math.max(70, 112 - trialIdx * 4);
+    state.stormLeft = state.stormMax;
+    startEra = "future";
+
+    if (num % 2 === 0) {
+      // Even Master Trials: Astral Prisms + Century Solar Core Lock
+      state.chamberTitle = `MASTER TRIAL ${trialIdx}: ASTRAL PRISM LOCK`;
+      state.chamberSubtitle = "Supercharge the Radiant Core AND align all 3 cross-time crystal prisms before storm collapse!";
+      pz.hasChasm = false;
+      buildCenterTerrain(false);
+      const s0 = (1 + trialIdx * 3) % 8 === 0 ? 3 : (1 + trialIdx * 3) % 8;
+      const s1 = (trialIdx * 5) % 8 === 2 ? 6 : (trialIdx * 5) % 8;
+      const s2 = (2 + trialIdx * 3) % 8 === 7 ? 4 : (2 + trialIdx * 3) % 8;
+      addTwinMirrorsComponent(pz, [s0, s1, s2]);
+      addCenturyChargeComponent(
+        pz,
+        new THREE.Vector3(-2.35, 1.08, -0.75),
+        new THREE.Vector3(2.25, 1.08, -1.85),
+        new THREE.Vector3(0.0, 1.14, -2.65)
+      );
+    } else {
+      // Odd Master Trials: Full Randomized Paradox Convergence (Irrigated Plot + Laser Lane + Century Charge)
+      state.chamberTitle = `MASTER TRIAL ${trialIdx}: OMEGA PARADOX`;
+      state.chamberSubtitle = "Find the irrigated Past soil, intercept the Future laser lane & slot a 1,000-year Radiant Core!";
+      pz.hasChasm = true;
+      pz.laserGuardsConduit = true;
+      buildCenterTerrain(true);
+
+      const wetPlot = (trialIdx * 2) % 3;
+      const laserSlot = (trialIdx + 1) % 3;
+      const startMonoSlot = (laserSlot + 1) % 3;
+
+      addLivingBridgeComponent(pz, wetPlot, new THREE.Vector3(-2.55, 1.06, -0.55));
+      addLaserShadowComponent(pz, laserSlot, startMonoSlot, -2.35);
+      addCenturyChargeComponent(
+        pz,
+        new THREE.Vector3(0.0, 1.08, -0.55),
+        new THREE.Vector3(2.35, 1.08, -1.35),
+        new THREE.Vector3(-0.95, 1.14, -1.35)
+      );
+      pz.monolith.barrierGroup.position.set(-0.95, 0, -1.15);
+      pz.monolith.barrierGroup.scale.set(0.45, 0.85, 1);
+    }
+  }
+
+  drawReplaySign(num > 5 ? "↺ RETRY TRIAL" : "↺ RESET CHAMBER", "Gaze or Pinch");
+  applyEraImmediate(startEra);
+  vr.toast(state.chamberTitle, "#00f0ff", 1.8);
+}
+
+/* ============================================================================
+   PUZZLE EVALUATION, BEAM TRACING, TABLET & VISOR HUD UPDATES
+   ============================================================================ */
+
+function evaluatePuzzleState(playFeedback = false) {
+  const pz = state.puzzle;
+  if (!pz) return;
+
+  const checks = [];
+  let allSolved = true;
+
+  // 1. Living Bridge Check
+  if (pz.seed) {
+    const plantedPlotIdx = pz.seed.socket?.startsWith("plot_") ? parseInt(pz.seed.socket.split("_")[1], 10) : -1;
+    pz.plots.forEach((p, idx) => {
+      p.sprout.visible = state.era === "past" && plantedPlotIdx === idx;
+      p.dryShrub.visible = state.era === "future" && plantedPlotIdx === idx && !p.isWet;
+    });
+
+    const wasGrown = pz.treeGrown;
+    pz.treeGrown = plantedPlotIdx === pz.irrigatedIdx;
+    pz.giantTree.visible = state.era === "future" && pz.treeGrown;
+    pz.bridgePadHitbox.userData.forceHidden = !(state.era === "future" && pz.treeGrown);
+    pz.bridgePadHitbox.visible = state.era === "future" && pz.treeGrown;
+
+    if (pz.treeGrown && !wasGrown && state.era === "future" && playFeedback) {
+      vr.sfx.powerup();
+      vr.toast("🌳 GIANT ANCIENT TREE BRIDGE GROWN!", "#38ef7d", 1.7);
+    }
+
+    checks.push({
+      done: pz.treeGrown,
+      text: `Past: Plant Golden Seed in irrigated Plot ${["Left", "Center", "Right"][pz.irrigatedIdx]}`
+    });
+    if (!pz.treeGrown) allSolved = false;
+  }
+
+  // 2. Laser Shadow Check
+  if (pz.monolith) {
+    const m = pz.monolith;
+    const wasBlocked = m.blocked;
+    m.blocked = m.slot === m.targetSlot;
+
+    const beamStartZ = m.emitterZ + 0.16;
+    const beamEndZ = m.blocked ? m.railZ - 0.36 : m.sensorZ - 0.15;
+    const beamLen = Math.max(0.1, Math.abs(beamEndZ - beamStartZ));
+    const beamMidZ = (beamStartZ + beamEndZ) * 0.5;
+
+    m.beamMesh.scale.set(1, beamLen, 1);
+    m.beamMesh.position.set(m.laserX, 1.25, beamMidZ);
+    m.beamHalo.scale.set(1, beamLen, 1);
+    m.beamHalo.position.set(m.laserX, 1.25, beamMidZ);
+
+    m.hitSpark.position.set(m.laserX, 1.25, beamEndZ);
+    m.barrierGroup.visible = !m.blocked;
+
+    if (m.blocked) {
+      m.sensorEyeMat.color.setHex(0x38ef7d);
+      m.sensorEyeMat.emissive.setHex(0x18c964);
+      m.sensorBadge.userData.updateText("✓ LASER BLOCKED", "#38ef7d");
+      if (!wasBlocked && state.era === "future" && playFeedback) {
+        vr.sfx.success();
+        if (state.stormActive) state.stormLeft = Math.min(state.stormMax, state.stormLeft + 12);
+      }
+    } else {
+      m.sensorEyeMat.color.setHex(0xff3b4e);
+      m.sensorEyeMat.emissive.setHex(0xff1738);
+      m.sensorBadge.userData.updateText("🚨 LASER ACTIVE", "#ff4d5a");
+    }
+
+    checks.push({
+      done: m.blocked,
+      text: `Past: Slide Sun-Monolith to Pedestal ${["I", "II", "III"][m.targetSlot]} to block laser`
+    });
+    if (!m.blocked) allSolved = false;
+  }
+
+  // 3. Century Charge Check
+  if (pz.battery) {
+    const bat = pz.battery;
+    const inConduit = bat.charged && bat.socket === "conduit";
+    checks.push({
+      done: bat.charged,
+      text: "Past→Future: Charge Battery 1,000 yrs in Past Solar Altar"
+    });
+    checks.push({
+      done: inConduit,
+      text: "Future: Slot Radiant Core into Quantum Gate Conduit"
+    });
+    if (!inConduit) allSolved = false;
+  }
+
+  // 4. Twin Mirrors Chrono-Beam Trace
+  if (pz.mirrors) {
+    const mir = pz.mirrors;
+    mir.beamSegs.forEach((s) => { s.group.visible = false; });
+
+    const beamCol = state.era === "past" ? 0xffcc4d : 0x00f0ff;
+    const p1 = mir.prisms[0];
+    const p2 = mir.prisms[1];
+    const p3 = mir.prisms[2];
+
+    // Segment 0: Emitter always hits Prism 1
+    placeBeamSegment(mir.beamSegs[0], mir.emitterPos, p1.pos, beamCol);
+
+    let hitLock = false;
+    // Segment 1: From Prism 1 along OCT_DIRS[p1.step]
+    const dir1 = OCT_DIRS[p1.step];
+    if (p1.step === p1.targetStep) {
+      // Aims straight at Prism 2 site!
+      placeBeamSegment(mir.beamSegs[1], p1.pos, p2.pos, beamCol);
+      mir.surveyGhostRing.material.color.setHex(0x4cff9a);
+
+      if (state.era === "future") {
+        // Prism 2 exists in Future — bounce Segment 2!
+        const dir2 = OCT_DIRS[p2.step];
+        if (p2.step === p2.targetStep) {
+          placeBeamSegment(mir.beamSegs[2], p2.pos, p3.pos, beamCol);
+          // Prism 3 bounces Segment 3!
+          const dir3 = OCT_DIRS[p3.step];
+          if (p3.step === p3.targetStep) {
+            placeBeamSegment(mir.beamSegs[3], p3.pos, mir.receiverPos, 0x38ef7d);
+            hitLock = true;
+          } else {
+            placeBeamSegment(mir.beamSegs[3], p3.pos, p3.pos.clone().addScaledVector(dir3, 2.6), beamCol);
+          }
+        } else {
+          placeBeamSegment(mir.beamSegs[2], p2.pos, p2.pos.clone().addScaledVector(dir2, 2.6), beamCol);
+        }
+      }
+    } else {
+      mir.surveyGhostRing.material.color.setHex(0x00e5ff);
+      placeBeamSegment(mir.beamSegs[1], p1.pos, p1.pos.clone().addScaledVector(dir1, 2.6), beamCol);
+    }
+
+    const wasLockedOpen = mir.lockedOpen;
+    mir.lockedOpen = hitLock;
+    if (hitLock) {
+      mir.recCoreMat.color.setHex(0x38ef7d);
+      mir.recCoreMat.emissive.setHex(0x00e676);
+      mir.recBadge.userData.updateText("🔓 PORTAL LOCK CHARGED!", "#38ef7d");
+      if (!wasLockedOpen && playFeedback) {
+        vr.sfx.powerup();
+        if (state.stormActive) state.stormLeft = Math.min(state.stormMax, state.stormLeft + 15);
+      }
+    } else {
+      mir.recCoreMat.color.setHex(0xff3b56);
+      mir.recCoreMat.emissive.setHex(0xff1738);
+      mir.recBadge.userData.updateText("🔒 PORTAL LOCK RECEIVER", "#ff5c6c");
+    }
+
+    checks.push({
+      done: p1.step === p1.targetStep && p3.step === p3.targetStep,
+      text: "Past: Aim Prism 1 (N) & Prism 3 (NW) along gold runes"
+    });
+    checks.push({
+      done: mir.lockedOpen,
+      text: "Future: Aim Holo-Prism 2 (E) to strike Portal Receiver"
+    });
+    if (!mir.lockedOpen) allSolved = false;
+  }
+
+  // Time Gate opens in the FUTURE once all puzzle objectives are met!
+  const gateNowOpen = allSolved && state.era === "future";
+  const justOpened = gateNowOpen && !state.gateUnlocked;
+  state.gateUnlocked = gateNowOpen;
+
+  checks.push({
+    done: state.gateUnlocked,
+    text: allSolved && state.era === "past" ? "Shift to FUTURE & enter the blazing Time Gate!" : "Future: Enter or Gaze at the unlocked Time Gate!"
+  });
+  pz.checklist = checks;
+
+  // Update Time Gate Vortex & Chevrons
+  gateGroup.userData.vortexGroup.visible = state.gateUnlocked;
+  const doneCount = checks.filter((c) => c.done).length;
+  const progressRatio = checks.length ? doneCount / checks.length : 0;
+  gateChevrons.forEach((chev, idx) => {
+    const lit = state.gateUnlocked || idx < Math.round(progressRatio * 8);
+    chev.material.color.setHex(lit ? 0x38ef7d : 0xff3b4e);
+    chev.material.emissive.setHex(lit ? 0x00e676 : 0xff1738);
+  });
+
+  if (justOpened && playFeedback) {
+    vr.sfx.success();
+    vr.vibrate([35, 40, 60]);
+    vr.particles.emit({
+      pos: new THREE.Vector3(0, 2.0, -6.5),
+      count: 45,
+      color: 0x38ef7d,
+      speed: 5.0,
+      spread: 1.4,
+      life: 1.0,
+      gravity: 0.4
+    });
+    vr.toast("🌀 TIME GATE UNLOCKED! ENTER OR GAZE AT GATE!", "#38ef7d", 2.1);
+  }
+
+  renderHintTablet();
+}
+
+function tryEnterTimeGate() {
+  if (state.transitioning) return;
+  if (!state.gateUnlocked) {
+    vr.sfx.error();
+    const pending = state.puzzle?.checklist?.find((c) => !c.done);
+    vr.toast(pending ? pending.text.toUpperCase() : "SHIFT TO FUTURE TO ENTER TIME GATE!", "#ffcc4d", 1.75);
+    return;
+  }
+
+  // Glide player across bridge/courtyard through the Time Vortex!
+  state.transitioning = true;
+  state.transitionTimer = 1.35;
+  state.glideTarget.set(0, 0, -5.8);
+  state.glideActive = true;
+
+  // Score calculation: Base + Speed Bonus + Chrono Efficiency Bonus
+  const basePts = state.chamber >= 5 ? 600 : 350;
+  const timeBonus = Math.max(50, Math.round(260 - state.chamberElapsed * 2.5));
+  const shiftBonus = Math.max(40, 220 - Math.max(0, state.shiftsThisChamber - 2) * 30);
+  const gained = basePts + timeBonus + shiftBonus;
+  state.score += gained;
+  if (vr.saveBest(state.score)) {
+    state.best = state.score;
+  } else {
+    state.best = Math.max(state.best, vr.getBest());
+  }
+
+  vr.sfx.success();
+  vr.sfx.powerup();
+  vr.vibrate([40, 30, 50, 30, 80]);
+  vr.particles.emit({
+    pos: new THREE.Vector3(0, 2.0, -6.4),
+    count: 55,
+    color: 0x00ffff,
+    speed: 5.5,
+    spread: 1.5,
+    life: 1.1,
+    gravity: 0.2
+  });
+
+  if (state.chamber === 5) {
+    state.victoryBannerShown = true;
+    vr.toast(`🏆 TIMELINE STABILIZED! +${gained} • ENTERING MASTER TRIALS!`, "#ffd86b", 2.6);
+  } else {
+    vr.toast(`🌀 CHAMBER ${state.chamber} CLEAR! +${gained} PTS`, "#38ef7d", 2.0);
+  }
+  renderHintTablet();
+}
+
+/* ---------- Render 3D Holographic Hint Tablet ---------- */
+function renderHintTablet() {
+  const g = tabletCanvas.getContext("2d");
+  const W = 640, H = 480;
+  g.clearRect(0, 0, W, H);
+
+  const inPast = state.era === "past";
+  const accent = inPast ? "#ffcc4d" : "#00e5ff";
+
+  g.fillStyle = "rgba(7, 13, 28, 0.9)";
+  g.strokeStyle = accent;
+  g.lineWidth = 5;
+  g.beginPath();
+  g.roundRect(10, 10, W - 20, H - 20, 24);
+  g.fill();
+  g.stroke();
+
+  // Header Banner
+  g.fillStyle = inPast ? "rgba(255, 196, 61, 0.16)" : "rgba(0, 229, 255, 0.16)";
+  g.beginPath();
+  g.roundRect(24, 24, W - 48, 76, 14);
+  g.fill();
+
+  g.textAlign = "left";
+  g.textBaseline = "middle";
+  g.font = "900 24px 'Segoe UI', sans-serif";
+  g.fillStyle = accent;
+  g.fillText(state.chamberTitle, 40, 48);
+
+  g.font = "700 17px 'Segoe UI', sans-serif";
+  g.fillStyle = "#ffffff";
+  g.fillText(inPast ? "ERA: ☀ 1000 BCE (ANCIENT PAST)" : "ERA: ⚡ 3026 CE (QUANTUM FUTURE)", 40, 80);
+
+  // Subtitle wrap
+  g.font = "600 17px 'Segoe UI', sans-serif";
+  g.fillStyle = "#bdd9f7";
+  wrapCanvasText(g, state.chamberSubtitle, 36, 126, W - 72, 22);
+
+  // Live Objective Checklist
+  g.font = "800 18px 'Segoe UI', sans-serif";
+  g.fillStyle = "#ffd86b";
+  g.fillText("CHRONO OBJECTIVES:", 36, 184);
+
+  const list = state.puzzle?.checklist || [];
+  let y = 218;
+  for (const item of list) {
+    g.fillStyle = item.done ? "rgba(56, 239, 125, 0.16)" : "rgba(255, 255, 255, 0.05)";
+    g.beginPath();
+    g.roundRect(32, y - 18, W - 64, 38, 10);
+    g.fill();
+
+    g.font = "700 17px 'Segoe UI', sans-serif";
+    g.fillStyle = item.done ? "#4cff9a" : "#e5f1ff";
+    g.fillText(`${item.done ? "✓" : "○"}  ${item.text}`, 46, y + 1);
+    y += 46;
+  }
+
+  // Footer Stats: Timer, Shifts, Score, Best
+  g.strokeStyle = "rgba(255,255,255,0.16)";
+  g.lineWidth = 2;
+  g.beginPath();
+  g.moveTo(32, H - 64);
+  g.lineTo(W - 32, H - 64);
+  g.stroke();
+
+  const secs = Math.floor(state.chamberElapsed);
+  const mm = String(Math.floor(secs / 60)).padStart(2, "0");
+  const ss = String(secs % 60).padStart(2, "0");
+
+  g.font = "800 19px 'Segoe UI', sans-serif";
+  g.fillStyle = "#ffffff";
+  g.fillText(`⏱ ${mm}:${ss}   •   ⏳ SHIFTS: ${state.shiftsThisChamber}`, 36, H - 36);
+
+  g.textAlign = "right";
+  g.fillStyle = "#ffd966";
+  g.fillText(`SCORE ${state.score}  (BEST ${Math.round(state.best)})`, W - 36, H - 36);
+
+  tabletTex.needsUpdate = true;
+}
+
+function wrapCanvasText(ctx, text, x, y, maxWidth, lineHeight) {
+  const words = text.split(" ");
+  let line = "";
+  let cy = y;
+  for (let n = 0; n < words.length; n++) {
+    const test = line + words[n] + " ";
+    if (ctx.measureText(test).width > maxWidth && n > 0) {
+      ctx.fillText(line.trim(), x, cy);
+      line = words[n] + " ";
+      cy += lineHeight;
+    } else {
+      line = test;
+    }
+  }
+  if (line) ctx.fillText(line.trim(), x, cy);
+}
+
+/* ---------- Desktop Quick Right-Click Tap & KeyT Time-Shift Listeners ---------- */
+let rmbDownTime = 0;
+let rmbStartX = 0;
+let rmbStartY = 0;
+window.addEventListener("pointerdown", (e) => {
+  if (e.button === 2) {
+    rmbDownTime = performance.now();
+    rmbStartX = e.clientX;
+    rmbStartY = e.clientY;
+  }
+});
+window.addEventListener("pointerup", (e) => {
+  if (e.button === 2 && vr.started) {
+    const dtMs = performance.now() - rmbDownTime;
+    const moved = Math.hypot(e.clientX - rmbStartX, e.clientY - rmbStartY);
+    // Quick right-click tap shifts time, while right-click-drag smoothly rotates camera!
+    if (dtMs < 250 && moved < 10) {
+      shiftTime("rmb");
+    }
+  }
+});
+window.addEventListener("keydown", (e) => {
+  if (!vr.started) return;
+  if (e.code === "KeyT" && !e.repeat) shiftTime("keyT");
+});
+
+/* ============================================================================
+   MAIN 60-FPS VR UPDATE LOOP
+   ============================================================================ */
+
+const tmpVec = new THREE.Vector3();
+const tmpRayPt = new THREE.Vector3();
+const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.12);
+let hudTick = 0;
+
+loadChamber(1);
+
+vr.start((dt, time) => {
+  state.chamberElapsed += dt;
+  if (state.shiftCooldown > 0) state.shiftCooldown = Math.max(0, state.shiftCooldown - dt);
+
+  // Smoothly recover exposure flash after Chrono-Wave
+  if (vr.renderer.toneMappingExposure > 1.1) {
+    vr.renderer.toneMappingExposure = Math.max(1.1, vr.renderer.toneMappingExposure - dt * 1.1);
+  }
+
+  // 1. Animate Expanding Spherical Chrono-Wave
+  if (waveState.active) {
+    waveState.t += dt;
+    const p = Math.min(1, waveState.t / waveState.dur);
+    const ease = 1 - Math.pow(1 - p, 2.4);
+    const rad = 0.4 + ease * 42;
+    chronoWaveGroup.scale.setScalar(rad);
+    chronoWaveGroup.rotation.y += dt * 3.5;
+    chronoWaveShell.material.opacity = (1 - p) * 0.36;
+    chronoWaveWire.material.opacity = (1 - p) * 0.68;
+    chronoWaveRing.material.opacity = (1 - p) * 0.85;
+    if (p >= 1) {
+      waveState.active = false;
+      chronoWaveGroup.visible = false;
+    }
+  }
+
+  // 2. Keep Companion Chrono-Portal Orb hovering comfortably on Player's Left Side
+  const targetOrbPos = tmpVec.set(
+    vr.rig.position.x - 1.12,
+    1.34 + Math.sin(time * 2.4) * 0.05,
+    vr.rig.position.z - 1.38
+  );
+  chronoOrb.position.lerp(targetOrbPos, Math.min(1, dt * 8));
+  orbRingOuter.rotation.x = time * 1.3;
+  orbRingOuter.rotation.y = time * 0.9;
+  orbRingInner.rotation.y = -time * 1.8;
+  orbRingInner.rotation.z = time * 1.1;
+  orbLabelMesh.lookAt(vr.camera.getWorldPosition(tmpRayPt));
+
+  // Rotate Replay Gem & Ambient Sanctuary Details
+  repGem.rotation.y = time * 1.4;
+  repGem.position.y = 1.12 + Math.sin(time * 2.8) * 0.03;
+  MAT.waterPast.emissiveIntensity = 0.48 + Math.sin(time * 3.8) * 0.14;
+
+  for (let i = 0; i < braziersPast.length; i++) {
+    const s = 0.62 + Math.sin(time * 9 + i * 1.7) * 0.08;
+    braziersPast[i].scale.set(s, s * 1.25, 1);
+  }
+  for (let i = 0; i < holoRingsFuture.length; i++) {
+    holoRingsFuture[i].position.y += Math.sin(time * 2.2 + i) * 0.0015;
+    holoRingsFuture[i].rotation.z = time * (i % 2 ? 0.8 : -0.8);
+  }
+  gateVortexRings.forEach((r, idx) => {
+    r.rotation.z = time * (idx % 2 === 0 ? 1.8 : -2.3);
+  });
+
+  // 3. Hand Gestures: Open-Palm Flick / Space / Direct Orb Touch -> Time Shift!
+  for (const h of vr.hands) {
+    if (!h.active) continue;
+    if (h.tracked) {
+      // Physical hand touching Chrono-Portal Orb
+      if (h.worldPos.distanceTo(chronoOrb.position) < 0.28) {
+        shiftTime("handTouchOrb");
+      }
+      // Open-Palm + Flick Gesture
+      if ((h.openPalm && h.speed > 0.78) || (h.justOpenPalm && h.speed > 0.36)) {
+        shiftTime("palmFlick");
+      }
+    } else if (h.index === 0 && h.justOpenPalm) {
+      // Keyboard Spacebar triggers primaryHand.justOpenPalm
+      shiftTime("space");
+    }
+  }
+
+  // 4. Carryable Item Update (Physical Drag & Drop + Telekinetic Orbit Hold)
+  if (state.held) {
+    const { item, hand, grabTime, dragMode } = state.held;
+    item.group.rotation.y = time * 2.2;
+
+    if (dragMode && hand.action) {
+      // Project hand ray onto horizontal puzzle plane (y = 1.12) clamped within reach
+      const hit = hand.raycaster.ray.intersectPlane(dragPlane, tmpRayPt);
+      if (hit && tmpRayPt.distanceTo(vr.rig.position) < 5.5) {
+        item.group.position.lerp(tmpRayPt, Math.min(1, dt * 18));
+      } else {
+        const fallback = tmpRayPt.copy(hand.raycaster.ray.origin).addScaledVector(hand.raycaster.ray.direction, 1.85);
+        fallback.y = Math.max(0.45, fallback.y);
+        item.group.position.lerp(fallback, Math.min(1, dt * 18));
+      }
+    } else if (dragMode && !hand.action) {
+      // Player just released pinch / mouse button! Check if over any valid socket:
+      let bestSock = null;
+      let bestDist = 1.05;
+      for (const sock of item.sockets) {
+        if (sock.era && sock.era !== "both" && sock.era !== state.era) continue;
+        const d = item.group.position.distanceTo(sock.pos);
+        if (d < bestDist) {
+          bestDist = d;
+          bestSock = sock;
+        }
+      }
+      if (bestSock) {
+        if (bestSock.id === "conduit" && state.puzzle?.laserGuardsConduit && state.puzzle.monolith && !state.puzzle.monolith.blocked) {
+          vr.sfx.error();
+          vr.toast("⛔ BLOCK THE RED LASER IN THE PAST FIRST!", "#ff4d5a", 1.6);
+          state.held.dragMode = false;
+        } else if (bestSock.requiresCharge && !item.charged) {
+          vr.sfx.error();
+          vr.toast("BATTERY DEPLETED — CHARGE IN PAST SOLAR ALTAR!", "#ff6b7b", 1.65);
+          state.held.dragMode = false;
+        } else {
+          const msg = bestSock.msg || (
+            bestSock.id === "solarAltar"
+              ? (state.era === "past" ? "☀ IN SOLAR ALTAR! SHIFT TO FUTURE FOR 1,000-YR CHARGE!" : "SHIFT TO PAST TO CHARGE!")
+              : bestSock.id === "conduit"
+              ? "⚡ RADIANT CORE SLOTTED! TIME GATE POWERED!"
+              : "PLACED ON PEDESTAL"
+          );
+          const col = bestSock.col || (bestSock.id === "conduit" ? "#38ef7d" : "#ffd86b");
+          placeHeldIntoSocket(item, bestSock.id, bestSock.pos, msg, col);
+        }
+      } else if (time - grabTime < 0.38) {
+        // Quick tap/click -> stay in Telekinetic Orbit Hold so player can click/gaze target socket!
+        state.held.dragMode = false;
+      } else {
+        // Long drag released in empty air -> safely return home so item never falls into chasm
+        returnItemHome(item);
+        vr.sfx.release();
+      }
+    }
+
+    // Telekinetic Orbit Hold (floats gracefully at bottom-right of view, clear of center gaze reticle)
+    if (state.held && !state.held.dragMode) {
+      const orbitWorld = tmpRayPt.set(0.35, -0.22, -0.92).applyMatrix4(vr.camera.matrixWorld);
+      item.group.position.lerp(orbitWorld, Math.min(1, dt * 16));
+    }
+  }
+
+  // Spin Radiant Core Gyro Rings when supercharged
+  if (state.puzzle?.battery?.charged) {
+    const b = state.puzzle.battery;
+    b.gyroRing1.rotation.y = time * 3.2;
+    b.gyroRing1.rotation.x = time * 1.7;
+    b.gyroRing2.rotation.z = -time * 2.8;
+  }
+
+  // 5. Monolith Continuous Rail Drag + Smooth Sliding Animation
+  if (state.puzzle?.monolith) {
+    const m = state.puzzle.monolith;
+    if (state.monolithDrag) {
+      const drag = state.monolithDrag;
+      if (state.era === "past" && drag.hand.action) {
+        const railPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -m.railZ);
+        const hit = drag.hand.raycaster.ray.intersectPlane(railPlane, tmpRayPt);
+        if (hit) {
+          const clampedX = THREE.MathUtils.clamp(tmpRayPt.x, -2.1, 2.1);
+          if (Math.abs(clampedX - drag.startX) > 0.22) drag.moved = true;
+          m.targetX = clampedX;
+          // Live nearest slot detection
+          let nearest = 0;
+          let minD = Infinity;
+          m.slotXs.forEach((sx, idx) => {
+            const d = Math.abs(clampedX - sx);
+            if (d < minD) { minD = d; nearest = idx; }
+          });
+          if (nearest !== m.slot) {
+            m.slot = nearest;
+            vr.sfx.click();
+            evaluatePuzzleState(true);
+          }
+        }
+      } else {
+        // Released! If quick tap without drag movement, step to next slot; otherwise snap cleanly
+        if (!drag.moved) {
+          slideMonolithTo(state.puzzle, (drag.startSlot + 1) % 3);
+        } else {
+          slideMonolithTo(state.puzzle, m.slot);
+        }
+        state.monolithDrag = null;
+      }
+    }
+
+    m.monoPast.position.x = THREE.MathUtils.lerp(m.monoPast.position.x, m.targetX, Math.min(1, dt * 11));
+    m.monoFut.position.x = m.monoPast.position.x;
+
+    // Sizzling laser impact particles in Future
+    if (state.era === "future" && Math.random() < 0.35) {
+      vr.particles.emit({
+        pos: m.hitSpark.position,
+        count: 2,
+        color: m.blocked ? 0xff4d5a : 0xff1738,
+        speed: 1.6,
+        spread: 0.7,
+        life: 0.3,
+        gravity: 2.0
+      });
+    }
+  }
+
+  // 6. Crystal Light-Prism Continuous Wrist-Roll (`h.roll` / Q·E / Wheel) + Smooth Turret Rotation
+  if (state.puzzle?.mirrors) {
+    if (state.prismRollDrag) {
+      const pd = state.prismRollDrag;
+      if (pd.hand.action && state.era === pd.prism.rotEra) {
+        const deltaRoll = pd.hand.roll - pd.startRoll;
+        const stepOffset = Math.round(deltaRoll / (Math.PI / 7));
+        if (stepOffset !== 0) pd.rolled = true;
+        rotatePrismToStep(pd.prism, pd.startStep + stepOffset);
+      } else {
+        // Quick tap/click without wrist twist advances +45°!
+        if (!pd.rolled && state.era === pd.prism.rotEra) {
+          rotatePrismToStep(pd.prism, (pd.startStep + 1) % 8);
+        }
+        state.prismRollDrag = null;
+      }
+    }
+
+    for (const pr of state.puzzle.mirrors.prisms) {
+      const targetRotY = -pr.step * (Math.PI / 4);
+      // Shortest angular interpolation
+      let diff = targetRotY - pr.head.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      pr.head.rotation.y += diff * Math.min(1, dt * 14);
+    }
+  }
+
+  // 7. Player Locomotion: Smooth Waypoint Glide + WASD / Point-Gesture Walking + Safe Platform Bounds
+  if (state.glideActive) {
+    vr.rig.position.lerp(state.glideTarget, Math.min(1, dt * 4.5));
+    if (vr.rig.position.distanceTo(state.glideTarget) < 0.12) {
+      state.glideActive = false;
+    }
+  } else if (!state.transitioning) {
+    const moveZ = (vr.keys.KeyW ? -1 : 0) + (vr.keys.KeyS ? 1 : 0);
+    const moveX = (vr.keys.KeyD ? 1 : 0) + (vr.keys.KeyA ? -1 : 0);
+    const pointWalk = vr.primaryHand.active && vr.primaryHand.point;
+
+    if (moveZ !== 0 || moveX !== 0 || pointWalk) {
+      const camFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(vr.camera.quaternion);
+      camFwd.y = 0;
+      if (camFwd.lengthSq() < 0.001) camFwd.set(0, 0, -1);
+      camFwd.normalize();
+      const camRight = new THREE.Vector3(-camFwd.z, 0, camFwd.x);
+
+      const step = new THREE.Vector3();
+      if (pointWalk) step.add(camFwd);
+      if (moveZ !== 0) step.addScaledVector(camFwd, -moveZ);
+      if (moveX !== 0) step.addScaledVector(camRight, moveX);
+      if (step.lengthSq() > 0) {
+        step.normalize().multiplyScalar(3.1 * dt);
+        const nextPos = vr.rig.position.clone().add(step);
+
+        // Enforce walkable bounds (near platform, bridge if grown in Future, blocked laser barrier)
+        nextPos.x = THREE.MathUtils.clamp(nextPos.x, -3.6, 3.6);
+        nextPos.z = THREE.MathUtils.clamp(nextPos.z, -6.1, 2.0);
+
+        let blockedZ = false;
+        const pz = state.puzzle;
+        if (pz?.hasChasm && nextPos.z < -1.45 && nextPos.z > -5.15) {
+          if (state.era === "future" && pz.treeGrown) {
+            // Constrain gently onto the arched Giant Tree Bridge path!
+            const t = THREE.MathUtils.clamp((-1.45 - nextPos.z) / 3.7, 0, 1);
+            const bridgeCenterX = THREE.MathUtils.lerp(pz.bridgeStartX, 0, t);
+            nextPos.x = THREE.MathUtils.clamp(nextPos.x, bridgeCenterX - 0.65, bridgeCenterX + 0.65);
+            nextPos.y = Math.sin(t * Math.PI) * 0.26;
+          } else {
+            blockedZ = true;
+          }
+        } else {
+          nextPos.y = 0;
+        }
+
+        // Prevent walking through active Red Laser Barrier in Chamber 2
+        if (pz?.monolith && !pz.laserGuardsConduit && state.era === "future" && !pz.monolith.blocked && nextPos.z < -4.75) {
+          blockedZ = true;
+        }
+
+        if (!blockedZ) {
+          vr.rig.position.copy(nextPos);
+        }
+      }
+    }
+
+    // Auto-enter unlocked Time Gate if player physically walks right up to the Vortex!
+    if (state.gateUnlocked && vr.rig.position.z < -5.45) {
+      tryEnterTimeGate();
+    }
+  }
+
+  // 8. Chamber Transition Countdown
+  if (state.transitioning) {
+    state.transitionTimer -= dt;
+    if (state.transitionTimer <= 0) {
+      loadChamber(state.chamber + 1);
+    }
+  }
+
+  // 9. Paradox Storm Stability Timer & Lightning FX (Chamber 5 & Master Trials)
+  if (state.stormActive && !state.transitioning && !state.gateUnlocked) {
+    state.stormLeft = Math.max(0, state.stormLeft - dt);
+    state.lightningTimer -= dt;
+    if (state.lightningTimer <= 0) {
+      state.lightningTimer = 1.4 + Math.random() * 2.2;
+      triggerParadoxLightning();
+    }
+    if (state.stormLeft <= 0) {
+      vr.sfx.explosion();
+      vr.vibrate([60, 40, 80]);
+      vr.toast("⚡ PARADOX STORM COLLAPSE — CHAMBER REWOUND!", "#ff4d5a", 2.0);
+      loadChamber(state.chamber);
+    }
+  }
+  for (const b of lightningBolts) {
+    if (b.timer > 0) {
+      b.timer -= dt;
+      if (b.timer <= 0) b.line.visible = false;
+    }
+  }
+
+  // 10. Stereo-Safe 3D Visor HUD & Periodic Tablet Timer Refresh
+  hudTick += dt;
+  if (hudTick >= 0.2) {
+    hudTick = 0;
+    renderHintTablet();
+
+    const eraTag = state.era === "past" ? "☀ PAST • 1000 BCE" : "⚡ FUTURE • 3026 CE";
+    const chLabel = state.chamber <= 5 ? `CHAMBER ${state.chamber}/5` : `MASTER TRIAL ${state.chamber - 5}`;
+    const nextGoal = state.held
+      ? `Holding ${state.held.item.title} • Pinch/Gaze target socket`
+      : (state.puzzle?.checklist?.find((c) => !c.done)?.text || "Enter the blazing Time Gate!");
+
+    if (state.stormActive) {
+      const pct = state.stormLeft / state.stormMax;
+      vr.setHUD({
+        left: eraTag,
+        center: chLabel,
+        right: `SCORE ${state.score}`,
+        sub: nextGoal,
+        bar: pct,
+        barColor: pct < 0.25 ? "#ff3b4e" : "#b366ff",
+        barLabel: `PARADOX STABILITY ${Math.ceil(state.stormLeft)}s`,
+        alert: pct < 0.25
+      });
+    } else {
+      const list = state.puzzle?.checklist || [];
+      const done = list.filter((c) => c.done).length;
+      const pct = list.length ? done / list.length : 0;
+      vr.setHUD({
+        left: eraTag,
+        center: chLabel,
+        right: `SCORE ${state.score}`,
+        sub: nextGoal,
+        bar: pct,
+        barColor: state.gateUnlocked ? "#38ef7d" : (state.era === "past" ? "#ffcc4d" : "#00e5ff"),
+        barLabel: state.gateUnlocked ? "TIME GATE UNLOCKED — ENTER!" : `CHRONO SYNC ${done}/${list.length}`,
+        alert: false
+      });
+    }
+  }
+});
+</script>
+</body>
+</html>

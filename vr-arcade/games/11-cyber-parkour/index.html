@@ -1,0 +1,2255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Cyber Parkour VR – VR Arcade</title>
+</head>
+<body>
+<script type="module">
+import * as THREE from "../../lib/three.module.min.js";
+import { VREngine } from "../../engine/vr-engine.js";
+
+/* ============================================================================
+   GAME 11: CYBER PARKOUR VR
+   Mirror's Edge / STRIDE inspired futuristic rooftop parkour with:
+   - Arm-Swing Sprint + Auto-Run Toggle + Hand/Gaze/Key Lateral Steering
+   - Vault Hurdles & Neon-Green Kinetic Jump Ramps
+   - Tactile Hand-Over-Hand 3D Wall Climbing (Cyber-Climb Towers)
+   - Red Security Drone Laser Gates (Duck / Hand-Lower Slide)
+   - Overhead Neon Zip-Rails + Floating Data-Shards
+   - 5 Checkpoints, Speed/Flow Multiplier, 3-Cell Rescue Drone & Replay Beacon
+   ============================================================================ */
+
+const vr = new VREngine({
+  id: "11-cyber-parkour",
+  title: "Cyber Parkour VR",
+  icon: "🏙️",
+  subtitle: "Sprint, vault, wall-climb hand-over-hand, slide under drone lasers & ride neon zip-rails across a cyberpunk skyline!",
+  accent: "#ff6a00",
+  eyeHeight: 1.6,
+  fov: 78,
+  far: 320,
+  numHands: 2,
+  ambientPreset: "cyber",
+  instructions: [
+    ["🏃 Pump Hands / W", "Arm-swing sprint (steer L/R with hands, gaze or A/D)"],
+    ["🖐️ Flick Up / Space", "Vault hurdles & soar off green jump ramps"],
+    ["👌 Grab & Pull Down", "Climb glowing tower rungs & ride overhead zip-rails"],
+    ["👇 Lower Hand / S", "Slide under red security drone laser beams"]
+  ]
+});
+
+const scene = vr.scene;
+scene.fog = new THREE.FogExp2(0x09081c, 0.0038);
+scene.environment = vr.gfx.makeEnvMap(0x00d8ff, 0x1d133b, 0x070510);
+scene.add(vr.gfx.skyDome(0x05091e, 0x1e113c, 0x06040e, 420, 260));
+
+// Crisp directional & ambient cyberpunk lighting
+const hemiLight = new THREE.HemisphereLight(0x9ad8ff, 0x1b0c30, 0.9);
+scene.add(hemiLight);
+
+const sunLight = new THREE.DirectionalLight(0xfff1e0, 1.45);
+sunLight.position.set(38, 72, 24);
+scene.add(sunLight);
+
+const rimLight = new THREE.DirectionalLight(0x00e5ff, 0.65);
+rimLight.position.set(-40, 28, -80);
+scene.add(rimLight);
+
+const runnerLight = new THREE.PointLight(0x00e5ff, 1.2, 18, 1.6);
+scene.add(runnerLight);
+
+// Distant synth-cyber horizon sun/moon along -Z skyline
+{
+  const horizonGroup = new THREE.Group();
+  horizonGroup.position.set(0, 36, -245);
+  const disc = new THREE.Mesh(
+    new THREE.CircleGeometry(24, 40),
+    new THREE.MeshBasicMaterial({ color: 0xff4d79, fog: false, transparent: true, opacity: 0.88 })
+  );
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture("#ff6a00"),
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      opacity: 0.72,
+      fog: false,
+      depthWrite: false
+    })
+  );
+  halo.scale.set(115, 115, 1);
+  horizonGroup.add(halo, disc);
+  scene.add(horizonGroup);
+  // Keep horizon sun anchored relative to player Z in game loop
+  scene.userData.horizonGroup = horizonGroup;
+}
+
+/* ----------------------------------------------------------------------------
+   PROCEDURAL TEXTURES & SHARED PBR MATERIALS
+   ---------------------------------------------------------------------------- */
+
+function makeSkyscraperTexture() {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 512;
+  const g = c.getContext("2d");
+  g.fillStyle = "#080c18";
+  g.fillRect(0, 0, 256, 512);
+
+  // Subtle vertical architectural mullions
+  g.fillStyle = "#0f172b";
+  for (let x = 0; x < 256; x += 16) {
+    g.fillRect(x, 0, 3, 512);
+  }
+
+  // Lit cyberpunk office windows
+  const cols = ["#00f0ff", "#ffd166", "#ff3d81", "#70e4ff", "#a78bfa", "#ffffff"];
+  for (let r = 0; r < 48; r++) {
+    const y = 6 + r * 10.5;
+    const rowActive = Math.sin(r * 13.7) > -0.65;
+    for (let col = 0; col < 14; col++) {
+      const seed = Math.sin(r * 97.3 + col * 41.9) * 43758.5453;
+      const frac = seed - Math.floor(seed);
+      if (rowActive && frac > 0.42) {
+        g.fillStyle = cols[Math.floor(frac * cols.length) % cols.length];
+        g.globalAlpha = 0.45 + (frac * 0.55);
+        g.fillRect(10 + col * 17, y, 10, 6);
+      }
+    }
+  }
+  g.globalAlpha = 1.0;
+
+  // Neon vertical accent edge strips
+  g.fillStyle = "#00e5ff";
+  g.fillRect(2, 0, 3, 512);
+  g.fillStyle = "#ff5500";
+  g.fillRect(251, 0, 3, 512);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+function makeChevronTexture(bgHex, fgHex) {
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 256;
+  const g = c.getContext("2d");
+  g.fillStyle = bgHex;
+  g.fillRect(0, 0, 128, 256);
+
+  g.strokeStyle = fgHex;
+  g.lineWidth = 14;
+  g.lineCap = "round";
+  g.lineJoin = "round";
+  for (let y = 44; y <= 220; y += 64) {
+    g.beginPath();
+    g.moveTo(22, y + 26);
+    g.lineTo(64, y - 12);
+    g.lineTo(106, y + 26);
+    g.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+function makeBillboardTexture(title, sub, borderHex, bgHex = "#070d1f") {
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 256;
+  const g = c.getContext("2d");
+  g.fillStyle = bgHex;
+  g.fillRect(0, 0, 512, 256);
+
+  // Scanlines
+  g.fillStyle = "rgba(255,255,255,0.035)";
+  for (let y = 0; y < 256; y += 6) g.fillRect(0, y, 512, 2);
+
+  g.strokeStyle = borderHex;
+  g.lineWidth = 10;
+  g.strokeRect(10, 10, 492, 236);
+
+  g.fillStyle = borderHex;
+  g.font = "900 50px 'Segoe UI', sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(title, 256, 104);
+
+  g.fillStyle = "#e8f7ff";
+  g.font = "700 28px 'Segoe UI', sans-serif";
+  g.fillText(sub, 256, 174);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const skyscraperTex = makeSkyscraperTexture();
+const rampChevronTex = makeChevronTexture("#06291a", "#38ef7d");
+const boostChevronTex = makeChevronTexture("#081d33", "#00f0ff");
+const slideChevronTex = makeChevronTexture("#09152b", "#00e5ff");
+
+const deckTex = vr.gfx.gridTexture("#eef3f9", "#c8d5e6", 8, 2);
+const techDeckTex = vr.gfx.gridTexture("#1c263b", "#00d8ff", 8, 2);
+const slateTex = vr.gfx.gridTexture("#101626", "#233252", 6, 2);
+
+const MATS = {
+  whiteDeck: new THREE.MeshStandardMaterial({
+    map: deckTex,
+    color: 0xffffff,
+    roughness: 0.34,
+    metalness: 0.14
+  }),
+  techDeck: new THREE.MeshStandardMaterial({
+    map: techDeckTex,
+    color: 0xd9ecff,
+    roughness: 0.28,
+    metalness: 0.45
+  }),
+  glassDeck: new THREE.MeshStandardMaterial({
+    map: techDeckTex,
+    color: 0x8be9ff,
+    emissive: 0x00334d,
+    emissiveIntensity: 0.45,
+    roughness: 0.15,
+    metalness: 0.75
+  }),
+  slateHull: new THREE.MeshStandardMaterial({
+    map: slateTex,
+    color: 0x161e31,
+    roughness: 0.6,
+    metalness: 0.35
+  }),
+  towerFace: new THREE.MeshStandardMaterial({
+    map: slateTex,
+    color: 0x1b2438,
+    roughness: 0.42,
+    metalness: 0.5
+  }),
+  parkourOrange: new THREE.MeshStandardMaterial({
+    color: 0xff5500,
+    emissive: 0xff4400,
+    emissiveIntensity: 0.72,
+    roughness: 0.28,
+    metalness: 0.35
+  }),
+  neonCyan: new THREE.MeshStandardMaterial({
+    color: 0x00f0ff,
+    emissive: 0x00d0ff,
+    emissiveIntensity: 0.9,
+    roughness: 0.2,
+    metalness: 0.4
+  }),
+  neonGreen: new THREE.MeshStandardMaterial({
+    map: rampChevronTex,
+    color: 0x38ef7d,
+    emissive: 0x1fd668,
+    emissiveIntensity: 0.85,
+    roughness: 0.22,
+    metalness: 0.3
+  }),
+  boostStrip: new THREE.MeshStandardMaterial({
+    map: boostChevronTex,
+    color: 0x00f0ff,
+    emissive: 0x00b8ff,
+    emissiveIntensity: 0.85,
+    roughness: 0.2
+  }),
+  slideFloor: new THREE.MeshStandardMaterial({
+    map: slideChevronTex,
+    color: 0x00e5ff,
+    emissive: 0x0088cc,
+    emissiveIntensity: 0.65,
+    roughness: 0.25
+  }),
+  neonYellow: new THREE.MeshStandardMaterial({
+    color: 0xffd600,
+    emissive: 0xffab00,
+    emissiveIntensity: 0.88,
+    roughness: 0.22,
+    metalness: 0.45
+  }),
+  neonMagenta: new THREE.MeshStandardMaterial({
+    color: 0xff2a85,
+    emissive: 0xff1e7a,
+    emissiveIntensity: 0.9,
+    roughness: 0.2,
+    metalness: 0.45
+  }),
+  crimsonLaser: new THREE.MeshBasicMaterial({
+    color: 0xff2244,
+    transparent: true,
+    opacity: 0.88
+  }),
+  darkMetal: new THREE.MeshStandardMaterial({
+    color: 0x242c3d,
+    roughness: 0.35,
+    metalness: 0.8
+  }),
+  invisibleHit: new THREE.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0.0,
+    depthWrite: false
+  })
+};
+
+/* ----------------------------------------------------------------------------
+   SPRAWLING NEON CYBERPUNK METROPOLIS (INSTANCED SKYSCRAPERS + FLYING TRAFFIC)
+   ---------------------------------------------------------------------------- */
+
+const trafficCars = [];
+
+function buildMetropolis() {
+  const towerCount = 190;
+  const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+  const bldgMat = new THREE.MeshStandardMaterial({
+    map: skyscraperTex,
+    emissive: 0x162440,
+    emissiveMap: skyscraperTex,
+    emissiveIntensity: 0.95,
+    roughness: 0.45,
+    metalness: 0.55
+  });
+
+  const towers = new THREE.InstancedMesh(boxGeo, bldgMat, towerCount);
+  const crowns = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshBasicMaterial({ color: 0xffffff }),
+    towerCount
+  );
+
+  const dummy = new THREE.Object3D();
+  const cDummy = new THREE.Object3D();
+  const col = new THREE.Color();
+  const palette = [0x88eeff, 0xff99cc, 0xffcc77, 0x99bbff, 0x77ffd4, 0xd8a8ff];
+  const crownPalette = [0x00f0ff, 0xff4081, 0xff6a00, 0x38ef7d, 0xaa66ff];
+
+  for (let i = 0; i < towerCount; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const band = Math.floor(i / 2);
+    const z = 36 - (band / (towerCount / 2)) * 590 + Math.sin(i * 17.3) * 9;
+    const distOut = 18 + ((i * 29) % 85) + Math.abs(Math.sin(i * 7.1)) * 18;
+    const x = side * distOut;
+
+    const w = 10 + ((i * 13) % 18);
+    const d = 10 + ((i * 19) % 18);
+    const h = 48 + ((i * 37) % 105);
+    const topY = -24 + ((i * 23) % 58);
+
+    dummy.position.set(x, topY - h * 0.5, z);
+    dummy.scale.set(w, h, d);
+    dummy.updateMatrix();
+    towers.setMatrixAt(i, dummy.matrix);
+
+    col.setHex(palette[i % palette.length]);
+    towers.setColorAt(i, col);
+
+    // Neon roof rim / spire
+    cDummy.position.set(x, topY + 0.45, z);
+    cDummy.scale.set(w * 0.92, 0.75, d * 0.92);
+    cDummy.updateMatrix();
+    crowns.setMatrixAt(i, cDummy.matrix);
+    col.setHex(crownPalette[i % crownPalette.length]);
+    crowns.setColorAt(i, col);
+  }
+  towers.instanceMatrix.needsUpdate = true;
+  crowns.instanceMatrix.needsUpdate = true;
+  if (towers.instanceColor) towers.instanceColor.needsUpdate = true;
+  if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
+  towers.frustumCulled = false;
+  crowns.frustumCulled = false;
+  scene.add(towers, crowns);
+
+  // Flying hover-traffic light-streaks cruising through lower canyons
+  const carCount = 96;
+  const carGeo = new THREE.BoxGeometry(0.65, 0.24, 4.2);
+  const carMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const carMesh = new THREE.InstancedMesh(carGeo, carMat, carCount);
+  carMesh.frustumCulled = false;
+
+  for (let i = 0; i < carCount; i++) {
+    const dir = i % 2 === 0 ? -1 : 1;
+    const laneChoices = [-34, -24, -14, -6, 6, 14, 24, 34];
+    const laneX = laneChoices[i % laneChoices.length] + (dir * 1.3);
+    const laneY = -14 - ((i * 7) % 28);
+    const z = 40 - ((i * 31) % 580);
+    const speed = (22 + ((i * 11) % 26)) * dir;
+    trafficCars.push({ x: laneX, y: laneY, z, speed });
+    col.setHex(dir < 0 ? 0x00f0ff : 0xff3b5c);
+    carMesh.setColorAt(i, col);
+  }
+  if (carMesh.instanceColor) carMesh.instanceColor.needsUpdate = true;
+  scene.add(carMesh);
+  scene.userData.carMesh = carMesh;
+
+  // Cyber Billboards along the avenue
+  const boards = [
+    { x: -15.5, y: 8.5, z: -22, rotY: 0.34, t: "CYBER PARKOUR", s: "PUMP HANDS / W TO SPRINT >>>", c: "#ff6a00" },
+    { x: 16.0, y: 7.5, z: -64, rotY: -0.34, t: "SECTOR 02 // SPLIT", s: "LEFT: HIGH VAULT  •  RIGHT: LASER ALLEY", c: "#00f0ff" },
+    { x: -16.5, y: 12.0, z: -150, rotY: 0.32, t: "CLIMB TOWER ALPHA", s: "GRAB RUNGS & PULL DOWN ▲▲▲", c: "#ffd600" },
+    { x: 16.5, y: 14.0, z: -232, rotY: -0.3, t: "SKYLINE ZIP-ABYSS", s: "REACH UP TO GRAB NEON RAIL ⚡", c: "#ff2a85" },
+    { x: -16.0, y: 12.5, z: -374, rotY: 0.32, t: "OMEGA CITADEL", s: "SCALE TO APEX CATWALK ▲", c: "#38ef7d" },
+    { x: 0.0, y: 19.5, z: -492, rotY: 0.0, t: "APEX FINISH SPIRE", s: "FLOW STATE CHAMPION ★", c: "#ffd600" }
+  ];
+
+  for (const b of boards) {
+    const grp = new THREE.Group();
+    grp.position.set(b.x, b.y, b.z);
+    grp.rotation.y = b.rotY;
+    const panel = new THREE.Mesh(
+      new THREE.PlaneGeometry(11.5, 5.75),
+      new THREE.MeshBasicMaterial({ map: makeBillboardTexture(b.t, b.s, b.c) })
+    );
+    const frame = new THREE.Mesh(
+      new THREE.BoxGeometry(11.9, 6.1, 0.35),
+      MATS.slateHull
+    );
+    frame.position.z = -0.22;
+    grp.add(frame, panel);
+    scene.add(grp);
+  }
+}
+
+buildMetropolis();
+
+/* ----------------------------------------------------------------------------
+   COURSE DATA STRUCTURES & BUILDERS
+   ---------------------------------------------------------------------------- */
+
+const platforms = [];
+const jumpRamps = [];
+const vaultBlocks = [];
+const boostPads = [];
+const laserGates = [];
+const climbTowers = [];
+const zipLines = [];
+const shards = [];
+const checkpoints = [];
+const animatedProps = [];
+
+function addPlatform({ x, w, zStart, zEnd, y, style = "white", rails = "none" }) {
+  const len = Math.abs(zStart - zEnd);
+  const cz = (zStart + zEnd) * 0.5;
+
+  const deckMat = style === "tech" ? MATS.techDeck : style === "glass" ? MATS.glassDeck : MATS.whiteDeck;
+
+  // Crisp top deck slab
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(w, 0.6, len), deckMat);
+  deck.position.set(x, y - 0.3, cz);
+  scene.add(deck);
+
+  // Deep skyscraper hull below (unless floating hover-barge style === "glass")
+  if (style !== "glass") {
+    const hullH = 54;
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(w - 0.35, hullH, len - 0.35), MATS.slateHull);
+    hull.position.set(x, y - 0.6 - hullH * 0.5, cz);
+    scene.add(hull);
+  } else {
+    // Hover-barge glowing thruster pods underneath
+    const pod = new THREE.Mesh(new THREE.BoxGeometry(w * 0.82, 0.9, len * 0.82), MATS.darkMetal);
+    pod.position.set(x, y - 1.0, cz);
+    const glowBar = new THREE.Mesh(new THREE.BoxGeometry(w * 0.7, 0.18, len * 0.7), MATS.neonCyan);
+    glowBar.position.set(x, y - 1.5, cz);
+    scene.add(pod, glowBar);
+  }
+
+  // Parkour-Orange & Cyan neon edge Runner-Vision strips
+  const edgeGeo = new THREE.BoxGeometry(0.16, 0.16, len);
+  const leftEdge = new THREE.Mesh(edgeGeo, rails === "left" || rails === "both" ? MATS.neonCyan : MATS.parkourOrange);
+  leftEdge.position.set(x - w * 0.5 + 0.08, y + 0.06, cz);
+  const rightEdge = new THREE.Mesh(edgeGeo, rails === "right" || rails === "both" ? MATS.neonCyan : MATS.parkourOrange);
+  rightEdge.position.set(x + w * 0.5 - 0.08, y + 0.06, cz);
+  scene.add(leftEdge, rightEdge);
+
+  platforms.push({ x, w, zStart, zEnd, y, style, rails });
+}
+
+function addJumpRamp({ x, w = 5.4, z, y, jumpVy = 11.4, minSpeed = 13.5 }) {
+  const grp = new THREE.Group();
+  grp.position.set(x, y, z);
+
+  // Angled glowing kinetic wedge
+  const rampLen = 3.2;
+  const wedge = new THREE.Mesh(new THREE.BoxGeometry(w, 0.24, rampLen), MATS.neonGreen);
+  wedge.position.set(0, 0.28, 0);
+  wedge.rotation.x = 0.17;
+  grp.add(wedge);
+
+  // Side orange bumper rails
+  for (const s of [-1, 1]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.42, rampLen), MATS.parkourOrange);
+    rail.position.set(s * (w * 0.5 - 0.09), 0.34, 0);
+    rail.rotation.x = 0.17;
+    grp.add(rail);
+  }
+
+  // Floating 3D Leap Holo-Ring (clickable & VR Gaze-Dwell enabled for closed-front headsets!)
+  const ringGroup = new THREE.Group();
+  ringGroup.position.set(0, 1.35, -0.5);
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.52, 0.055, 10, 26),
+    new THREE.MeshBasicMaterial({ color: 0x38ef7d })
+  );
+  const hitBox = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.8, 1.2), MATS.invisibleHit);
+  ringGroup.add(ring, hitBox);
+  grp.add(ringGroup);
+
+  scene.add(grp);
+  animatedProps.push({ type: "ring", mesh: ring });
+
+  const rampObj = { x, w, z, y, jumpVy, minSpeed, ringGroup, queuedLeap: false, lastTriggered: -10 };
+  jumpRamps.push(rampObj);
+
+  vr.registerInteractive(ringGroup, {
+    label: "Vault / Leap",
+    radius: 1.7,
+    dwell: true,
+    dwellTime: 0.35,
+    onActivate: () => {
+      const dz = vr.rig.position.z - z;
+      if (dz > -2.5 && dz < 4.5 && Math.abs(vr.rig.position.x - x) < w * 0.8 + 2.0) {
+        triggerRampLeap(rampObj, true);
+      } else if (dz >= 4.5 && dz < 18.0) {
+        rampObj.queuedLeap = true;
+        vr.sfx.click();
+        vr.toast("LEAP LOCKED! ▲", "#38ef7d", 0.9);
+      }
+    }
+  });
+}
+
+function addVaultBlock({ x, w = 3.6, z, y }) {
+  const grp = new THREE.Group();
+  grp.position.set(x, y, z);
+
+  // Futuristic rooftop HVAC unit with Parkour-Orange vault top bar
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w, 0.82, 1.35), MATS.darkMetal);
+  body.position.y = 0.41;
+  const topBar = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.16, 1.42), MATS.parkourOrange);
+  topBar.position.y = 0.85;
+  grp.add(body, topBar);
+  scene.add(grp);
+
+  vaultBlocks.push({ x, w, z, y, cleared: false });
+}
+
+function addBoostPad({ x, w = 4.2, z, y, len = 5.0 }) {
+  const pad = new THREE.Mesh(new THREE.BoxGeometry(w, 0.06, len), MATS.boostStrip);
+  pad.position.set(x, y + 0.03, z);
+  scene.add(pad);
+  boostPads.push({ x, w, z, y, len, lastBoost: -10 });
+}
+
+function addLaserGate({ x, w = 10.5, z, y }) {
+  const grp = new THREE.Group();
+  grp.position.set(x, y, z);
+
+  // Left & Right hovering Security Drones
+  const drones = [];
+  for (const s of [-1, 1]) {
+    const dGrp = new THREE.Group();
+    dGrp.position.set(s * (w * 0.5 - 0.35), 1.65, 0);
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 1), MATS.darkMetal);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), MATS.crimsonLaser);
+    eye.position.x = -s * 0.32;
+    const rotor = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.04, 8, 22), MATS.neonMagenta);
+    rotor.rotation.x = Math.PI * 0.5;
+    rotor.position.y = 0.25;
+    dGrp.add(core, eye, rotor);
+    grp.add(dGrp);
+    drones.push(dGrp);
+  }
+
+  // Horizontal pulsing red laser beams at chest/head height (y + 1.18 .. y + 1.98; clear slide space below 1.12!)
+  const beams = [];
+  for (const bh of [1.20, 1.58, 1.96]) {
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.042, 0.042, w - 0.7, 10),
+      MATS.crimsonLaser
+    );
+    beam.rotation.z = Math.PI * 0.5;
+    beam.position.y = bh;
+    grp.add(beam);
+    beams.push(beam);
+  }
+
+  // Floor glowing cyan SLIDE runway strip + gaze-dwell SLIDE assist node ahead of gate
+  const floorStrip = new THREE.Mesh(new THREE.BoxGeometry(Math.min(w - 1.2, 6.2), 0.04, 4.6), MATS.slideFloor);
+  floorStrip.position.set(0, 0.025, 2.8);
+  grp.add(floorStrip);
+
+  const slideHolo = new THREE.Group();
+  slideHolo.position.set(0, 0.72, 3.8);
+  const holoRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.42, 0.045, 8, 22),
+    new THREE.MeshBasicMaterial({ color: 0x00e5ff })
+  );
+  const hitPad = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.3, 1.2), MATS.invisibleHit);
+  slideHolo.add(holoRing, hitPad);
+  grp.add(slideHolo);
+  animatedProps.push({ type: "ring", mesh: holoRing });
+
+  scene.add(grp);
+
+  const gateObj = { x, w, z, y, drones, beams, resolved: false };
+  laserGates.push(gateObj);
+
+  vr.registerInteractive(slideHolo, {
+    label: "Slide Under Lasers",
+    radius: 1.5,
+    dwell: true,
+    dwellTime: 0.32,
+    onActivate: () => {
+      if (Math.abs(vr.rig.position.z - (z + 3.8)) < 12) {
+        triggerAutoSlide(1.35);
+      }
+    }
+  });
+}
+
+function addClimbTower({ x, w = 7.0, zFace, baseY, topY, numRungs = 6 }) {
+  const height = topY - baseY;
+  const depth = 3.2;
+  const grp = new THREE.Group();
+  scene.add(grp);
+
+  // Vertical Cyber-Climb Tower facade
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(w, height, depth), MATS.towerFace);
+  wall.position.set(x, baseY + height * 0.5, zFace - depth * 0.5);
+  grp.add(wall);
+
+  // Glowing Parkour-Orange & Cyan vertical climb guide pillars
+  for (const s of [-1, 1]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.24, height + 0.2, 0.24), MATS.parkourOrange);
+    rail.position.set(x + s * 1.45, baseY + height * 0.5, zFace + 0.06);
+    grp.add(rail);
+  }
+
+  // Top mantle lip highlight
+  const topLip = new THREE.Mesh(new THREE.BoxGeometry(w, 0.24, 0.36), MATS.neonCyan);
+  topLip.position.set(x, topY - 0.1, zFace + 0.06);
+  grp.add(topLip);
+
+  const towerObj = { x, w, zFace, baseY, topY, rungs: [] };
+
+  // Studded 3D Glowing Yellow & Cyan Rungs / Handholds (including top mantle bar)
+  const totalBars = numRungs + 1;
+  for (let i = 0; i < totalBars; i++) {
+    const isTopBar = i === totalBars - 1;
+    const frac = isTopBar ? 1.02 : (i + 0.85) / (numRungs + 0.25);
+    const ry = baseY + frac * height;
+    const rx = isTopBar ? x : x + (i % 2 === 0 ? -0.46 : 0.46);
+    const rz = zFace + 0.24;
+
+    const rungGrp = new THREE.Group();
+    rungGrp.position.set(rx, ry, rz);
+
+    const baseMat = isTopBar ? MATS.neonCyan : i % 2 === 0 ? MATS.neonYellow : MATS.neonCyan;
+    const rungMat = baseMat.clone();
+
+    // Heavy-duty cyber brackets + cylindrical grip bar
+    const barW = isTopBar ? 1.35 : 0.78;
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, barW, 14), rungMat);
+    bar.rotation.z = Math.PI * 0.5;
+    const brL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 0.26), MATS.darkMetal);
+    brL.position.set(-barW * 0.46, 0, -0.12);
+    const brR = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 0.26), MATS.darkMetal);
+    brR.position.set(barW * 0.46, 0, -0.12);
+
+    // Generous hit box for effortless Hand Raycast + Gaze-Dwell in VR headsets
+    const hitMesh = new THREE.Mesh(new THREE.BoxGeometry(barW + 0.45, 0.52, 0.58), MATS.invisibleHit);
+    rungGrp.add(bar, brL, brR, hitMesh);
+    scene.add(rungGrp);
+
+    const rungData = {
+      index: i,
+      isTopBar,
+      tower: towerObj,
+      group: rungGrp,
+      mat: rungMat,
+      defaultColor: isTopBar ? 0x00f0ff : i % 2 === 0 ? 0xffd600 : 0x00f0ff,
+      worldPos: new THREE.Vector3(rx, ry, rz),
+      climbY: Math.min(topY + 0.05, ry - 0.1)
+    };
+    towerObj.rungs.push(rungData);
+
+    vr.registerInteractive(rungGrp, {
+      label: isTopBar ? "Mantle Roof Ledge" : `Climb Rung ${i + 1}`,
+      radius: 1.05,
+      dwell: true,
+      dwellTime: 0.46,
+      onActivate: (hand) => onRungActivated(hand, rungData),
+      onHover: () => {
+        rungMat.emissiveIntensity = 1.45;
+      }
+    });
+  }
+
+  climbTowers.push(towerObj);
+}
+
+function addZipLine({ start, end }) {
+  const sVec = new THREE.Vector3(start.x, start.y, start.z);
+  const eVec = new THREE.Vector3(end.x, end.y, end.z);
+  const dir = new THREE.Vector3().subVectors(eVec, sVec);
+  const length = dir.length();
+  const mid = new THREE.Vector3().addVectors(sVec, eVec).multiplyScalar(0.5);
+
+  // Pylon arches at start and end
+  for (const pt of [
+    { p: sVec, deckY: start.deckY },
+    { p: eVec, deckY: end.deckY }
+  ]) {
+    const pylonH = pt.p.y - pt.deckY + 0.4;
+    for (const side of [-1.25, 1.25]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.28, pylonH, 0.28), MATS.darkMetal);
+      leg.position.set(pt.p.x + side, pt.deckY + pylonH * 0.5, pt.p.z);
+      scene.add(leg);
+    }
+    const cross = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.28, 0.34), MATS.parkourOrange);
+    cross.position.set(pt.p.x, pt.p.y + 0.15, pt.p.z);
+    scene.add(cross);
+  }
+
+  // Glowing Neon Zip-Cable spanning the chasm
+  const cableGeo = new THREE.CylinderGeometry(0.055, 0.055, length, 10);
+  const cable = new THREE.Mesh(cableGeo, MATS.neonCyan);
+  cable.position.copy(mid);
+  cable.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+  scene.add(cable);
+
+  // Motorized Trolley + Hanging Handlebar at start
+  const trolley = new THREE.Group();
+  trolley.position.copy(sVec);
+
+  const housing = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.28, 0.68), MATS.neonMagenta);
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.85, 8), MATS.darkMetal);
+  stem.position.y = -0.45;
+  const handleBar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.92, 12), MATS.neonYellow);
+  handleBar.rotation.z = Math.PI * 0.5;
+  handleBar.position.y = -0.88;
+  const holoRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.56, 0.05, 10, 24),
+    new THREE.MeshBasicMaterial({ color: 0x00f0ff })
+  );
+  holoRing.position.y = -0.88;
+
+  // Large invisible hitbox for easy hand-grab, click, or gaze-dwell
+  const hitBox = new THREE.Mesh(new THREE.BoxGeometry(2.8, 2.4, 2.4), MATS.invisibleHit);
+  hitBox.position.y = -0.85;
+
+  trolley.add(housing, stem, handleBar, holoRing, hitBox);
+  scene.add(trolley);
+  animatedProps.push({ type: "ring", mesh: holoRing });
+
+  const zipObj = { start: sVec, end: eVec, length, trolley, active: false, queued: false };
+  zipLines.push(zipObj);
+
+  vr.registerInteractive(trolley, {
+    label: "Grab Neon Zip-Line",
+    radius: 1.85,
+    dwell: true,
+    dwellTime: 0.35,
+    onActivate: () => tryLatchZipLine(zipObj, true)
+  });
+
+  return zipObj;
+}
+
+const shardGeo = new THREE.OctahedronGeometry(0.32, 0);
+function addShard(x, y, z, gold = false) {
+  const mat = gold ? MATS.neonYellow : MATS.neonCyan;
+  const mesh = new THREE.Mesh(shardGeo, mat);
+  mesh.position.set(x, y, z);
+
+  const glow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: vr.gfx.glowTexture(gold ? "#ffd600" : "#00f0ff"),
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false
+    })
+  );
+  glow.scale.set(1.25, 1.25, 1);
+  mesh.add(glow);
+
+  scene.add(mesh);
+  shards.push({ mesh, basePos: new THREE.Vector3(x, y, z), gold, collected: false });
+}
+
+function addShardLine(x1, y1, z1, x2, y2, z2, count, arcHeight = 0, gold = false) {
+  for (let i = 0; i < count; i++) {
+    const t = count === 1 ? 0.5 : i / (count - 1);
+    const x = THREE.MathUtils.lerp(x1, x2, t);
+    const y = THREE.MathUtils.lerp(y1, y2, t) + Math.sin(t * Math.PI) * arcHeight;
+    const z = THREE.MathUtils.lerp(z1, z2, t);
+    addShard(x, y, z, gold);
+  }
+}
+
+function addCheckpoint({ index, sectorName, x, y, z, w = 8.4 }) {
+  const grp = new THREE.Group();
+  grp.position.set(x, y, z);
+
+  const archMat = MATS.neonCyan.clone();
+  for (const s of [-1, 1]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.8, 0.32), archMat);
+    post.position.set(s * (w * 0.5), 1.9, 0);
+    grp.add(post);
+  }
+  const topBeam = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.34, 0.38), archMat);
+  topBeam.position.set(0, 3.85, 0);
+  grp.add(topBeam);
+
+  scene.add(grp);
+  checkpoints.push({
+    index,
+    sectorName,
+    x,
+    y,
+    z,
+    w,
+    mat: archMat,
+    reached: false
+  });
+}
+
+/* ----------------------------------------------------------------------------
+   ASSEMBLE THE 6-SECTOR MULTI-PATH SKYLINE COURSE (z = +4 -> z = -504)
+   ---------------------------------------------------------------------------- */
+
+const COURSE_START_Z = 0;
+const COURSE_FINISH_Z = -478;
+
+function buildCourse() {
+  // === SECTOR 1: LAUNCH HELIPAD & RUNNER CALIBRATION ===
+  addPlatform({ x: 0, w: 11.5, zStart: 4, zEnd: -28, y: 0, style: "white" });
+  addVaultBlock({ x: -2.0, w: 3.6, z: -15, y: 0 });
+  addShardLine(2.0, 1.35, -10, 2.0, 1.35, -21, 4, 0, false);
+  addShard(-2.0, 2.1, -15, true); // Gold vault bonus shard
+  addJumpRamp({ x: 0, w: 6.8, z: -26.4, y: 0, jumpVy: 11.3, minSpeed: 13.2 });
+  addShardLine(0, 1.9, -28.5, 0, 1.9, -36, 4, 1.9, false);
+
+  // Avenue Plaza
+  addPlatform({ x: 0, w: 12.0, zStart: -36.5, zEnd: -76, y: 0, style: "white" });
+  addLaserGate({ x: 0, w: 11.2, z: -53, y: 0 });
+  addShard(0, 0.72, -53, false); // Low slide shard right under the red laser!
+  addVaultBlock({ x: 2.2, w: 3.8, z: -65, y: 0 });
+  addShard(2.2, 2.1, -65, true);
+  addCheckpoint({ index: 1, sectorName: "SECTOR 2", x: 0, y: 0, z: -73, w: 9.2 });
+
+  // === SECTOR 2: SPLIT AVENUE (LEFT HIGH VAULT ROUTE vs RIGHT DRONE ALLEY) ===
+  // Left Jump Ramp up to Upper Tech Deck
+  addJumpRamp({ x: -3.2, w: 4.4, z: -74.6, y: 0, jumpVy: 11.9, minSpeed: 13.4 });
+  addPlatform({ x: -4.6, w: 6.4, zStart: -81, zEnd: -109, y: 2.4, style: "tech", rails: "left" });
+  addShardLine(-4.6, 3.8, -85, -4.6, 3.8, -103, 5, 0, true);
+  addJumpRamp({ x: -4.6, w: 5.2, z: -107.4, y: 2.4, jumpVy: 10.9, minSpeed: 13.2 });
+  addShardLine(-4.5, 4.1, -109.5, -4.3, 3.7, -115, 3, 1.4, true);
+  addPlatform({ x: -4.2, w: 6.4, zStart: -115.5, zEnd: -138, y: 2.0, style: "tech", rails: "left" });
+  addShardLine(-4.2, 3.4, -120, -4.2, 3.4, -134, 4, 0, false);
+
+  // Right Route: Fast Drone Security Alley
+  addPlatform({ x: 4.2, w: 6.8, zStart: -76, zEnd: -138, y: 0.2, style: "white", rails: "right" });
+  addBoostPad({ x: 4.2, w: 4.2, z: -85, y: 0.2, len: 5.5 });
+  addLaserGate({ x: 4.2, w: 6.4, z: -98, y: 0.2 });
+  addShard(4.2, 0.92, -98, false);
+  addShardLine(4.2, 1.55, -105, 4.2, 1.55, -115, 3, 0, false);
+  addLaserGate({ x: 4.2, w: 6.4, z: -124, y: 0.2 });
+  addShard(4.2, 0.92, -124, true);
+
+  // === SECTOR 3: CYBER-CLIMB TOWER ALPHA & PENTHOUSE SKY-DECK ===
+  addPlatform({ x: 0, w: 13.5, zStart: -138, zEnd: -158, y: 0.5, style: "white" });
+  addCheckpoint({ index: 2, sectorName: "SECTOR 3", x: 0, y: 0.5, z: -144, w: 9.6 });
+  addClimbTower({ x: 0, w: 7.4, zFace: -157.2, baseY: 0.5, topY: 8.0, numRungs: 6 });
+
+  // Penthouse Sky-Deck (y = 8.0)
+  addPlatform({ x: 0, w: 10.8, zStart: -157.2, zEnd: -194, y: 8.0, style: "white" });
+  addShardLine(0, 9.35, -162, 0, 9.35, -170, 3, 0, false);
+  addVaultBlock({ x: 0, w: 4.4, z: -176, y: 8.0 });
+  addShard(0, 10.2, -176, true);
+  addJumpRamp({ x: 0, w: 7.4, z: -192.4, y: 8.0, jumpVy: 11.4, minSpeed: 13.8 });
+  addShardLine(0, 9.8, -194.5, 0, 7.4, -203.5, 5, 2.2, true);
+
+  // === SECTOR 4: NEON ZIP-LINE ABYSS (ZIP-RAIL vs LEFT HOVER-BARGES) ===
+  addPlatform({ x: 0, w: 12.0, zStart: -204, zEnd: -236, y: 5.5, style: "white" });
+  addLaserGate({ x: 0, w: 11.0, z: -214, y: 5.5 });
+  addShard(0, 6.22, -214, false);
+  addCheckpoint({ index: 3, sectorName: "SECTOR 4", x: 0, y: 5.5, z: -227, w: 9.4 });
+
+  // Main Overhead Neon Zip-Line #1 across 42m chasm
+  addZipLine({
+    start: { x: 1.0, y: 8.45, z: -235.4, deckY: 5.5 },
+    end: { x: 0.6, y: 5.35, z: -280.0, deckY: 2.5 }
+  });
+  // Floating shards hung right along the zip-rider body trajectory!
+  addShardLine(1.0, 6.35, -240, 0.6, 3.35, -276, 8, 0, false);
+
+  // Alternative Left Daredevil Hover-Barge Chain across chasm
+  addJumpRamp({ x: -4.2, w: 3.6, z: -234.6, y: 5.5, jumpVy: 11.5, minSpeed: 13.6 });
+  addPlatform({ x: -4.8, w: 6.0, zStart: -245, zEnd: -256.5, y: 4.5, style: "glass" });
+  addShard(-4.8, 6.0, -250, true);
+  addJumpRamp({ x: -4.8, w: 4.6, z: -255.0, y: 4.5, jumpVy: 11.2, minSpeed: 13.5 });
+  addPlatform({ x: -4.2, w: 6.0, zStart: -265, zEnd: -275.5, y: 3.5, style: "glass" });
+  addShard(-4.2, 5.0, -269, true);
+  addJumpRamp({ x: -4.2, w: 4.6, z: -274.2, y: 3.5, jumpVy: 9.8, minSpeed: 13.0 });
+
+  // === SECTOR 5: OVERDRIVE CHICANE & OMEGA CITADEL CLIMB TOWER ===
+  addPlatform({ x: 0, w: 12.5, zStart: -278, zEnd: -314, y: 2.5, style: "white" });
+  addLaserGate({ x: 0, w: 11.4, z: -296, y: 2.5 });
+  addShard(0, 3.22, -296, false);
+  addCheckpoint({ index: 4, sectorName: "SECTOR 5", x: 0, y: 2.5, z: -309, w: 9.6 });
+
+  // Dual Chicane Lanes
+  addPlatform({ x: -4.2, w: 6.2, zStart: -314, zEnd: -348, y: 2.5, style: "tech", rails: "left" });
+  addBoostPad({ x: -4.2, w: 4.0, z: -322, y: 2.5, len: 5.5 });
+  addVaultBlock({ x: -4.2, w: 3.8, z: -334, y: 2.5 });
+  addShard(-4.2, 4.6, -334, true);
+  addJumpRamp({ x: -4.2, w: 5.2, z: -346.4, y: 2.5, jumpVy: 11.5, minSpeed: 13.6 });
+
+  addPlatform({ x: 4.2, w: 6.2, zStart: -314, zEnd: -348, y: 2.5, style: "white", rails: "right" });
+  addLaserGate({ x: 4.2, w: 5.8, z: -326, y: 2.5 });
+  addShard(4.2, 3.22, -326, true);
+  addShardLine(4.2, 3.9, -332, 4.2, 3.9, -341, 3, 0, true);
+  addJumpRamp({ x: 4.2, w: 5.2, z: -346.4, y: 2.5, jumpVy: 11.5, minSpeed: 13.6 });
+
+  addShardLine(0, 4.6, -349, 0, 4.6, -356, 3, 1.5, false);
+
+  // Citadel Base + Cyber-Climb Tower Omega (+9.0m climb!)
+  addPlatform({ x: 0, w: 12.8, zStart: -357.5, zEnd: -382, y: 2.5, style: "white" });
+  addClimbTower({ x: 0, w: 7.6, zFace: -381.2, baseY: 2.5, topY: 11.5, numRungs: 7 });
+
+  // === SECTOR 6: APEX CATWALK, FINAL SKY-ZIP & FINISH HELIPAD ===
+  addPlatform({ x: 0, w: 10.6, zStart: -381.2, zEnd: -426, y: 11.5, style: "tech" });
+  addCheckpoint({ index: 5, sectorName: "SECTOR 6", x: 0, y: 11.5, z: -389, w: 9.2 });
+  addLaserGate({ x: 0, w: 10.0, z: -405, y: 11.5 });
+  addShard(0, 12.22, -405, true);
+  addBoostPad({ x: 0, w: 4.8, z: -416, y: 11.5, len: 5.5 });
+
+  // Final Overhead Neon Zip-Rail #2 to Finish Helipad (plus backup Jump Ramp + Mid-Air Hover Pad!)
+  addZipLine({
+    start: { x: 0, y: 14.45, z: -425.4, deckY: 11.5 },
+    end: { x: 0, y: 11.85, z: -468.5, deckY: 9.0 }
+  });
+  addShardLine(0, 12.35, -430, 0, 9.85, -465, 8, 0, true);
+
+  // Backup kinetic leap island under Zip #2 in case player vaults below cable
+  addJumpRamp({ x: -3.6, w: 3.4, z: -424.6, y: 11.5, jumpVy: 11.6, minSpeed: 13.8 });
+  addPlatform({ x: -3.6, w: 5.8, zStart: -439, zEnd: -452, y: 10.2, style: "glass" });
+  addJumpRamp({ x: -3.6, w: 4.8, z: -450.5, y: 10.2, jumpVy: 11.6, minSpeed: 13.8 });
+
+  // Skyline Finish Helipad (P12)
+  addPlatform({ x: 0, w: 16.0, zStart: -466, zEnd: -506, y: 9.0, style: "white", rails: "both" });
+
+  // Grand Finish Archway at z = -478
+  const finArch = new THREE.Group();
+  finArch.position.set(0, 9.0, COURSE_FINISH_Z);
+  for (const s of [-1, 1]) {
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.55, 5.2, 0.55), MATS.parkourOrange);
+    pillar.position.set(s * 5.8, 2.6, 0);
+    finArch.add(pillar);
+  }
+  const banner = new THREE.Mesh(
+    new THREE.PlaneGeometry(11.4, 2.2),
+    new THREE.MeshBasicMaterial({
+      map: makeBillboardTexture("FINISH LINE", "SKYLINE COURSE COMPLETE ★", "#38ef7d"),
+      side: THREE.DoubleSide
+    })
+  );
+  banner.position.set(0, 4.6, 0);
+  finArch.add(banner);
+
+  // Glowing checkered finish strip on floor
+  const finStrip = new THREE.Mesh(new THREE.BoxGeometry(11.8, 0.06, 2.2), MATS.neonGreen);
+  finStrip.position.set(0, 0.04, 0);
+  finArch.add(finStrip);
+  scene.add(finArch);
+}
+
+buildCourse();
+
+/* ----------------------------------------------------------------------------
+   INTERACTIVE 3D START AUTO-RUN TOGGLE & 3D COURSE REPLAY BEACON
+   ---------------------------------------------------------------------------- */
+
+// 1. 3D Auto-Run / Sprint Mode Hologram Beacon on Start Helipad
+const autoRunBeacon = new THREE.Group();
+autoRunBeacon.position.set(0, 0, -4.4);
+{
+  const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.48, 0.24, 16), MATS.darkMetal);
+  ped.position.set(2.8, 0.12, 0);
+  const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 1), MATS.neonGreen.clone());
+  orb.position.set(2.8, 1.25, 0);
+  const sign = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.5, 1.15),
+    new THREE.MeshBasicMaterial({
+      map: makeBillboardTexture("AUTO-SPRINT", "GAZE / TAP TO TOGGLE", "#38ef7d"),
+      side: THREE.DoubleSide
+    })
+  );
+  sign.position.set(2.8, 2.15, 0);
+  sign.rotation.y = -0.35;
+  const hit = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.6, 1.2), MATS.invisibleHit);
+  hit.position.set(2.8, 1.35, 0);
+  autoRunBeacon.add(ped, orb, sign, hit);
+  autoRunBeacon.userData.orb = orb;
+  scene.add(autoRunBeacon);
+
+  vr.registerInteractive(autoRunBeacon, {
+    label: "Toggle Auto-Sprint",
+    radius: 1.7,
+    dwell: true,
+    dwellTime: 0.55,
+    onActivate: () => {
+      game.interactiveUsedFrame = true;
+      game.autoRun = !game.autoRun;
+      vr.sfx.powerup();
+      vr.toast(game.autoRun ? "AUTO-SPRINT: ON 🏃" : "AUTO-SPRINT: OFF (ARM-SWING / W)", "#38ef7d", 1.5);
+    }
+  });
+}
+
+// 2. 3D Course Replay Beacon (positioned at Finish Spire OR Rescue Hover-Pad on Game Over)
+const replayBeacon = new THREE.Group();
+replayBeacon.position.set(0, 9.0, -484.5);
+{
+  const hoverPad = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.1, 0.35, 24), MATS.techDeck);
+  hoverPad.position.y = -0.18;
+  hoverPad.visible = false; // Shown when deployed mid-air on Out-of-Energy Game Over
+  replayBeacon.userData.hoverPad = hoverPad;
+
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.72, 0.45, 18), MATS.darkMetal);
+  base.position.y = 0.22;
+
+  const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 0), MATS.parkourOrange);
+  core.position.y = 1.32;
+  replayBeacon.userData.core = core;
+
+  const haloRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.68, 0.05, 10, 28),
+    new THREE.MeshBasicMaterial({ color: 0x00f0ff })
+  );
+  haloRing.position.y = 1.32;
+  replayBeacon.userData.ring = haloRing;
+
+  const sign = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.2, 1.35),
+    new THREE.MeshBasicMaterial({
+      map: makeBillboardTexture("↻ REPLAY COURSE", "PINCH / CLICK / GAZE", "#00f0ff"),
+      side: THREE.DoubleSide
+    })
+  );
+  sign.position.y = 2.45;
+
+  const hit = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.0, 1.5), MATS.invisibleHit);
+  hit.position.y = 1.5;
+
+  replayBeacon.add(hoverPad, base, core, haloRing, sign, hit);
+  scene.add(replayBeacon);
+
+  vr.registerInteractive(replayBeacon, {
+    label: "Replay Course",
+    radius: 1.8,
+    dwell: true,
+    dwellTime: 0.8,
+    onActivate: () => {
+      game.interactiveUsedFrame = true;
+      resetCourse();
+    }
+  });
+}
+
+/* ----------------------------------------------------------------------------
+   PLAYER & GAMEPLAY STATE
+   ---------------------------------------------------------------------------- */
+
+const game = {
+  state: "RUNNING", // "RUNNING" | "CLIMBING" | "ZIPLINE" | "RESPAWNING" | "FINISHED" | "GAMEOVER"
+  autoRun: false,
+  autoRunStereoHintDone: false,
+  runStarted: false,
+  elapsed: 0,
+  score: 0,
+  shardsCollected: 0,
+  flow: 1.0,
+  energyCells: 3,
+  sectorName: "SECTOR 1",
+  maxDist: 0,
+
+  // Kinematics
+  vx: 0,
+  vy: 0,
+  runSpeed: 0,
+  grounded: true,
+  coyoteTimer: 0,
+  jumpBuffer: 0,
+  lastJumpAt: -10,
+  stepAccum: 0,
+
+  // Slide / Duck
+  isSliding: false,
+  autoSlideTimer: 0,
+  wasSliding: false,
+  eyeY: 1.6,
+
+  // Climbing
+  activeTower: null,
+  climbGrip: null, // { handIndex, rung }
+  climbAutoTargetY: null,
+  climbVelY: 0,
+
+  // Zip-Line
+  activeZip: null,
+  zipT: 0,
+  zipSparkTimer: 0,
+
+  // Respawn Drone
+  checkpoint: { x: 0, y: 0, z: 0 },
+  respawnTimer: 0,
+  respawnFrom: new THREE.Vector3(),
+  alertTimer: 0,
+
+  interactiveUsedFrame: false,
+  prevKeyT: false,
+  mouseMoved: false,
+  initMouseX: null,
+  initMouseY: null
+};
+
+// Reusable scratch objects (zero per-frame GC!)
+const _tmpVec = new THREE.Vector3();
+const _tmpVec2 = new THREE.Vector3();
+const _camFwd = new THREE.Vector3();
+const _dummyObj = new THREE.Object3D();
+
+function addScore(pts, label = "", color = "#38ef7d") {
+  const gained = Math.round(pts * game.flow);
+  game.score += gained;
+  if (label) {
+    vr.toast(`${label} +${gained}`, color, 1.25);
+  }
+}
+
+function boostFlow(amount) {
+  game.flow = Math.min(4.0, +(game.flow + amount).toFixed(2));
+}
+
+function triggerAutoSlide(dur = 1.2) {
+  game.autoSlideTimer = Math.max(game.autoSlideTimer, dur);
+}
+
+function triggerRampLeap(ramp, fromInteractive = false) {
+  const now = vr.time;
+  if (now - ramp.lastTriggered < 0.45) return;
+  ramp.lastTriggered = now;
+  game.lastJumpAt = now;
+  game.grounded = false;
+  game.coyoteTimer = 0;
+  game.jumpBuffer = 0;
+  game.vy = ramp.jumpVy;
+  game.runSpeed = Math.max(game.runSpeed, ramp.minSpeed);
+  game.runStarted = true;
+
+  vr.sfx.jump();
+  vr.sfx.noise(0.26, 950, 1.3, 0.11, "bandpass");
+  vr.vibrate(30);
+  vr.particles.emit({
+    pos: _tmpVec.set(vr.rig.position.x, vr.rig.position.y + 0.25, vr.rig.position.z),
+    count: 22,
+    color: 0x38ef7d,
+    speed: 4.5,
+    spread: 1.2,
+    life: 0.6,
+    gravity: 2.0
+  });
+  boostFlow(0.2);
+  addScore(50, fromInteractive ? "KINETIC VAULT!" : "SUPER LEAP!", "#38ef7d");
+}
+
+function onRungActivated(hand, rungData) {
+  game.interactiveUsedFrame = true;
+  if (game.state === "FINISHED" || game.state === "GAMEOVER" || game.state === "RESPAWNING") return;
+
+  const ct = rungData.tower;
+  if (Math.abs(vr.rig.position.z - ct.zFace) > 5.5) return;
+
+  if (game.state !== "CLIMBING") {
+    enterClimbing(ct);
+  }
+
+  const hIdx = hand ? hand.index : 0;
+  game.climbGrip = { handIndex: hIdx, rung: rungData };
+
+  // If real tracked hand grabbed rung, give tactile grab cinch & let downward pull do the main haul;
+  // for Gaze-Dwell or mouse/touch click, smoothly step-haul up to the rung!
+  const isTrackedGrab = hand && hand.tracked && hand.action;
+  const stepGain = isTrackedGrab ? 0.35 : 1.38;
+  const targetStep = rungData.isTopBar && !isTrackedGrab
+    ? ct.topY
+    : Math.min(ct.topY, Math.max(vr.rig.position.y + stepGain, isTrackedGrab ? vr.rig.position.y + 0.35 : rungData.climbY + 0.25));
+  game.climbAutoTargetY = game.climbAutoTargetY !== null ? Math.max(game.climbAutoTargetY, targetStep) : targetStep;
+
+  rungData.mat.color.setHex(0x38ef7d);
+  rungData.mat.emissive.setHex(0x38ef7d);
+  vr.sfx.grab();
+  vr.vibrate(25);
+  vr.particles.emit({
+    pos: rungData.worldPos,
+    count: 14,
+    color: 0x38ef7d,
+    speed: 2.8,
+    spread: 0.8,
+    life: 0.45,
+    gravity: 2.5
+  });
+}
+
+function enterClimbing(tower) {
+  game.state = "CLIMBING";
+  game.activeTower = tower;
+  game.runSpeed = 0;
+  game.vx = 0;
+  game.vy = 0;
+  game.climbVelY = 0;
+  game.climbAutoTargetY = null;
+  game.climbGrip = null;
+  vr.rig.position.z = tower.zFace + 0.86;
+  vr.rig.position.y = Math.max(vr.rig.position.y, tower.baseY);
+  vr.toast("CLIMB TOWER: GRAB RUNGS & PULL DOWN!", "#ffd600", 1.5);
+}
+
+function completeTowerMantle(ct) {
+  // Reset rung colors
+  for (const r of ct.rungs) {
+    r.mat.color.setHex(r.defaultColor);
+    r.mat.emissive.setHex(r.defaultColor);
+    r.mat.emissiveIntensity = 0.88;
+  }
+  // Preserve continuous world eye height during mantle so VR camera never snaps!
+  const prevWorldCamY = vr.rig.position.y + vr.camera.position.y;
+  vr.rig.position.y = ct.topY;
+  vr.rig.position.z = ct.zFace - 0.85;
+  game.eyeY = THREE.MathUtils.clamp(prevWorldCamY - ct.topY, 0.78, 1.6);
+  vr.camera.position.y = game.eyeY;
+
+  game.vy = 1.6;
+  game.runSpeed = 10.8;
+  game.grounded = false;
+  game.state = "RUNNING";
+  game.activeTower = null;
+  game.climbGrip = null;
+  game.climbAutoTargetY = null;
+
+  vr.sfx.jump();
+  vr.sfx.powerup();
+  vr.vibrate(35);
+  vr.particles.emit({
+    pos: _tmpVec.set(vr.rig.position.x, ct.topY + 0.4, ct.zFace - 0.5),
+    count: 26,
+    color: 0xffd600,
+    speed: 4.2,
+    spread: 1.3,
+    life: 0.65,
+    gravity: 3.0
+  });
+  boostFlow(0.35);
+  addScore(150, "TOWER SCALED!", "#ffd600");
+}
+
+function tryLatchZipLine(zip, fromInteractive = false) {
+  game.interactiveUsedFrame = true;
+  if (game.state === "ZIPLINE" || game.state === "FINISHED" || game.state === "GAMEOVER") return;
+  const dz = vr.rig.position.z - zip.start.z;
+  const distZ = Math.abs(dz);
+  const distX = Math.abs(vr.rig.position.x - zip.start.x);
+
+  // If gaze-dwelled from 7-18m ahead while sprinting toward the pylon, queue magnetic grapple!
+  if (fromInteractive && dz > 6.5 && dz < 18.5 && distX < 5.2) {
+    zip.queued = true;
+    vr.sfx.click();
+    vr.toast("ZIP-GRAPPLE LOCKED! ⚡", "#00f0ff", 1.0);
+    return;
+  }
+  if (distZ > 7.0 || distX > 4.6) return;
+
+  zip.queued = false;
+  game.state = "ZIPLINE";
+  game.activeZip = zip;
+  game.zipT = 0;
+  game.vy = 0;
+  game.vx = 0;
+  game.runStarted = true;
+  zip.active = true;
+
+  vr.sfx.grab();
+  vr.sfx.lightning();
+  vr.vibrate(35);
+  boostFlow(0.25);
+  addScore(80, "NEON ZIP-LINE!", "#00f0ff");
+}
+
+function resetCourse() {
+  game.state = "RUNNING";
+  game.runStarted = false;
+  game.elapsed = 0;
+  game.score = 0;
+  game.shardsCollected = 0;
+  game.flow = 1.0;
+  game.energyCells = 3;
+  game.sectorName = "SECTOR 1";
+  game.maxDist = 0;
+
+  game.vx = 0;
+  game.vy = 0;
+  game.runSpeed = 0;
+  game.grounded = true;
+  game.coyoteTimer = 0;
+  game.jumpBuffer = 0;
+  game.isSliding = false;
+  game.autoSlideTimer = 0;
+  game.eyeY = 1.6;
+  vr.camera.position.y = 1.6;
+
+  game.activeTower = null;
+  game.climbGrip = null;
+  game.climbAutoTargetY = null;
+  game.activeZip = null;
+  game.checkpoint = { x: 0, y: 0, z: 0 };
+  game.alertTimer = 0;
+
+  vr.rig.position.set(0, 0, 0);
+  vr.rig.rotation.set(0, 0, 0);
+
+  // Restore shards, checkpoints, gates, vaults, zip trolleys & replay beacon
+  for (const s of shards) {
+    s.collected = false;
+    s.mesh.visible = true;
+    s.mesh.position.copy(s.basePos);
+  }
+  for (const cp of checkpoints) {
+    cp.reached = false;
+    cp.mat.color.setHex(0x00f0ff);
+    cp.mat.emissive.setHex(0x00d0ff);
+  }
+  for (const lg of laserGates) lg.resolved = false;
+  for (const vb of vaultBlocks) vb.cleared = false;
+  for (const jr of jumpRamps) jr.queuedLeap = false;
+  for (const zl of zipLines) {
+    zl.active = false;
+    zl.queued = false;
+    zl.trolley.position.copy(zl.start);
+  }
+  for (const ct of climbTowers) {
+    for (const r of ct.rungs) {
+      r.mat.color.setHex(r.defaultColor);
+      r.mat.emissive.setHex(r.defaultColor);
+    }
+  }
+
+  replayBeacon.position.set(0, 9.0, -484.5);
+  replayBeacon.userData.hoverPad.visible = false;
+
+  vr.sfx.powerup();
+  vr.toast("SKYLINE COURSE READY! PUMP HANDS OR PRESS W", "#ff6a00", 1.8);
+}
+
+/* ----------------------------------------------------------------------------
+   COLLISION & ENVIRONMENT HELPERS
+   ---------------------------------------------------------------------------- */
+
+function getSupportGround(px, py, pz) {
+  let bestY = -9999;
+  let bestPlat = null;
+  for (const p of platforms) {
+    if (
+      px >= p.x - p.w * 0.5 - 0.24 &&
+      px <= p.x + p.w * 0.5 + 0.24 &&
+      pz <= p.zStart + 0.28 &&
+      pz >= p.zEnd - 0.28
+    ) {
+      // Allow stepping up small ledges (<= 0.58m), never teleporting atop tall climb walls
+      if (p.y <= py + 0.58 && p.y > bestY) {
+        bestY = p.y;
+        bestPlat = p;
+      }
+    }
+  }
+  return { groundY: bestY, plat: bestPlat };
+}
+
+function formatTime(sec) {
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+/* ----------------------------------------------------------------------------
+   MAIN VR UPDATE LOOP
+   ---------------------------------------------------------------------------- */
+
+vr.start((dt, time) => {
+  // Keep horizon sun & player accent light tracking smoothly
+  if (scene.userData.horizonGroup) {
+    scene.userData.horizonGroup.position.z = vr.rig.position.z - 235;
+  }
+  runnerLight.position.set(vr.rig.position.x, vr.rig.position.y + 2.4, vr.rig.position.z - 1.5);
+
+  // Update flying hover-traffic streaks below
+  const carMesh = scene.userData.carMesh;
+  if (carMesh) {
+    for (let i = 0; i < trafficCars.length; i++) {
+      const car = trafficCars[i];
+      car.z += car.speed * dt;
+      if (car.z < -560) car.z = 50;
+      else if (car.z > 50) car.z = -560;
+      _dummyObj.position.set(car.x, car.y, car.z);
+      _dummyObj.updateMatrix();
+      carMesh.setMatrixAt(i, _dummyObj.matrix);
+    }
+    carMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  // Animate hologram rings, data-shards, security drones & beacons
+  for (const ap of animatedProps) {
+    ap.mesh.rotation.z = time * 1.8;
+    const s = 1 + Math.sin(time * 4.2) * 0.07;
+    ap.mesh.scale.setScalar(s);
+  }
+  for (const s of shards) {
+    if (!s.collected) {
+      s.mesh.rotation.y = time * 2.4;
+      s.mesh.position.y = s.basePos.y + Math.sin(time * 3.2 + s.basePos.z) * 0.14;
+    }
+  }
+  for (const ct of climbTowers) {
+    for (const r of ct.rungs) {
+      r.mat.emissiveIntensity = THREE.MathUtils.lerp(r.mat.emissiveIntensity, 0.88, Math.min(1, dt * 8));
+    }
+  }
+  for (const lg of laserGates) {
+    const bob = Math.sin(time * 3.5 + lg.z) * 0.12;
+    lg.drones[0].position.y = 1.65 + bob;
+    lg.drones[1].position.y = 1.65 - bob;
+    const pulse = 0.72 + Math.sin(time * 14 + lg.z) * 0.22;
+    for (const b of lg.beams) b.material.opacity = pulse;
+  }
+  if (autoRunBeacon.userData.orb) {
+    autoRunBeacon.userData.orb.rotation.y = time * 2.0;
+    autoRunBeacon.userData.orb.scale.setScalar(game.autoRun ? 1.18 : 0.92);
+  }
+  replayBeacon.userData.core.rotation.y = time * 1.9;
+  replayBeacon.userData.core.rotation.x = Math.sin(time * 1.5) * 0.35;
+  replayBeacon.userData.ring.rotation.z = -time * 2.2;
+
+  // Toggle Auto-Run via Keyboard T
+  const keyT = !!vr.keys.KeyT;
+  if (keyT && !game.prevKeyT) {
+    game.autoRun = !game.autoRun;
+    vr.sfx.click();
+    vr.toast(game.autoRun ? "AUTO-SPRINT: ON 🏃" : "AUTO-SPRINT: OFF", "#38ef7d", 1.2);
+  }
+  game.prevKeyT = keyT;
+
+  // Seamless Closed-Front VR Headset Comfort Assist:
+  // If wearing a closed-front stereo gyro headset with no tracked camera hands, auto-engage Auto-Sprint!
+  if (vr.stereo && vr.gyroEnabled && !vr.hands[0].tracked && !vr.hands[1].tracked && !game.autoRunStereoHintDone) {
+    game.autoRun = true;
+    game.autoRunStereoHintDone = true;
+    vr.toast("HEADSET AUTO-SPRINT ON • LOOK L/R TO STEER", "#38ef7d", 2.2);
+  }
+
+  if (game.alertTimer > 0) game.alertTimer = Math.max(0, game.alertTimer - dt);
+
+  // Camera forward vector for comfortable gaze steering & head-nod ducking
+  _camFwd.set(0, 0, -1).transformDirection(vr.camera.matrixWorld);
+
+  const h0 = vr.hands[0];
+  const h1 = vr.hands[1];
+
+  // Track course timer once player starts moving
+  if (game.runStarted && game.state !== "FINISHED" && game.state !== "GAMEOVER") {
+    game.elapsed += dt;
+  }
+
+  /* --------------------------------------------------------------------------
+     STATE 1: RESPAWNING (SAFE AUTO-RESPAWN HOLO-DRONE LIFT)
+     -------------------------------------------------------------------------- */
+  if (game.state === "RESPAWNING") {
+    game.respawnTimer -= dt;
+    const t = 1 - Math.max(0, game.respawnTimer / 1.15);
+    const ease = 1 - Math.pow(1 - t, 3);
+    vr.rig.position.x = THREE.MathUtils.lerp(game.respawnFrom.x, game.checkpoint.x, ease);
+    vr.rig.position.y = THREE.MathUtils.lerp(game.respawnFrom.y, game.checkpoint.y + 0.1, ease);
+    vr.rig.position.z = THREE.MathUtils.lerp(game.respawnFrom.z, game.checkpoint.z, ease);
+
+    vr.particles.emit({
+      pos: _tmpVec.set(vr.rig.position.x, vr.rig.position.y + 0.5, vr.rig.position.z),
+      count: 4,
+      color: 0x00f0ff,
+      speed: 2.0,
+      spread: 0.9,
+      life: 0.35,
+      gravity: -2.0
+    });
+
+    if (game.respawnTimer <= 0) {
+      vr.rig.position.set(game.checkpoint.x, game.checkpoint.y, game.checkpoint.z);
+      game.vx = 0;
+      game.vy = 0;
+      game.runSpeed = game.autoRun ? 7.5 : 0;
+      game.grounded = true;
+      game.state = "RUNNING";
+      vr.sfx.shield();
+    }
+  }
+
+  /* --------------------------------------------------------------------------
+     STATE 2: CLIMBING (TACTILE HAND-OVER-HAND CYBER-CLIMB TOWER)
+     -------------------------------------------------------------------------- */
+  else if (game.state === "CLIMBING" && game.activeTower) {
+    const ct = game.activeTower;
+    vr.camera.position.y = THREE.MathUtils.lerp(vr.camera.position.y, 1.6, Math.min(1, dt * 12));
+
+    // Direct hand grab detection near rungs (in addition to registerInteractive!)
+    for (const h of vr.hands) {
+      if (!h.active) continue;
+      if (h.justAction) {
+        let bestRung = null;
+        let bestDist = 1.35;
+        for (const r of ct.rungs) {
+          const d = r.worldPos.distanceTo(h.worldPos);
+          if (d < bestDist) {
+            bestDist = d;
+            bestRung = r;
+          }
+        }
+        if (bestRung) {
+          game.climbGrip = { handIndex: h.index, rung: bestRung };
+          bestRung.mat.color.setHex(0x38ef7d);
+          bestRung.mat.emissive.setHex(0x38ef7d);
+          vr.sfx.grab();
+          vr.vibrate(22);
+        }
+      }
+    }
+
+    // Hand-Over-Hand Pull-Down Physics: pulling active grabbed hand downward hauls body UP!
+    if (game.climbGrip) {
+      const gh = vr.hands[game.climbGrip.handIndex];
+      if (!gh.active || !gh.action) {
+        game.climbGrip.rung.mat.color.setHex(game.climbGrip.rung.defaultColor);
+        game.climbGrip.rung.mat.emissive.setHex(game.climbGrip.rung.defaultColor);
+        game.climbGrip = null;
+      } else {
+        const pullDownDelta = gh.prevLocalPos.y - gh.localPos.y;
+        if (pullDownDelta > 0.0005) {
+          vr.rig.position.y += pullDownDelta * 4.5;
+        }
+        if (gh.localVel.y < -0.22) {
+          game.climbVelY = Math.max(game.climbVelY, -gh.localVel.y * 3.4);
+        }
+        // Gently center toward grabbed rung X
+        vr.rig.position.x = THREE.MathUtils.lerp(vr.rig.position.x, game.climbGrip.rung.worldPos.x, Math.min(1, dt * 5));
+      }
+    }
+
+    // Apply climb momentum & click/gaze-dwell step-haul
+    if (game.climbVelY > 0.01) {
+      vr.rig.position.y += game.climbVelY * dt;
+      game.climbVelY = Math.max(0, game.climbVelY - 9.5 * dt);
+    }
+    if (game.climbAutoTargetY !== null) {
+      const diff = game.climbAutoTargetY - vr.rig.position.y;
+      if (diff > 0.03) {
+        vr.rig.position.y += Math.min(diff, 6.2 * dt);
+      } else {
+        game.climbAutoTargetY = null;
+      }
+    }
+
+    // Keyboard dyno-climb assist (Space / Open-Palm jump up between rungs)
+    if (h0.justOpenPalm || h1.justOpenPalm) {
+      game.climbVelY = Math.max(game.climbVelY, 5.2);
+      vr.sfx.jump();
+      vr.vibrate(18);
+    }
+
+    vr.rig.position.y = Math.max(ct.baseY, vr.rig.position.y);
+    vr.rig.position.z = THREE.MathUtils.lerp(vr.rig.position.z, ct.zFace + 0.85, Math.min(1, dt * 10));
+
+    // Reached chest/eye mantle height of Cyber-Climb Tower -> Smooth Mantle onto upper rooftop!
+    if (vr.rig.position.y >= ct.topY - 0.85) {
+      completeTowerMantle(ct);
+    }
+  }
+
+  /* --------------------------------------------------------------------------
+     STATE 3: ZIPLINE (OVERHEAD NEON ZIP-RAIL ROCKET RIDE)
+     -------------------------------------------------------------------------- */
+  else if (game.state === "ZIPLINE" && game.activeZip) {
+    const zip = game.activeZip;
+    const zipSpeed = 20.5;
+    game.zipT += (zipSpeed / zip.length) * dt;
+    const clampedT = Math.min(1, game.zipT);
+
+    _tmpVec.lerpVectors(zip.start, zip.end, clampedT);
+    zip.trolley.position.copy(_tmpVec);
+
+    // Suspend player smoothly beneath the overhead trolley
+    vr.rig.position.set(_tmpVec.x, _tmpVec.y - 2.15, _tmpVec.z);
+    vr.camera.position.y = THREE.MathUtils.lerp(vr.camera.position.y, 1.6, Math.min(1, dt * 10));
+
+    // Overhead plasma trolley sparks & subtle rail hum
+    game.zipSparkTimer -= dt;
+    if (game.zipSparkTimer <= 0) {
+      game.zipSparkTimer = 0.08;
+      vr.particles.emit({
+        pos: _tmpVec,
+        count: 5,
+        color: 0x00f0ff,
+        speed: 3.2,
+        spread: 0.7,
+        life: 0.35,
+        gravity: 4.0
+      });
+      vr.sfx.tone(540 + clampedT * 380, 0.05, "sawtooth", 0.025, 1.05);
+    }
+
+    // Collect shards along the zip trajectory
+    collectNearbyShards();
+
+    // Optional stylish early jump-dismount near landing roof OR auto-dismount at end
+    const wantsJumpOff =
+      clampedT > 0.84 &&
+      (h0.justOpenPalm || h1.justOpenPalm || h0.localVel.y > 0.75 || h1.localVel.y > 0.75);
+
+    if (game.zipT >= 1.0 || wantsJumpOff) {
+      zip.active = false;
+      game.activeZip = null;
+      game.state = "RUNNING";
+      game.runSpeed = 13.0;
+      game.vy = wantsJumpOff ? 5.2 : 2.2;
+      game.grounded = false;
+      vr.sfx.release();
+      vr.vibrate(25);
+      addScore(100, "ZIP DISMOUNT!", "#00f0ff");
+    }
+  }
+
+  /* --------------------------------------------------------------------------
+     STATE 4: RUNNING (ARM-SWING SPRINT, STEERING, VAULTING, JUMPING & SLIDING)
+     -------------------------------------------------------------------------- */
+  else if (game.state === "RUNNING") {
+    let px = vr.rig.position.x;
+    let py = vr.rig.position.y;
+    let pz = vr.rig.position.z;
+
+    // 1. Arm-Swing Sprint & Forward Locomotion
+    let handPumpSpeed = 0;
+    if (h0.active && h0.tracked) handPumpSpeed = Math.max(handPumpSpeed, h0.speed);
+    if (h1.active && h1.tracked) handPumpSpeed = Math.max(handPumpSpeed, h1.speed);
+    // Also let rapid vertical mouse/fallback hand pumping contribute smoothly
+    if (!h0.tracked && Math.abs(h0.localVel.y) > 0.55) {
+      handPumpSpeed = Math.max(handPumpSpeed, Math.abs(h0.localVel.y) * 0.85);
+    }
+
+    const keyForward = !!(vr.keys.KeyW || vr.keys.ArrowUp);
+    const armSwinging = handPumpSpeed > 0.35;
+
+    let targetSpeed = 0;
+    if (keyForward) {
+      targetSpeed = vr.keys.ShiftLeft ? 15.2 : 13.4;
+    } else if (armSwinging) {
+      const pumpFactor = THREE.MathUtils.clamp((handPumpSpeed - 0.35) / 1.4, 0, 1);
+      targetSpeed = THREE.MathUtils.lerp(10.0, 15.4, pumpFactor);
+    } else if (game.autoRun) {
+      targetSpeed = 11.4;
+    }
+
+    if (targetSpeed > 0.5) {
+      game.runStarted = true;
+      // Subtle speed scaling with Flow multiplier
+      targetSpeed += (game.flow - 1.0) * 0.65;
+    }
+
+    const accelRate = targetSpeed > game.runSpeed ? 4.6 : 3.2;
+    game.runSpeed = THREE.MathUtils.lerp(game.runSpeed, targetSpeed, Math.min(1, dt * accelRate));
+    if (game.runSpeed < 0.08 && targetSpeed === 0) game.runSpeed = 0;
+
+    // Track whether desktop fallback mouse cursor actually moved since launch
+    if (!h0.tracked && !vr.stereo) {
+      if (game.initMouseX === null) {
+        game.initMouseX = vr.mouse.nx;
+        game.initMouseY = vr.mouse.ny;
+      } else if (
+        Math.abs(vr.mouse.nx - game.initMouseX) > 0.04 ||
+        Math.abs(vr.mouse.ny - game.initMouseY) > 0.04
+      ) {
+        game.mouseMoved = true;
+      }
+    }
+
+    // 2. Lateral Steering across wide rooftops (Hands localPos.x + Gaze + A/D)
+    let steerInput = 0;
+    const usingKeySteer = !!(vr.keys.KeyA || vr.keys.KeyD);
+    if (vr.keys.KeyA) steerInput -= 1.0;
+    if (vr.keys.KeyD) steerInput += 1.0;
+
+    // Tracked camera hands lateral lean (or gentle intentional desktop mouse guide)
+    let handSteer = 0;
+    if (h0.tracked && h1.tracked) {
+      handSteer = (h0.localPos.x + h1.localPos.x) * 0.5;
+    } else if (h0.tracked) {
+      handSteer = h0.localPos.x;
+    } else if (!vr.stereo && game.mouseMoved && !usingKeySteer && Math.abs(h0.localPos.x) > 0.18) {
+      handSteer = (h0.localPos.x - Math.sign(h0.localPos.x) * 0.14) * 0.65;
+    }
+    if (Math.abs(handSteer) > 0.05) {
+      steerInput += THREE.MathUtils.clamp(handSteer * 2.35, -1.1, 1.1);
+    }
+
+    // Head-look / Gyro gaze steering
+    if (Math.abs(_camFwd.x) > 0.08) {
+      steerInput += THREE.MathUtils.clamp(_camFwd.x * 1.75, -1.0, 1.0);
+    }
+
+    steerInput = THREE.MathUtils.clamp(steerInput, -1.25, 1.25);
+    const steerScale = game.runSpeed > 1.0 ? THREE.MathUtils.clamp(game.runSpeed / 9.5, 0.45, 1.15) : 0.45;
+    const targetVx = steerInput * 7.6 * steerScale;
+    game.vx = THREE.MathUtils.lerp(game.vx, targetVx, Math.min(1, dt * 9.0));
+
+    // 3. Duck / Slide Detection (Lower hand < -0.2, Key S / Ctrl, or VR head pitch down)
+    if (game.autoSlideTimer > 0) game.autoSlideTimer -= dt;
+    const handLow =
+      (h0.tracked && h0.localPos.y < -0.20) ||
+      (h1.tracked && h1.localPos.y < -0.20) ||
+      (!h0.tracked && !vr.stereo && game.mouseMoved && h0.localPos.y < -0.25);
+    const keySlide = !!(vr.keys.KeyS || vr.keys.ControlLeft || vr.keys.KeyC);
+    const headDuck = vr.gyroEnabled && _camFwd.y < -0.28;
+
+    game.isSliding = (handLow || keySlide || headDuck || game.autoSlideTimer > 0) && game.grounded;
+
+    if (game.isSliding && !game.wasSliding && game.runSpeed > 3.0) {
+      vr.sfx.swim();
+      vr.vibrate(18);
+      game.runSpeed = Math.max(game.runSpeed, 12.6);
+    }
+    game.wasSliding = game.isSliding;
+
+    const targetEyeY = game.isSliding ? 0.76 : 1.6;
+    game.eyeY = THREE.MathUtils.lerp(game.eyeY, targetEyeY, Math.min(1, dt * 14));
+    vr.camera.position.y = game.eyeY;
+
+    if (game.isSliding && game.runSpeed > 4.0 && Math.random() < 0.45) {
+      vr.particles.emit({
+        pos: _tmpVec.set(px, py + 0.08, pz - 0.6),
+        count: 2,
+        color: 0x00e5ff,
+        speed: 1.8,
+        spread: 0.7,
+        life: 0.25,
+        gravity: 1.5
+      });
+    }
+
+    // 4. Overhead Zip-Line Reach-Up / Queued Grapple Auto-Grab Check
+    for (const zip of zipLines) {
+      const dz = Math.abs(pz - zip.start.z);
+      const dx = Math.abs(px - zip.start.x);
+      if (dz < 3.8 && dx < 3.2) {
+        const handHigh =
+          (h0.active && h0.localPos.y > 0.08 && (h0.action || h0.openPalm || h0.tracked)) ||
+          (h1.active && h1.localPos.y > 0.08 && (h1.action || h1.openPalm || h1.tracked));
+        const jumpedIntoHandle = !game.grounded && py + 2.0 >= zip.start.y - 0.85;
+        if (zip.queued || handHigh || jumpedIntoHandle) {
+          tryLatchZipLine(zip, false);
+          break;
+        }
+      }
+    }
+
+    // 5. Vault & Rooftop Jump Detection
+    if (game.state === "RUNNING") {
+      const upwardFlick =
+        (h0.active && h0.localVel.y > 0.70) ||
+        (h1.active && h1.localVel.y > 0.70);
+      const palmOrClickJump =
+        h0.justOpenPalm ||
+        h1.justOpenPalm ||
+        (!game.interactiveUsedFrame && (h0.justAction || h1.justAction));
+
+      if ((upwardFlick || palmOrClickJump) && time - game.lastJumpAt > 0.30) {
+        game.jumpBuffer = 0.22;
+      }
+      if (game.jumpBuffer > 0) game.jumpBuffer = Math.max(0, game.jumpBuffer - dt);
+
+      // Check Neon-Green Kinetic Jump Ramps
+      let launchedOffRamp = false;
+      for (const ramp of jumpRamps) {
+        const onRamp =
+          Math.abs(px - ramp.x) <= ramp.w * 0.5 + 0.55 &&
+          pz <= ramp.z + 2.2 &&
+          pz >= ramp.z - 2.0 &&
+          Math.abs(py - ramp.y) < 1.35;
+
+        if (onRamp) {
+          // Super Leap if player buffered a flick/jump/gaze-queue, OR reliable kinetic spring at ramp lip!
+          const atLip = pz <= ramp.z - 0.55 && game.runSpeed > 4.5;
+          if (game.jumpBuffer > 0 || ramp.queuedLeap || atLip) {
+            const wasQueuedOrManual = game.jumpBuffer > 0 || ramp.queuedLeap;
+            ramp.queuedLeap = false;
+            triggerRampLeap(ramp, !wasQueuedOrManual);
+            launchedOffRamp = true;
+            break;
+          }
+        }
+      }
+
+      // Standard Rooftop Jump / Hurdle Vault
+      if (!launchedOffRamp && game.jumpBuffer > 0 && (game.grounded || game.coyoteTimer > 0)) {
+        game.lastJumpAt = time;
+        game.jumpBuffer = 0;
+        game.grounded = false;
+        game.coyoteTimer = 0;
+        game.vy = 8.4;
+        game.runSpeed = Math.max(game.runSpeed, 10.5);
+        game.runStarted = true;
+        vr.sfx.jump();
+        vr.vibrate(20);
+      }
+
+      // Integrate horizontal motion
+      px += game.vx * dt;
+      pz -= game.runSpeed * dt;
+
+      // Check Cyber-Climb Tower arrival before vertical drop
+      let hitClimbTower = false;
+      for (const ct of climbTowers) {
+        if (
+          pz <= ct.zFace + 1.15 &&
+          pz >= ct.zFace - 1.2 &&
+          Math.abs(px - ct.x) <= ct.w * 0.5 + 0.45 &&
+          py < ct.topY - 0.45
+        ) {
+          vr.rig.position.set(px, Math.max(py, ct.baseY), ct.zFace + 0.86);
+          enterClimbing(ct);
+          hitClimbTower = true;
+          break;
+        }
+      }
+
+      if (!hitClimbTower) {
+        // Ground collision & gravity
+        const prevPy = py;
+        const support = getSupportGround(px, py, pz);
+        const groundY = support.groundY;
+
+        // Gentle cyan safety-rail guard on outer edges of railed decks
+        if (support.plat && game.grounded && Math.abs(py - groundY) <= 0.45) {
+          const sp = support.plat;
+          const minX = sp.x - sp.w * 0.5 + 0.38;
+          const maxX = sp.x + sp.w * 0.5 - 0.38;
+          if ((sp.rails === "left" || sp.rails === "both") && px < minX) {
+            px = minX;
+            game.vx = Math.max(0, game.vx);
+          }
+          if ((sp.rails === "right" || sp.rails === "both") && px > maxX) {
+            px = maxX;
+            game.vx = Math.min(0, game.vx);
+          }
+        }
+
+        if (game.grounded && groundY > -900 && Math.abs(py - groundY) <= 0.55 && game.vy <= 0) {
+          py = THREE.MathUtils.lerp(py, groundY, Math.min(1, dt * 26));
+          if (Math.abs(py - groundY) < 0.04) py = groundY;
+          game.vy = 0;
+          game.coyoteTimer = 0.22;
+        } else {
+          game.grounded = false;
+          game.coyoteTimer = Math.max(0, game.coyoteTimer - dt);
+          game.vy -= 21.5 * dt;
+          py += game.vy * dt;
+
+          const afterSupport = getSupportGround(px, prevPy, pz);
+          if (game.vy <= 0 && afterSupport.groundY > -900 && py <= afterSupport.groundY + 0.05) {
+            if (game.vy < -4.2) {
+              vr.sfx.tone(115, 0.08, "sine", 0.09, 0.55);
+              vr.vibrate(14);
+              vr.particles.emit({
+                pos: _tmpVec.set(px, afterSupport.groundY + 0.08, pz),
+                count: 10,
+                color: 0x00e5ff,
+                speed: 2.4,
+                spread: 1.0,
+                life: 0.35,
+                gravity: 2.0
+              });
+            }
+            py = afterSupport.groundY;
+            game.vy = 0;
+            game.grounded = true;
+            game.coyoteTimer = 0.22;
+          }
+        }
+
+        // Tactile rhythmic parkour footstep audio while sprinting on rooftops
+        if (game.grounded && !game.isSliding && game.runSpeed > 2.8) {
+          game.stepAccum += game.runSpeed * dt;
+          if (game.stepAccum >= 2.65) {
+            game.stepAccum = 0;
+            vr.sfx.noise(0.032, 680, 1.9, 0.045, "bandpass");
+          }
+        }
+
+        vr.rig.position.set(px, py, pz);
+
+        // Speed Boost Strips
+        for (const bp of boostPads) {
+          if (
+            Math.abs(px - bp.x) <= bp.w * 0.5 + 0.3 &&
+            Math.abs(pz - bp.z) <= bp.len * 0.5 + 0.3 &&
+            Math.abs(py - bp.y) < 0.8 &&
+            time - bp.lastBoost > 0.9
+          ) {
+            bp.lastBoost = time;
+            game.runSpeed = Math.max(game.runSpeed + 2.6, 15.6);
+            vr.sfx.powerup();
+            vr.vibrate(20);
+            boostFlow(0.2);
+            addScore(40, "SPEED BOOST!", "#00f0ff");
+          }
+        }
+
+        // Low Parkour Vault Hurdles
+        for (const vb of vaultBlocks) {
+          if (
+            !vb.cleared &&
+            Math.abs(px - vb.x) <= vb.w * 0.5 + 0.28 &&
+            Math.abs(pz - vb.z) <= 0.95 &&
+            py < vb.y + 1.45
+          ) {
+            vb.cleared = true;
+            if (py > vb.y + 0.38 || game.vy > 0.5) {
+              // Clean airborne speed vault!
+              game.vy = Math.max(game.vy, 5.2);
+              game.runSpeed = Math.max(game.runSpeed, 13.8);
+              vr.sfx.jump();
+              boostFlow(0.15);
+              addScore(45, "SPEED VAULT!", "#ff6a00");
+            } else {
+              // Auto-mantle hop over obstacle with slight speed dip so player never gets stuck
+              vr.rig.position.y = vb.y + 0.9;
+              game.vy = 2.5;
+              game.runSpeed *= 0.72;
+              vr.sfx.grab();
+            }
+          }
+        }
+
+        // Red Security Drone Laser Gates
+        for (const lg of laserGates) {
+          if (
+            !lg.resolved &&
+            pz <= lg.z + 0.35 &&
+            pz >= lg.z - 1.4 &&
+            Math.abs(px - lg.x) <= lg.w * 0.5
+          ) {
+            lg.resolved = true;
+            const headWorldY = py + game.eyeY;
+            const slidUnder = game.isSliding || game.eyeY < 1.12 || headWorldY < lg.y + 1.16;
+            const vaultedOver = py > lg.y + 2.15;
+
+            if (slidUnder || vaultedOver) {
+              vr.sfx.coin();
+              vr.vibrate(20);
+              boostFlow(0.25);
+              addScore(75, slidUnder ? "LASER SLIDE!" : "LASER VAULT!", "#00f0ff");
+              vr.particles.emit({
+                pos: _tmpVec.set(px, py + 0.5, lg.z),
+                count: 16,
+                color: 0x00f0ff,
+                speed: 3.6,
+                spread: 1.0,
+                life: 0.45,
+                gravity: 2.0
+              });
+            } else {
+              // Clipped red laser standing upright!
+              game.flow = 1.0;
+              game.runSpeed *= 0.45;
+              game.alertTimer = 1.3;
+              vr.sfx.hit();
+              vr.vibrate([40, 30, 40]);
+              vr.toast("LASER HIT! FLOW RESET", "#ff4d5a", 1.4);
+              vr.particles.emit({
+                pos: _tmpVec.set(px, py + 1.3, lg.z),
+                count: 22,
+                color: 0xff2244,
+                speed: 4.0,
+                spread: 1.1,
+                life: 0.55,
+                gravity: 3.0
+              });
+            }
+          }
+        }
+
+        // Data-Shard Pickups
+        collectNearbyShards();
+
+        // Course Checkpoints
+        for (const cp of checkpoints) {
+          if (!cp.reached && pz <= cp.z + 0.5) {
+            cp.reached = true;
+            cp.mat.color.setHex(0x38ef7d);
+            cp.mat.emissive.setHex(0x38ef7d);
+            game.checkpoint = { x: cp.x, y: cp.y, z: cp.z - 1.2 };
+            game.sectorName = cp.sectorName;
+            vr.sfx.powerup();
+            vr.vibrate(25);
+            boostFlow(0.2);
+            addScore(150, `${cp.sectorName} CHECKPOINT!`, "#38ef7d");
+          }
+        }
+
+        // Finish Line Check!
+        if (pz <= COURSE_FINISH_Z && py >= 7.5) {
+          onCourseFinished();
+        }
+
+        // Fall Between Skyscrapers Detection -> Safe Auto-Respawn Drone (costs 1 of 3 Energy Cells)
+        const minSafeY = game.checkpoint.y - 6.5;
+        if (py < minSafeY) {
+          onFallIntoAbyss();
+        }
+      }
+    }
+  }
+
+  // Flow decay if standing idle during an active run
+  if (game.state === "RUNNING" && game.runStarted && game.runSpeed < 2.0 && game.flow > 1.0) {
+    game.flow = Math.max(1.0, +(game.flow - 0.15 * dt).toFixed(2));
+  }
+
+  // Track maximum distance covered
+  const curDist = Math.max(0, Math.min(480, Math.round(COURSE_START_Z - vr.rig.position.z)));
+  if (curDist > game.maxDist) game.maxDist = curDist;
+
+  // Update Stereo-Safe 3D Visor HUD
+  updateVisorHUD(curDist);
+
+  // Reset per-frame interactive flag
+  game.interactiveUsedFrame = false;
+});
+
+function collectNearbyShards() {
+  const px = vr.rig.position.x;
+  const py = vr.rig.position.y + 1.05;
+  const pz = vr.rig.position.z;
+
+  for (const s of shards) {
+    if (s.collected) continue;
+    const dx = s.basePos.x - px;
+    const dy = s.basePos.y - py;
+    const dz = s.basePos.z - pz;
+    const dSq = dx * dx + dy * dy + dz * dz;
+
+    let touchedByHand = false;
+    for (const h of vr.hands) {
+      if (h.active && h.worldPos.distanceToSquared(s.basePos) < 1.35 * 1.35) {
+        touchedByHand = true;
+        break;
+      }
+    }
+
+    if (dSq < 1.75 * 1.75 || touchedByHand) {
+      s.collected = true;
+      s.mesh.visible = false;
+      game.shardsCollected++;
+      boostFlow(s.gold ? 0.18 : 0.10);
+      const basePts = s.gold ? 120 : 50;
+      game.score += Math.round(basePts * game.flow);
+
+      vr.sfx.coin();
+      vr.vibrate(15);
+      vr.particles.emit({
+        pos: s.basePos,
+        count: 14,
+        color: s.gold ? 0xffd600 : 0x00f0ff,
+        speed: 3.4,
+        spread: 1.0,
+        life: 0.45,
+        gravity: 1.8
+      });
+    }
+  }
+}
+
+function onFallIntoAbyss() {
+  game.flow = 1.0;
+  game.alertTimer = 1.4;
+
+  if (game.energyCells > 0) {
+    game.energyCells--;
+    game.state = "RESPAWNING";
+    game.respawnTimer = 1.15;
+    game.respawnFrom.copy(vr.rig.position);
+    vr.sfx.error();
+    vr.vibrate([45, 35, 45]);
+    vr.toast(`RESCUE DRONE! -1⚡ (${game.energyCells}/3 CELLS LEFT)`, "#00f0ff", 1.8);
+  } else {
+    // 0 Energy Cells left to pay respawn drone cost -> Deploy Hover-Deck + 3D Course Replay Beacon!
+    game.state = "GAMEOVER";
+    game.runSpeed = 0;
+    game.vx = 0;
+    game.vy = 0;
+
+    const safeY = game.checkpoint.y;
+    vr.rig.position.set(game.checkpoint.x, safeY, game.checkpoint.z);
+    vr.camera.position.y = 1.6;
+
+    replayBeacon.position.set(game.checkpoint.x, safeY, game.checkpoint.z - 2.4);
+    replayBeacon.userData.hoverPad.visible = true;
+
+    const isBest = vr.saveBest(game.score);
+    vr.sfx.explosion();
+    vr.toast(isBest ? `NEW BEST ${game.score}! GAZE BEACON TO REPLAY` : "OUT OF ENERGY CELLS! REPLAY AHEAD", "#ff4d5a", 2.6);
+  }
+}
+
+function onCourseFinished() {
+  if (game.state === "FINISHED") return;
+  game.state = "FINISHED";
+  game.runSpeed = 0;
+  game.vx = 0;
+  game.vy = 0;
+  vr.camera.position.y = 1.6;
+
+  // Time & Remaining Energy Cell Bonuses
+  const cellBonus = game.energyCells * 300;
+  const speedBonus = Math.max(0, Math.round((95 - game.elapsed) * 15));
+  game.score += cellBonus + speedBonus + 500;
+
+  const isNewBest = vr.saveBest(game.score);
+
+  replayBeacon.position.set(0, 9.0, -484.5);
+  replayBeacon.userData.hoverPad.visible = false;
+
+  vr.sfx.success();
+  vr.vibrate([40, 40, 80]);
+  vr.particles.emit({
+    pos: _tmpVec.set(0, 11.5, -482),
+    count: 55,
+    color: 0x38ef7d,
+    speed: 6.5,
+    spread: 1.8,
+    life: 1.2,
+    gravity: 2.5
+  });
+  vr.particles.emit({
+    pos: _tmpVec2.set(0, 12.0, -482),
+    count: 45,
+    color: 0xffd600,
+    speed: 6.0,
+    spread: 1.8,
+    life: 1.2,
+    gravity: 2.5
+  });
+
+  vr.toast(
+    isNewBest ? `SKYLINE RECORD! ${game.score} PTS 🏆` : `COURSE COMPLETE! ${game.score} PTS ★`,
+    "#38ef7d",
+    2.8
+  );
+}
+
+function updateVisorHUD(curDist) {
+  const best = Math.max(game.score, vr.getBest());
+  const cellsStr = `⚡${game.energyCells}/3`;
+  const flowStr = `${game.flow.toFixed(1)}x`;
+
+  if (game.state === "FINISHED") {
+    vr.setHUD({
+      left: `TIME ${formatTime(game.elapsed)}`,
+      center: "COURSE COMPLETE ★",
+      right: `SCORE ${game.score}`,
+      sub: `Shards: ${game.shardsCollected}/${shards.length} • Best: ${best} • Activate 3D Beacon to Replay`,
+      bar: 1.0,
+      barColor: "#38ef7d",
+      barLabel: "SKYLINE APEX REACHED — 100%",
+      alert: false
+    });
+    return;
+  }
+
+  if (game.state === "GAMEOVER") {
+    vr.setHUD({
+      left: "⚡0/3 CELLS",
+      center: "RUN TERMINATED",
+      right: `SCORE ${game.score}`,
+      sub: `Dist: ${game.maxDist}m / 480m • Best: ${best} • Pinch / Click / Gaze Replay Beacon`,
+      bar: game.maxDist / 480,
+      barColor: "#ff4d5a",
+      barLabel: "ACTIVATE 3D REPLAY BEACON AHEAD",
+      alert: true
+    });
+    return;
+  }
+
+  // Contextual Runner-Vision Sub-Prompt
+  let hint = `TIME ${formatTime(game.elapsed)} • SHARDS ${game.shardsCollected} • BEST ${best}`;
+  const pz = vr.rig.position.z;
+
+  if (game.state === "CLIMBING") {
+    hint = "CLIMB TOWER: Grab Glowing Rungs & Pull Hand Down (or Gaze/Click)!";
+  } else if (game.state === "ZIPLINE") {
+    hint = "NEON ZIP-LINE: Rocket Across Abyss & Scoop Floating Data-Shards!";
+  } else if (game.state === "RESPAWNING") {
+    hint = "RESCUE DRONE AIRLIFT: Returning Safely to Last Checkpoint...";
+  } else if (!game.runStarted) {
+    hint = game.autoRun
+      ? "AUTO-SPRINT ON • Steer L/R with Hands, Head-Gaze, or A/D!"
+      : "Pump Hands Up/Down, Hold W, or Gaze Green Auto-Sprint Orb!";
+  } else {
+    // Look ahead 18m for upcoming parkour obstacles
+    for (const lg of laserGates) {
+      if (!lg.resolved && pz > lg.z && pz - lg.z < 16) {
+        hint = "RED DRONE LASERS AHEAD: Lower Hand / Press S to Slide Under!";
+        break;
+      }
+    }
+    for (const zl of zipLines) {
+      if (pz > zl.start.z && pz - zl.start.z < 17) {
+        hint = "OVERHEAD NEON ZIP-RAIL: Reach Hand Up or Gaze Trolley!";
+        break;
+      }
+    }
+    for (const jr of jumpRamps) {
+      if (pz > jr.z && pz - jr.z < 13 && Math.abs(vr.rig.position.x - jr.x) < jr.w) {
+        hint = "GREEN JUMP RAMP: Flick Hand Up / Space / Gaze Ring to Leap!";
+        break;
+      }
+    }
+  }
+
+  const pct = THREE.MathUtils.clamp(curDist / 480, 0, 1);
+  const flowColor = game.flow >= 3.0 ? "#38ef7d" : game.flow >= 2.0 ? "#00f0ff" : "#ff6a00";
+
+  vr.setHUD({
+    left: `${cellsStr} • ${flowStr}`,
+    center: `${game.sectorName} • ${curDist}m`,
+    right: `SCORE ${game.score}`,
+    sub: hint,
+    bar: pct,
+    barColor: flowColor,
+    barLabel: `SKYLINE ${Math.round(pct * 100)}% • SPEED ${Math.round(game.runSpeed * 3.6)} KM/H`,
+    alert: game.alertTimer > 0 || game.energyCells === 0
+  });
+}
+</script>
+</body>
+</html>
